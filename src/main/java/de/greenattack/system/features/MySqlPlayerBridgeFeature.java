@@ -2319,6 +2319,94 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          });
          sender.sendMessage(color("&7Schreibe Inventar von &e" + target.getName() + " &7in die Datenbank..."));
          return true;
+      } else if (args[0].equalsIgnoreCase("restorecache")) {
+         // Notfall-Restore: stellt ein gespeichertes Offline-Inventar aus features/inventory/offline-cache.yml
+         // (Storage, Rüstung, Nebenhand) direkt in der Netzwerk-Datenbank wieder her – auch wenn der Spieler offline ist!
+         if (args.length != 2) {
+            sender.sendMessage(color("&7Verwendung: &f/" + label + " restorecache <Spieler|UUID>"));
+            return true;
+         }
+         if (!this.databaseReady) {
+            sender.sendMessage(this.message("messages.database-not-ready", "&cDeine Daten können gerade nicht geladen werden. Bitte versuche es später erneut."));
+            this.initializeDatabase();
+            return true;
+         }
+         java.io.File cacheFile = new java.io.File(new java.io.File(new java.io.File(this.plugin.getDataFolder(), "features"), "inventory"), "offline-cache.yml");
+         if (!cacheFile.isFile()) {
+            sender.sendMessage(color("&cKeine offline-cache.yml unter features/inventory/ gefunden."));
+            return true;
+         }
+         OfflineInventoryStore store = new OfflineInventoryStore(cacheFile, this.plugin.getLogger());
+         store.load();
+         OfflineInventoryStore.StoredPlayerData cached = null;
+         try {
+            cached = store.get(UUID.fromString(args[1]));
+         } catch (IllegalArgumentException ignored) {
+            cached = store.findByName(args[1]);
+         }
+         if (cached == null || !cached.hasInventorySnapshot()) {
+            sender.sendMessage(color("&cKein gespeichertes Inventar für &e" + args[1] + " &cin offline-cache.yml gefunden."));
+            return true;
+         }
+         final UUID uuid = cached.uuid;
+         final String resolvedName = (cached.playerName == null || cached.playerName.isBlank()) ? args[1] : cached.playerName;
+         final ItemStack[] storage = OfflineInventoryStore.deserializeItems(cached.storageB64, OfflineInventoryStore.STORAGE_SIZE);
+         final ItemStack[] armor = OfflineInventoryStore.deserializeItems(cached.armorB64, OfflineInventoryStore.ARMOR_SIZE);
+         final ItemStack[] offArr = OfflineInventoryStore.deserializeItems(cached.offhandB64, 1);
+         final ItemStack offhand = (offArr.length > 0 && offArr[0] != null) ? offArr[0] : new ItemStack(Material.AIR);
+
+         int itemCount = 0;
+         for (ItemStack it : storage) { if (it != null && !it.getType().isAir()) itemCount++; }
+         int armorCount = 0;
+         for (ItemStack it : armor) { if (it != null && !it.getType().isAir()) armorCount++; }
+         final int finalItems = itemCount;
+         final int finalArmor = armorCount;
+         final boolean hasOff = !offhand.getType().isAir();
+
+         final String invData;
+         final String armorData;
+         final String offData;
+         try {
+            invData = this.itemCodec.serialize(storage);
+            armorData = this.itemCodec.serialize(armor);
+            offData = this.itemCodec.serialize(new ItemStack[]{offhand});
+         } catch (Exception ex) {
+            sender.sendMessage(color("&cCache-Snapshot konnte nicht serialisiert werden: &e" + ex.getMessage()));
+            return true;
+         }
+
+         ExecutorService executor = this.databaseExecutor;
+         if (executor == null || executor.isShutdown()) {
+            sender.sendMessage(color("&cDatenbank-Executor ist nicht aktiv."));
+            return true;
+         }
+         executor.execute(() -> {
+            Connection connection = null;
+            try {
+               connection = this.acquirePlayerLock(uuid);
+               this.upsertSingleColumn(connection, this.tableName(MySqlPlayerBridgeFeature.Module.INVENTORY), "inventory", uuid, invData);
+               this.upsertSingleColumn(connection, this.tableName(MySqlPlayerBridgeFeature.Module.ARMOR), "armor", uuid, armorData);
+               this.upsertSingleColumn(connection, this.tableName(MySqlPlayerBridgeFeature.Module.OFFHAND), "offhand", uuid, offData);
+               this.plugin.getLogger().info("MySqlPlayerBridge: Cache-Inventar von " + resolvedName + " (" + finalItems + " Items, " + finalArmor + " Rüstung) per restorecache in die DB geschrieben.");
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
+                  Player online = Bukkit.getPlayer(uuid);
+                  if (online != null && online.isOnline()) {
+                     online.getInventory().setStorageContents(storage);
+                     online.getInventory().setArmorContents(armor);
+                     online.getInventory().setItemInOffHand(offhand);
+                     online.updateInventory();
+                  }
+                  sender.sendMessage(color("&aInventar-Snapshot von &e" + resolvedName + " &a(&f" + finalItems + " Items, " + finalArmor + " Rüstung" + (hasOff ? ", 1 Nebenhand" : "") + "&a) wurde erfolgreich in die Netzwerk-Datenbank wiederhergestellt!"));
+               });
+            } catch (Exception ex) {
+               this.logBridgeError("restorecache fehlgeschlagen für " + uuid, ex);
+               Bukkit.getScheduler().runTask(this.plugin, () -> sender.sendMessage(color("&crestorecache fehlgeschlagen: &e" + ex.getMessage())));
+            } finally {
+               this.releasePlayerLock(connection, uuid);
+            }
+         });
+         sender.sendMessage(color("&7Stelle gespeichertes Inventar von &e" + resolvedName + " &7aus offline-cache.yml in der Datenbank wieder her..."));
+         return true;
       } else {
          if (!args[0].equalsIgnoreCase("sync") || args.length > 2) {
             sender.sendMessage(this.message("messages.command-usage", "&7Verwendung: &f/%command% <sync|status> [Spieler|*]").replace("%command%", label));
