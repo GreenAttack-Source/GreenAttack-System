@@ -1,95 +1,110 @@
 # GreenAttack-System
 
-GreenAttack-System ist ein Minecraft-Server-Plugin **ausschließlich für PaperMC, Bukkit und Spigot** (nicht für Velocity, Forge, Fabric oder Bedrock) mit SMP-Claims, Teleport- und Homesystem, Economy, Markt, Rängen, Clans, Inventarwerkzeugen und administrativen Serverfunktionen. Der Quellcode wird mit der Paper-API 1.21.11 und Java-21-Bytecode gebaut und ist für PaperMC / Bukkit / Spigot 1.21.11 bis 26.3 vorgesehen.
+GreenAttack-System ist ein modulares Minecraft-Server-Plugin **ausschließlich für PaperMC, Bukkit und Spigot** (nicht für Velocity, Forge, Fabric oder Bedrock) mit Chunk-Claims (`/chunk` & `/chunkadmin`), persönlichem `/pvp`-Modus samt individuellem Keep-Inventory & `%pvp%`-TAB-Placeholder, Clans (inkl. Clan-Tresor, Clan-Chunks & Clan-Settings-GUI), serverübergreifendem Teleport- und Homesystem, netzwerkweiter Economy & `/baltop`-Synchronisation, dynamischem Markt, Rängen, Inventarwerkzeugen sowie ausfallsicherer MySQL-/MariaDB-Anbindung. Der Quellcode wird mit der Paper-API 1.21.11 und Java-21-Bytecode gebaut und ist für PaperMC / Bukkit / Spigot 1.21.11 bis 26.3 ausgelegt.
 
-Die installierbare Plugin-Datei und die vollständigen Quellcodes werden getrennt bereitgestellt: Die JAR-Datei liegt bei den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases), während das Haupt-Repository den lesbaren Quellcode und die Build-Dateien enthält.
+Die installierbare Plugin-Datei und der vollständige Quellcode werden bereitgestellt: Die fertige JAR-Datei sowie das Source-Archiv liegen bei den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases), während das Haupt-Repository den lesbaren Quellcode und die Build-Dateien enthält.
+
+---
 
 ## Befehle und Berechtigungen
 
-Die folgenden Befehle sind die wichtigsten Spieler- und Teamfunktionen; jede angegebene Permission kann in LuckPerms einer Gruppe oder einem einzelnen Spieler zugewiesen werden, und administrative Sammelrechte wie `system.admin` oder `claim.admin` sollten nur an die dafür vorgesehenen Teamgruppen vergeben werden.
+Alle angegebenen Permissions können in LuckPerms einzelnen Spielern oder Gruppen zugewiesen werden. Sammelrechte wie `system.admin` oder `claim.admin` gehören ausschließlich in die vorgesehenen Teamgruppen. Wird ein Feature in seiner `features/<feature>/config.yml` über `enabled: false` deaktiviert, schaltet das Plugin automatisch auch dessen Befehle und Berechtigungen ab.
 
 | Befehl | Permission | Funktion |
 | --- | --- | --- |
-| `/claim`, `/claims` oder `/land` | `claim.use` und je nach Spielerlimit ein passendes `claim.claims.N` | Der Spieler sichert den Chunk, in dem er gerade steht, und sieht nach erfolgreichem Speichern im Chat, wie viele eigene Claims er bereits besitzt und welches Limit für ihn gilt. |
-| `/claim unclaim` | `claim.unclaim` | Der Besitzer gibt den aktuellen eigenen Chunk wieder frei, während das Entfernen fremder Claims ausschließlich über die dazugehörige Admin-Permission möglich ist. |
-| `/claim trust add <Spieler>`, `/claim trust remove <Spieler>` und `/claim trust list` | `claim.trust.add`, `claim.trust.remove` und `claim.trust.list` | Der Besitzer verwaltet für den aktuellen Claim einzeln, wer dort bauen darf, wer aus der Liste entfernt wird und welche Spieler bereits Zugriff erhalten haben. |
-| `/claim settings title <Text|reset>` | `claim.settings.title` | Der Besitzer ändert den Titel seines aktuellen Claims oder setzt ihn mit `reset` auf den Standard zurück; der Untertitel wird zentral in der Claim-Konfiguration verwaltet. |
-| `/claim info` und `/claim help` | `claim.info` und `claim.help` | Der Spieler sieht den Besitzer und die vertrauten Spieler seines aktuellen Claims oder erhält eine Übersicht über die verfügbaren Claim-Unterbefehle. |
-| `/claim admin unclaim` | `claim.admin.unclaim` | Ein Teammitglied entfernt den Claim des Chunks, in dem es gerade steht, auch wenn dieser einem anderen Spieler gehört. |
-| Schutzumgehung auf fremden Claims | `claim.admin.bypass` | Ein dazu berechtigtes Teammitglied darf die durch Claims geschützten Blöcke und Interaktionen umgehen, ohne den Claim eines Spielers löschen zu müssen. |
-| Verwaltung fremder Claims | `claim.admin.trust` und `claim.admin.settings.title` | Ein Teammitglied kann Trust-Einträge verwalten oder den Titel eines fremden Claims ändern. |
-| Claim-Limits und Admin-Sammelrecht | `claim.claims.N`, `claim.claims.unlimited` und `claim.admin` | Ein Zahlenrecht setzt das persönliche Limit auf den jeweiligen Wert N, `claim.claims.unlimited` hebt dieses Limit auf, und `claim.admin` bündelt die einzelnen Claim-Adminrechte für eine Teamgruppe. |
-| `/tpa <Spieler>`, `/tpaaccept` und `/tpacancel` | `system.tpa` | Der Spieler sendet eine Teleportanfrage, nimmt eine eingegangene Anfrage an oder lehnt sie ab, wobei die Anfragebefehle gemeinsam über das TPA-Recht gesteuert werden. |
-| `/tpaauto`, `/tpahere <Spieler>` und `/tpalookup` | `system.tpa.auto`, `system.tpa.here` und `system.tpa.admin` | Der Spieler schaltet das automatische Annehmen um oder bittet einen anderen Spieler zu sich, während die Adminberechtigung die Anzeige der letzten Teleportvorgänge und die TPA-Verwaltung ermöglicht. |
-| `/tp <Spieler> [Zielspieler]` und `/tphere <Spieler>` | `system.tp` und `system.tp.here` | Das Team teleportiert sich zu einem Spieler, teleportiert einen Spieler zu einem anderen Ziel oder holt einen Spieler direkt zum eigenen Standort. |
-| `/spawn [Spieler]` und `/setspawn [Gruppe]` | `system.spawn`, `system.spawn.others`, `system.spawn.set` und `system.spawn.set.group` | Der Spieler oder ein dazu berechtigtes Teammitglied teleportiert sich zum passenden Spawn, setzt den Hauptspawn oder verwaltet gruppenspezifische Spawnpunkte. |
-| `/rtp` | `system.rtp` | Der Spieler wird an einen sicheren zufälligen Ort in der aktuellen Welt teleportiert, nachdem das RTP-Feature einen geeigneten Zielort gefunden hat. |
-| `/fly` und `/fly <Spieler>` | `system.fly.use`, `system.fly.other` und `system.fly.admin` | `system.fly.use` erlaubt eigenes Fliegen, `system.fly.other` erlaubt die Verwaltung eines anderen Spielers, und `system.fly.admin` umfasst beide Flugfunktionen. |
-| `/gamemode <Modus> [Spieler]` | `system.gamemode`, `system.gamemode.survival`, `system.gamemode.creative`, `system.gamemode.adventure`, `system.gamemode.spectator` und `system.gamemode.other` | Die Rechte legen getrennt fest, ob ein Spieler den eigenen Modus ändern darf, welche Modi erlaubt sind und ob ein Zielspieler angegeben werden darf. |
-| `/msg <Spieler> <Nachricht>` und `/msglogs [Seite]` | `system.msg.use` und `system.msg.see` | Das MSG-Recht erlaubt private Nachrichten auf dem Backend-Server, während das separate See-Recht den Zugriff auf die gespeicherten Nachrichtenprotokolle freischaltet. |
-| `/invsee <Spieler>` oder `/inv <Spieler>` | `system.invsee` und `system.invsee.modify` | Das erste Recht öffnet die Inventaransicht mit Rüstung und Nebenhand, und das zusätzliche Modify-Recht erlaubt Änderungen am angezeigten Inventar. |
-| `/ec` und `/ecsee <Spieler>` | `system.ec`, `system.ecsee` und `system.ecsee.modify` | `system.ec` öffnet die eigene Endertruhe, `system.ecsee` zeigt die Endertruhe eines Spielers, und `system.ecsee.modify` erlaubt Änderungen an der geöffneten fremden Truhe. |
-| `/balance`, `/pay <Spieler> <Betrag>` und `/payinfo` | `system.eco.balance`, `system.pay` und `system.pay.admin` | Die Economy-Rechte steuern die Anzeige des Guthabens, das Senden von Geld an einen Online-Spieler und den Zugriff des Teams auf die lokalen Zahlungsprotokolle. |
-| `/eco <give|take|set|reset|balance> ...` | `system.eco` | Das Economy-Adminrecht verwaltet Kontostände und darf Guthaben vergeben, abziehen, setzen, zurücksetzen oder für einen Spieler anzeigen. |
-| `/sell` | `system.sell` | Der Spieler öffnet das Verkaufsmenü und verkauft daraus nur die Materialien, die im Sell-Feature mit einem Preis versehen wurden. |
-| `/market` oder `/markt` | `system.market.use` und `system.market.admin` | Das erste Recht öffnet den dynamischen Markt mit den Kategorien, während die Adminberechtigung das Nachladen der Konfiguration und das Zurücksetzen dynamischer Marktbestände ermöglicht. |
-| `/rank` oder `/ränge` und `/rank reload` | `system.rank.use` und `system.rank` | Das Spielerrecht öffnet den Rangmarkt und erlaubt Rangkäufe, während das Adminrecht die Rangkonfiguration neu lädt. |
-| `/aktionshaus` oder `/ah` | `system.aktionshaus.use` und `system.aktionshaus.admin` | Das Spielerrecht öffnet das Aktionshaus für Kauf und Verkauf, während das Adminrecht die administrative Verwaltung der Angebote freischaltet. |
-| `/clan`, `/clan delete`, `/clan confirm`, `/clan setrole <Spieler> <Rolle>`, `/cc <Nachricht>` und `/clanadmin ...` | `system.clan.use`, `system.clan.create`, `system.clan.color`, `system.clan.admin` und `clan.delete.confirm.bypass` | Clan-Befehle und Clan-Chat nutzen das Spielerrecht, Erstellen und Farbänderungen haben eigene Rechte, und `/clanadmin disband <Clan>` muss mit `/clanadmin disband <Clan> confirm` bestätigt werden; beim `setrole`-Autocomplete werden nur Mitglieder des eigenen Clans angeboten. |
-| `/home [Name]`, `/sethome [Name]`, `/delhome [Name]` und `/renamehome <alt> <neu>` | `system.home`, `system.home.set` und `system.home.N` | Das Home-Recht verwaltet und besucht gespeicherte Homes, das Set-Recht erlaubt Änderungen, und ein Zahlenrecht wie `system.home.5` setzt das persönliche Speicherlimit. |
-| `/homeadmin [set|remove] <Spieler> [Home]` | `system.home.admin` | Ein Teammitglied verwaltet oder besucht die Homes eines anderen Spielers, ohne dessen normale Home-Rechte ändern zu müssen. |
-| `/kit set` | `system.kit.admin` | Ein Administrator speichert sein aktuelles Inventar einschließlich Rüstung und Nebenhand als Starterkit, das neuen Spielern beim Beitritt ausgegeben wird. |
-| `/playtime [Spieler]` oder `/pt [Spieler]` | `system.playtime.use` und `system.playtime.admin` | Das Spielerrecht zeigt die eigene netzwerkweite Spielzeit an, während das Adminrecht die Abfrage der Spielzeit anderer Spieler erlaubt. |
-| `/code <Code>`, `/codetop` und Code-Adminbefehle | `system.code.use`, `system.code.top` und `system.code.admin` | Spieler lösen Codes ein oder sehen die Rangliste der meistgenutzten Codes, während das Adminrecht Codes erstellt, konfiguriert, löscht und Einlösungen zurücksetzt. |
-| `/monitoring`, `/mon`, `/performance` und `/perf` | `system.monitoring.use` und `system.monitoring.admin` | Das Monitoring-Recht konfiguriert die persönliche Actionbar-Anzeige, während das Adminrecht den globalen Performance-Anzeigemodus umschaltet. |
-| `/booster` und `/boostergive <Spieler> <Typ> <Anzahl>` | `system.booster.use` und `system.booster.admin` | Das Spielerrecht öffnet das Booster-Menü, und das Adminrecht vergibt Abbau-, Drop- oder Erfahrungsbooster an andere Spieler. |
-| `/db [hand]`, `/news`, `/newsconfig`, `/halloween` und `/isign` | `system.db.use`, `system.db.add`, `system.db.admin`, `system.news.view`, `system.news.config`, `system.halloween.user`, `system.halloween.set`, `system.halloween.reset` und `system.isign` | Diese Rechte steuern getrennt die Item-Datenbank, das Hinzufügen oder Löschen ihrer Einträge, die Anzeige und Bearbeitung von Neuigkeiten, das Sammeln und Verwalten von Halloween-Köpfen sowie das Signieren von Items. |
-| `/one-klick` oder `/oneclick`, `/ka`, `/kristall` und `/kristalle` | `system.oneclick.admin`, `system.kristall.admin` und das Legacy-Recht `kristallsystem.admin` | Das Team markiert erlaubte Werkzeuge für One-Klick und verwaltet die Kristallkonten, wobei die frühere Kristall-System-Permission zur Kompatibilität weiterhin erkannt wird. |
-| `/customcmd <list|reload|create|delete>` und `/performance` | `system.customcmd.admin` und `system.monitoring.admin` | Das Custom-Command-Recht verwaltet die in `features/create-cmds/config.yml` gespeicherten Zusatzbefehle, während die Performance-Berechtigung den globalen Anzeige-Modus ändert. |
+| `/chunk [claim]` (Aliase: `/claim`, `/claims`, `/land`) | `claim.use` + optional `claim.claims.N` | Sichert den aktuellen Chunk für den Spieler und zeigt die aktuelle Anzahl eigener Claims samt Limit an. |
+| `/chunk unclaim` | `claim.unclaim` | Gibt den eigenen gesicherten Chunk wieder frei. |
+| `/chunk tp [Nr \| Spieler Nr \| clan Nr \| set]` | `claim.use` & `claim.tp` (für `clan`: zusätzlich `system.clan.use`) | Teleportiert zum eigenen zusammenhängenden Chunk-Gebiet `1..N`, zu einem fremden Gebiet (nur für Owner, Getrustete & Admins) oder zu Clan-Chunks. Mit `/chunk tp set` wird ein eigener Teleport-Punkt anstelle des Gebietszentrums gespeichert. |
+| `/chunk list [clan]` | `claim.use` & `claim.tp` (für `clan`: `system.clan.use`) | Listet alle eigenen zusammenhängenden Chunk-Gebiete (oder die Clan-Gebiete) nummeriert mit Welt, Koordinaten, Chunk-Anzahl und Custom-TP-Status auf. |
+| `/chunk trust <add\|remove\|list> [Spieler] [all]` | `claim.trust.add`, `claim.trust.remove`, `claim.trust.list` | Verwaltet vertraute Spieler für das aktuelle zusammenhängende Chunk-Gebiet (oder mit `all` für alle eigenen Chunks). |
+| `/chunk ban <Spieler> [all]` & `/chunk entban <Spieler> [all]` | `claim.ban` | Sperrt oder entsperrt einen Spieler vom aktuellen Chunk-Gebiet (oder allen eigenen Chunks), verhindert Betreten sowie Teleports und wirft aktuell anwesende gesperrte Spieler sicher aus dem Gebiet. |
+| `/chunk settings title <Text\|reset>` | `claim.settings.title` | Setzt einen eigenen Begrüßungstitel für das zusammenhängende Chunk-Gebiet oder setzt ihn per `reset` zurück. |
+| `/chunk settings <pvp\|pve\|explosion> <true\|false>` | `claim.settings.title` | Schaltet PvP, PvE oder Explosionen für das aktuelle zusammenhängende Chunk-Gebiet gezielt ein oder aus. |
+| `/chunk info` & `/chunk help` | `claim.info` & `claim.help` | Zeigt Besitzer und vertraute Spieler des aktuellen Chunks bzw. die Befehlsübersicht. |
+| `/chunkadmin <unclaim \| settings ... \| tp <Spieler> <Nr> \| ban <Spieler> \| entban <Spieler>>` | `claim.admin` (`claim.admin.unclaim`, `claim.admin.settings.title`, `claim.admin.bypass`, `claim.admin.ban`) | Administrative Chunk-Verwaltung: Fremde Chunks freigeben, Titel sowie `pvp`/`pve`/`explosion` ändern, direkt zu Chunk-Gebiet `<Nr>` eines Spielers teleportieren oder Spieler administrativ sperren/entsperren (bewusst ohne `/chunkadmin claim` und ohne `/chunk admin`). |
+| Claim-Limits & Schutzumgehung | `claim.claims.N`, `claim.claims.unlimited`, `claim.admin.bypass` | Legt das persönliche Chunk-Limit auf `N` fest, hebt das Limit komplett auf oder erlaubt Teammitgliedern das Bauen/Interagieren auf fremden Chunks. |
+| `/pvp [an\|aus]` & `/pvp <Spieler> [an\|aus]` | `system.pvp` & `system.pvp.admin` | Schaltet das persönliche PvP um: Bei **PVP Aus** ist der Spieler vor PvP geschützt und erhält **individuelles Keep-Inventory**; bei **PVP An** gelten die normalen Weltregeln (Keep-Inventory aus, inkl. Kampf-Cooldown). Liefert `%pvp%` nativ für das **TAB**-Plugin sowie `%pvp_status%` und `%greenattack_pvp%` für PlaceholderAPI. |
+| `/clan` & `@clan <Nachricht>` | `system.clan.use`, `system.clan.create`, `system.clan.color` | Öffnet das Clan-Hauptmenü (Mitglieder, Rollen, Clan-Homes, Tag-Farbe, Beitritt, Name/Tag, Chunks, Clan-Tresor, **Clan-Settings**), verwaltet Clans und sendet Clan-Chat direkt per `@clan <Nachricht>` im normalen Chat. |
+| `/clan chunk <claim\|unclaim\|list\|tp [Nr\|set]>` & `/clan tresor [Seite]` | `system.clan.use` (+ entsprechende Clan-Rollenrechte) | Verwaltet Clan-Chunks (gespeichert in `features/clans/chunks.yml`), setzt eigene Clan-Chunk-TP-Punkte und öffnet das gemeinsame Clan-Lager. |
+| `/clanadmin <disband\|kick\|settag\|setcolor\|tresor\|settings\|chunk\|home\|homes\|delhome>` | `system.clan.admin` & `clan.delete.confirm.bypass` | Vollständige Clan-Administration inkl. direktem Zugriff auf Clan-Tresore (`/clanadmin tresor <Clan> [Seite]`), Clan-Settings-GUI (`/clanadmin settings <Clan>`) und Clan-Chunks (`/clanadmin chunk <Clan> <claim\|unclaim\|tp [Nr]\|list\|title <Text\|reset>>`). |
+| `/rtp` | `system.rtp` |Sicherer Zufallsteleport mit 3-Sekunden-Countdown (freies Umschauen erlaubt, Bewegung/WASD bricht ab): Im Nether strikt unterhalb der Bedrock-Decke und über Boden-Bedrock, in der Overworld an der Oberfläche (~88 %) sowie gelegentlich in sicheren Höhlen (~12 %). |
+| `/balance [Spieler]`, `/balancetop` (`/baltop`), `/pay <Spieler> <Betrag>` & `/payinfo` | `system.eco.balance`, `system.pay`, `system.pay.admin` | Zeigt Kontostände und die netzwerkweit mit MySQL abgeglichene Top-Liste (`/baltop`), sendet Geld an Spieler und prüft Zahlungsprotokolle. |
+| `/eco <give\|take\|set\|reset\|balance> <Spieler> [Betrag]` | `system.eco` | Verwaltet Guthaben (inkl. direktem Zwei-Wege-Sync zur MySQL-Datenbank; ein Reset erfolgt ausschließlich explizit über `/eco reset`). |
+| `/tpa <Spieler>`, `/tpaaccept`, `/tpacancel`, `/tpaauto`, `/tpahere <Spieler>`, `/tpalookup` | `system.tpa`, `system.tpa.auto`, `system.tpa.here`, `system.tpa.admin` | Serverübergreifendes TPA-System inkl. automatischem Annehmen und Teleport-Historie. |
+| `/tp <Spieler> [Ziel]` & `/tphere <Spieler>` | `system.tp` & `system.tp.here` | Direktes Teleportieren zu Spielern oder Herholen von Spielern (auch serverübergreifend mit Datenbank). |
+| `/home [Name]`, `/sethome [Name]`, `/delhome [Name]`, `/renamehome <alt> <neu>` & `/homeadmin ...` | `system.home`, `system.home.set`, `system.home.N`, `system.home.admin` | Persönliches (und bei aktivierter Datenbank serverübergreifendes) Homesystem sowie Admin-Verwaltung fremder Homes. |
+| `/spawn [Spieler]` & `/setspawn [Gruppe]` | `system.spawn`, `system.spawn.others`, `system.spawn.set`, `system.spawn.set.group` | Teleportiert zum Haupt- oder Gruppenspawn bzw. legt Spawnpunkte fest. |
+| `/fly [Spieler]` & `/gamemode <Modus> [Spieler]` | `system.fly.*` & `system.gamemode.*` | Schaltet den Flugmodus bzw. Spielmodus für sich selbst oder andere Spieler um. |
+| `/msg <Spieler> <Nachricht>`, `/r <Nachricht>` & `/msglogs [Seite]` | `system.msg.use` & `system.msg.see` | Private Nachrichten (auch serverübergreifend) sowie Protokolleinsicht für das Team. |
+| `/invsee <Spieler>` (`/inv`), `/ec` & `/ecsee <Spieler>` | `system.invsee`, `system.invsee.modify`, `system.ec`, `system.ecsee`, `system.ecsee.modify` | Öffnet die eigene Endertruhe oder zeigt Inventar (inkl. Rüstung/Offhand) bzw. Endertruhe anderer Spieler an. |
+| `/sell`, `/market` (`/markt`), `/rank` (`/ränge`), `/aktionshaus` (`/ah`) | `system.sell`, `system.market.*`, `system.rank.*`, `system.aktionshaus.*` | Öffnet das Verkaufsmenü, den dynamischen Kategorien-Markt, den Kristall-Rangmarkt bzw. das integrierte Aktionshaus. |
+| `/ka`, `/kristall`, `/kristalle` & `/one-klick` | `system.kristall.admin`, `system.oneclick.admin` | Verwaltet Kristall-Guthaben (inkl. Offline-Tab-Completion) und erlaubte One-Klick-Werkzeuge. |
+| `/kit set`, `/playtime [Spieler]`, `/code <Code>`, `/codetop`, `/codecreate`, `/codeconfig`, `/codedelete`, `/codereset` | `system.kit.admin`, `system.playtime.*`, `system.code.*` | Starterkit speichern, netzwerkweite Spielzeit abrufen und Belohnungscodes einlösen oder verwalten. |
+| `/db [hand]`, `/news`, `/newsconfig`, `/isign`, `/monitoring` (`/performance`), `/customcmd` | `system.db.*`, `system.news.*`, `system.isign`, `system.monitoring.*`, `system.customcmd.admin` | Item-Datenbank, Buch-Neuigkeiten, Item-Signatur, TPS-/RAM-/CPU-Monitoring und eigene Befehle aus `features/create-cmds/config.yml`. |
+| `/greenattack <reload\|slots <Anzahl>>` & `/slots <Anzahl>` | `system.admin` | Lädt die Hauptkonfiguration sowie alle Feature-Configs im laufenden Betrieb neu oder passt das Spielerlimit des Backend-Servers an. |
 
-## Clan-Einstellungen
+---
 
-Die Clan-Optionen stehen in `plugins/GreenAttack-System/features/clans/config.yml`. Über `database.enabled` entscheidest du selbst, ob Clans, Rollen, Mitglieder und Clan-Homes **lokal** (`database.enabled: false`, Datei `features/clans/clans.yml`) oder über eine gemeinsame **MySQL/MariaDB-Datenbank** (`database.enabled: true`) gespeichert werden. Eine frische Konfiguration setzt `create-cost`, `color-cost-normal` und `color-cost-hex` auf `free`; für kostenpflichtige Farben kannst du unter `color-currency` entweder `crystals` oder `economy` wählen und bei den beiden Farbpreisen jeweils `free` oder einen Betrag eintragen.
+## Persönliches `/pvp`-System & `%pvp%`-Placeholder (TAB & PlaceholderAPI)
 
-Einfarbige eigene Clan-Farben werden als `#RRGGBB` eingegeben. Für einen Tag-Verlauf gibst du zwei bis fünf Hex-Farben mit Doppelpunkten getrennt ein, zum Beispiel `#ff0000:#ff8800:#ffff00`; der Farbverlauf wird Zeichen für Zeichen auf den Clan-Tag gelegt.
-
-`/clan home` (oder kurz `/clan h`) zeigt die Clan-Homes mit Namen und Server an; mit `/clan home <Name>` oder `/clan h <Name>` teleportierst du zu einem ausgewählten Home, und die Namen werden beim Tippen als Vorschläge angeboten. `/clan homes` zeigt dieselbe Liste. `/clan sethome <Name>` oder kurz `/clan seth <Name>` speichert ein Home, `/clan delhome <Name>` oder `/clan delh <Name>` entfernt es. Mit aktivierter Datenbank funktionieren Clan-Homes auch **serverübergreifend** ohne eigenes Velocity-Plugin: Ist `server-id` in der Clan-Config leer, wird automatisch `database.server-id` aus `features/home/config.yml` übernommen; beim Wechsel auf einen anderen Server wird der Teleport in der Datenbank vorgemerkt, über `server-switch-command` (mit automatischem Fallback auf Velocitys integrierten Standard-Connect) gewechselt und der Spieler beim Join automatisch zur gespeicherten Location teleportiert. Über `world-fallback: true` werden lokal vorhandene, noch nicht geladene Zielwelten bei Bedarf automatisch geladen. Diese Befehle ändern keine Clan-, Mitglieds- oder Rollen-Daten. `/clan delete` verlangt eine anschließende Bestätigung mit `/clan confirm`; der Admin-Befehl zum Auflösen verlangt ebenfalls zwei Schritte und protokolliert den bestätigten Vorgang im Server-Log.
-
-Die Befehle `/greenattack reload` und `/slots <Anzahl>` sind mit `system.admin` geschützt, wobei der Reload die Hauptkonfiguration und die von GreenAttack verwalteten Features neu einliest und die Slotänderung das Spielerlimit dieses einzelnen Backend-Servers aktualisiert.
-
-## Claims anpassen
-
-Alle Claim-Einstellungen liegen in `plugins/GreenAttack-System/features/claims/config.yml`, wo `max-claims-per-player` als Standardlimit greift, solange ein Spieler kein Zahlenrecht `claim.claims.N` besitzt, der Abschnitt `cost.claim` den Preis pro Chunk festlegt, `disabled-worlds` Welten von der Claim-Erstellung ausschließt, `actionbar.prefix-gradient` den glatten RGB-Verlauf für den Plugin-Prefix definiert und `defaults.title`, `defaults.subtitle` sowie `defaults.free-zone-subtitle` die einmaligen Anzeigen beim Betreten beziehungsweise Verlassen eines Claims festlegen.
-
-Der Preis steht standardmäßig in der Claim-Config auf `free`, kann aber direkt dort durch einen Zahlenbetrag ersetzt werden, sodass bei jedem neuen Claim der konfigurierte Betrag aus der GreenAttack-Economy abgezogen wird und der Claim abgelehnt wird, wenn die Economy nicht verfügbar ist oder das Guthaben nicht reicht.
+Die Einstellungen für `/pvp` liegen in `plugins/GreenAttack-System/features/pvp/config.yml`:
 
 ```yaml
-cost:
-  claim: free
+enabled: true
+prefix: false
+default-pvp: false
+combat-cooldown-seconds: 10
+
+PVP:
+  An:
+    Text: "&a&lPVP an"
+    Keep-Inventory: false
+  Aus:
+    Text: "&c&lPVP aus"
+    Keep-Inventory: true
 ```
 
-Wenn du für jeden neuen Chunk stattdessen zum Beispiel 250 Economy-Dollar berechnen möchtest, trägst du unter `claim:` einfach den Zahlenwert `250` ein und startest anschließend den vorgesehenen Konfigurations-Reload oder den Backend-Server neu.
+- **Funktionsweise**: Mit `/pvp` prüft das Plugin den aktuellen PvP-/Keep-Inventory-Status des Spielers und schaltet zwischen `PVP.An` und `PVP.Aus` um (gespeichert in `features/pvp/players.yml`).
+- **Individuelles Keep-Inventory**: Ist `PVP.Aus` aktiv (`Keep-Inventory: true`), behält **ausschließlich dieser Spieler** beim Tod sein Inventar und seine Erfahrung, während für Spieler mit `PVP.An` (`Keep-Inventory: false`) die normalen Weltregeln gelten.
+- **TAB & PlaceholderAPI**: Ist das **TAB-Plugin** installiert, registriert GreenAttack-System den Platzhalter **`%pvp%`** direkt nativ in TAB (und erneuert ihn automatisch bei `/tab reload`). Zusätzlich stehen über PlaceholderAPI `%pvp_status%`, `%pvp_keepinventory%` und `%greenattack_pvp%` bereit.
 
-Die Actionbar wird über `actionbar.enabled` ein- oder ausgeschaltet und kann mit `actionbar.format` angepasst werden, wobei `%(plugin)prefix%` den Prefix aus der Hauptkonfiguration, `%spieler%` den Besitzer, `%count%` die Größe des zusammenhängenden Claim-Bereichs und `%claims%` den Zusatz mit der Gesamtzahl bei mehreren benachbarten Claims einsetzt.
+---
 
-Ein Beispiel wie `/lp group supporter permission set claim.claims.5 true` weist einer LuckPerms-Gruppe ein Limit von fünf Claims zu; wenn mehrere numerische Claim-Rechte gleichzeitig vergeben sind, verwendet das Plugin das höchste positive Limit, und `claim.claims.unlimited` hebt die Grenze ausdrücklich auf.
+## Chunk-System (`features/chunks/`) & Clan-Chunks (`features/clans/chunks.yml`)
 
-## Rangmarkt, Sell und Economy einstellen
+Alle Einstellungen des Chunk-Features liegen in `plugins/GreenAttack-System/features/chunks/config.yml`:
+- **Getrennte Datenhaltung & Live-Bereinigung**: Einzelspieler-Chunks liegen in `features/chunks/chunks.yml`, während Clan-Chunks und Clan-Chunk-Settings getrennt in **`features/clans/chunks.yml`** gespeichert werden. Werden Einträge in einer der Dateien oder ein Clan gelöscht, bereinigt das Plugin die zugehörigen Chunks automatisch in **Overworld, Nether und End**.
+- **Zusammenhängende Chunk-Gebiete**: Aneinander angrenzende Chunks desselben Besitzers bzw. Clans bilden automatisch ein zusammenhängendes Gebiet (`1..N`). Titel, eigener TP-Punkt (`/chunk tp set` / `/clan chunk tp set`), Bans sowie `pvp`-, `pve`- und `explosion`-Einstellungen gelten für das gesamte Gebiet und vererben sich auf direkt angrenzend neu geclaimte Chunks.
+- **Titel & Action Bar**: Werden beim Betreten eines Gebiets sowie zuverlässig nach **Teleport**, **Server-Join/Spawnen**, **Respawn** und **Weltwechsel** angezeigt. Ackerboden (Farmland) ist in Claims vor Zertrampeln geschützt.
+- **Kosten & Limits**: Über `cost.claim` (`free` oder ein Zahlenbetrag wie `250`) wird der Economy-Preis pro Chunk festgelegt; persönliche Limits lassen sich per LuckPerms-Recht `claim.claims.N` oder `claim.claims.unlimited` steuern.
 
-Die Rangangebote werden in `features/rank/config.yml` unter `ranks:` in der gewünschten Reihenfolge gepflegt, wobei jeder Eintrag einen frei wählbaren Schlüssel, Anzeigenamen, vorhandenen LuckPerms-Gruppennamen, Kristallpreis und ein Minecraft-Material erhält; die Liste zeigt bis zu neun Ränge mittig in einer Reihe und weitere Angebote auf zusätzlichen Seiten.
+---
 
-Die Verkaufspreise stehen in `features/sell/config.yml`, wo `default-price` für nicht einzeln aufgeführte Materialien gilt, `prices.<MATERIAL>` einzelne Materialpreise überschreibt und `price-multiplier` alle Verkaufspreise gemeinsam anhebt oder senkt, wobei der Standardfaktor 1,5 beträgt.
+## Clan-System & Clan-Settings-GUI
 
-Die Economy-Einstellungen wie Symbol, Nachkommastellen, Startguthaben und maximale Kontostände liegen in der Hauptdatei `plugins/GreenAttack-System/config.yml` unter `economy:`, während Befehlsmeldungen und der Chat-Prefix im Abschnitt `messages:` angepasst werden können.
+Die Clan-Konfiguration befindet sich in `plugins/GreenAttack-System/features/clans/config.yml` (wahlweise lokal per YAML oder netzwerkweit über MySQL/MariaDB):
+- **Clan-Settings-GUI (`/clan` → `Settings` oder `/clanadmin settings <Clan>`)**:
+  - Zeigt in der oberen Reihe Beschreibungs-Bücher (`BOOK`) für **`PvP`**, **`PvP Member`**, **`PvE`** und **`Explosion`** und direkt darunter Farbstoffe (`Grau` = `false` / deaktiviert, `Lime` = `true` / aktiviert) zum direkten Umschalten.
+  - **`PvP Member`** regelt global, ob Mitglieder desselben Clans sich untereinander PvP zufügen dürfen.
+- **Clan-Farben & Verläufe**: Unterstützt benannte Farben, Hex-Farben (`#RRGGBB`) sowie mehrstufige Farbverläufe (`#ff0000:#ff8800:#ffff00`) auf dem Clan-Tag (wahlweise kostenlos, für Kristalle oder Economy-Geld).
+- **Clan-Homes & Clan-Tresor**: Serverübergreifende Clan-Homes (`/clan home`, `/clan sethome`, `/clan delhome`) sowie mehrseitiger gemeinsamer Clan-Tresor (`/clan tresor`, mit MySQL-Lease-Schutz gegen Duplizierung).
 
-## Feature-Konfigurationen
+---
 
-Jedes Feature besitzt seinen eigenen Ordner unter `plugins/GreenAttack-System/features/`, beispielsweise `claims/config.yml`, `rank/config.yml`, `sell/config.yml` oder `clans/config.yml`; dort können Aktivierung, Feature-Rechte, Preise, Nachrichten, Limits, Kategorien und Darstellung angepasst werden, ohne die Hauptkonfiguration für Feature-spezifische Werte zu verwenden.
+## Economy-Sicherheit & MySQL-Ausfallsicherheit
 
-Wenn eine Funktion in einem Feature-Config-Ordner geändert wurde, lädt `/greenattack reload` die Einstellungen des Plugins neu, während einzelne Features zusätzliche Befehle wie `/rank reload` oder `/market reload` anbieten können, sofern der aufrufende Spieler das passende Adminrecht besitzt.
+- **Verlustfreie Economy-Speicherung**: `features/economy/balances.yml` wird atomar mit `fsync`, rollierendem Backup (`balances.yml.bak`), automatischer Wiederherstellung bei beschädigter/leerer Datei und Shutdown-Flush beim `/stop` gesichert. Ein Zurücksetzen erfolgt ausschließlich explizit über `/eco reset`.
+- **Netzwerkweiter `/baltop`-Abgleich**: Bei aktivierter `MySqlPlayerBridge` gleicht `/baltop` (sowie Vault & PlaceholderAPI) alle Kontostände direkt in beide Richtungen mit MySQL (`<tableBase>_money` + `mpb_player_index`) und den lokal eingeloggten Spielern ab.
+- **`ResilientJdbc` für alle 7 Datenbank-Module** (`Clans`, `Codes`, `Home`, `Msg`, `MySqlPlayerBridge`, `Playtime`, `Teleport`): Merkt sich automatisch die zuletzt aufgelöste IP jedes Datenbank-Hosts (sofortiger Fallback bei kurzzeitigen DNS-Störungen wie `Temporary failure in name resolution`), wiederholt transiente Netzwerkfehler automatisch und verbindet sich nach einem Start während einer DB-Störung selbstständig im Hintergrund nach.
+
+---
 
 ## Bauen und installieren
 
-Zum Bauen des JAR-Plugins wird ein JDK benötigt, und unter Windows kann der Build im Hauptordner des Repositorys mit `.\gradlew.bat jar sourcesJar` ausgeführt werden; die JAR-Datei wird danach unter `lib/GreenAttack-System-3.9.jar` abgelegt.
+Voraussetzung ist ein installiertes JDK (mindestens Java 21). Im Hauptordner des Projekts baut folgender Befehl das Plugin und führt alle JUnit-5-Tests aus:
 
-Das Quellcode-Archiv soll zusammen mit den Gradle-Dateien und dem kompletten `src`-Ordner verteilt werden, damit das Projekt ohne Dekompilierung geöffnet und verändert werden kann; für Paper 1.21.11 wird Java 21 benötigt, während neuere Paper-Versionen ihre jeweils unterstützte Server-Java-Version voraussetzen.
+```powershell
+.\gradlew.bat clean test build --no-daemon
+```
+
+Die fertige Plugin-JAR liegt anschließend unter `lib/GreenAttack-System-4.6.jar`. Nach Änderungen an Konfigurationsdateien unter `plugins/GreenAttack-System/features/<feature>/config.yml` können die Einstellungen im laufenden Betrieb mit `/greenattack reload` neu eingelesen werden.
