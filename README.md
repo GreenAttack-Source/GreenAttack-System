@@ -112,7 +112,7 @@
 - **Starterkit (`features/kit/`)**: `/kit set` speichert das aktuelle Inventar als Starterkit, das neuen Spielern beim ersten Beitritt mit leerem Inventar automatisch gegeben wird.
 - **Server-Neuigkeiten (`features/news/`)**: `/news` (`/updates`) öffnet ein automatisch paginiertes Minecraft-Buch; Teammitglieder pflegen Einträge per `/newsconfig <add|delete|clear>`.
 - **Item-Signatur (`features/isign/`)**: `/isign [Spieler]` versieht das gehaltene Item mit einer Signatur.
-- **One-Klick-Abbau (`features/one-klick/`)**: `/one-klick` (`/oneclick`) aktiviert Kettenabbau für zusammenhängende Blöcke (bis `max-blocks-per-click`, Standard `128`) auf der gehaltenen Axt oder Spitzhacke.
+- **VeinMiner (`features/veinminer/`)**: Spieler-Befehl **`/veinminer`** (`system.veinminer`) schaltet Kettenabbau (Erze inkl. Deepslate-Paare sowie Holz-Logs/Stämme bis `max-blocks-per-click`, Standard `128`) direkt für das **aktuell gehaltene Werkzeug** (Axt oder Spitzhacke) ein und mit demselben Befehl wieder aus — deutlich erkennbar über eine konfigurierbare **Lore-Markierung** (`&a✦ VeinMiner &7(Aktiv)`). Löst beim Abbauen keine Fehlalarme im AntiCheat aus, während AntiCheat weiterhin normal aktiv bleibt (Sneaken baut weiterhin einzelne Blöcke ab).
 
 ### 7. Administration, Moderation, Performance & eigene Befehle
 - **Server-Verwaltung (`features/admin/`)**: `/greenattack reload`, `/greenattack slots <Anzahl>` und `/slots <Anzahl>`.
@@ -200,7 +200,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/kit set` | `system.kit.admin` | Speichert das Starterkit für neue Spieler. |
 | `/news` (`/updates`) & `/newsconfig <add\|delete\|clear>` | `system.news.view`, `system.news.config` | Zeigt das Neuigkeiten-Buch bzw. bearbeitet dessen Einträge. |
 | `/isign [Spieler]` | `system.isign`, `system.isign.admin` | Signiert das Item in der Hand. |
-| `/one-klick` (`/oneclick`) | `system.oneclick.admin` | Aktiviert One-Klick-Abbau auf der gehaltenen Axt oder Spitzhacke. |
+| `/veinminer` | `system.veinminer` | Schaltet VeinMiner (Erze & Holz-Logs) inkl. Lore-Markierung für die aktuell gehaltene Axt oder Spitzhacke ein oder wieder aus (AntiCheat-kompatibel). |
 | `/fly [Spieler]` | `system.fly.use`, `system.fly.other`, `system.fly.admin` | Schaltet Fliegen für sich selbst oder andere Spieler um. |
 | `/gamemode <Modus> [Spieler]` (`/gm`, `/gms`, `/gmc`, `/gma`, `/gmsp`, `/gm0`–`/gm3`) | `system.gamemode`, `system.gamemode.<modus>`, `system.gamemode.other`, `system.gamemode.admin` | Ändert den eigenen oder fremden Spielmodus. |
 | `/db [hand]` | `system.db.use`, `system.db.add`, `system.db.admin` | Öffnet die Item-Datenbank oder fügt das gehaltene Item hinzu. |
