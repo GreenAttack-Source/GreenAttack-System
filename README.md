@@ -53,10 +53,10 @@
 
 ### 1. Chunk-Claims & Gebietsschutz (`features/chunks/`)
 - **Spieler- & Clan-Claims sauber getrennt**: Einzelspieler-Chunks liegen in `features/chunks/chunks.yml`, Clan-Chunks und Clan-Chunk-Settings getrennt in `features/clans/chunks.yml`. Werden Einträge entfernt oder Clans aufgelöst, bereinigt das Plugin betroffene Chunks automatisch in **Overworld, Nether und End**.
-- **Zusammenhängende Gebiete (`1..N`)**: Direkt angrenzende Chunks desselben Besitzers bzw. Clans bilden automatisch ein zusammenhängendes Gebiet. Titel, eigener Teleport-Punkt (`/chunk tp set` / `/clan chunk tp set`), Bans (`/chunk ban` / `/chunk entban`) und die Schutz-Flags `pvp`, `pve` und `explosion` gelten für das gesamte Gebiet und vererben sich beim angrenzenden Nachclaimen.
-- **Gebietsschutz & Komfort**: Schützt Blöcke, Container, Entities sowie Ackerboden (Farmland gegen Zertrampeln). Zeigt Gebiets-Titel & Action Bar beim Betreten sowie zuverlässig nach **Teleport**, **Join/Spawn**, **Respawn** und **Weltwechsel**.
+- **Zusammenhängende Gebiete (`1..N`)**: Direkt angrenzende Chunks desselben Besitzers bzw. Clans bilden automatisch ein zusammenhängendes Gebiet. Titel, eigener Teleport-Punkt (`/chunk tp set` / `/clan chunk tp set`), Bans (`/chunk ban` / `/chunk entban`) und die Explosions-Einstellung (`explosion`) gelten für das gesamte Gebiet und vererben sich beim angrenzenden Nachclaimen.
+- **Gebietsschutz & Komfort**: Schützt Blöcke, Container, Ackerboden (Farmland gegen Zertrampeln) sowie **alle Entities / PvE** (Angreifen & Interaktionen in gesicherten Chunks sind ausschließlich mit Trust/Besitzer-/Clanrecht erlaubt). Zeigt Gebiets-Titel & Action Bar beim Betreten sowie zuverlässig nach **Teleport**, **Join/Spawn**, **Respawn** und **Weltwechsel**.
 - **Preise & Limits**: Über `cost.claim` (`free` oder Betrag, z. B. `250`) pro Chunk konfigurierbar; individuelle Limits per LuckPerms (`claim.claims.N` oder `claim.claims.unlimited`).
-- **Admin-Steuerung (`/chunkadmin`)**: Eigener Admin-Befehl für `unclaim`, `settings` (`title`, `pvp`, `pve`, `explosion`), `tp <Spieler> <Nr>`, `ban` und `entban` (bewusst ohne `/chunkadmin claim` und ohne `/chunk admin`).
+- **Admin-Steuerung (`/chunkadmin`)**: Eigener Admin-Befehl für `unclaim`, `settings` (`title`, `explosion`), `tp <Spieler> <Nr>`, `ban` und `entban` (bewusst ohne `/chunkadmin claim` und ohne `/chunk admin`).
 
 ### 2. Persönliches `/pvp`-System & `%pvp%` für TAB (`features/pvp/`)
 - **Umschalten mit `/pvp`**: Spieler schalten ihr persönliches PvP mit `/pvp` (oder `/pvp an` / `/pvp aus`) um; Admins können mit `/pvp <Spieler> [an|aus]` eingreifen. Ein konfigurierbarer Kampf-Cooldown (`combat-cooldown-seconds`) verhindert das Ausschalten mitten im Kampf.
@@ -80,8 +80,9 @@
 ### 3. Clan-System & Clan-Settings-GUI (`features/clans/`)
 - **Vollständige Clan-Verwaltung (`/clan`)**: Übersichtliches Menü für Mitglieder, eigene Rollen & Rechte, Einladungen, Name/Tag, Clan-Chat (`@clan <Nachricht>` direkt im normalen Chat), Clan-Homes, Clan-Chunks und Clan-Tresor.
 - **Clan-Settings-GUI (`/clan` → `Settings` oder `/clanadmin settings <Clan>`)**:
-  - Vier schaltbare Einstellungen mit Beschreibungs-Buch (`BOOK`) oben und Farbstoff darunter (`Grau` = deaktiviert / `Lime` = aktiviert): **`PvP`**, **`PvP Member`**, **`PvE`** und **`Explosion`**.
-  - **`PvP Member`** steuert global, ob Mitglieder desselben Clans sich gegenseitig schlagen dürfen.
+  - Zwei schaltbare Einstellungen mit Beschreibungs-Buch (`BOOK`) oben und Farbstoff darunter (`Grau` = `AUS / Geschützt` / `Lime` = `AN / Erlaubt`): **`PvP Member`** und **`Explosion`**.
+  - **`PvP Member`** steuert global (ohne OP-Bypass), ob Mitglieder desselben Clans sich gegenseitig verletzen dürfen (nur wenn beide `/pvp` an haben).
+  - **`Explosion`** steuert, ob TNT-, Creeper- und sonstige Explosionen in den Clan-Chunks erlaubt oder blockiert sind.
 - **Tag-Farben & Farbverläufe**: Unterstützt Standardfarben, Hex-Farben (`#RRGGBB`) und mehrstufige Verläufe (`#ff0000:#ff8800:#ffff00`) — wahlweise kostenlos, für Kristalle oder für Economy-Geld.
 - **Clan-Tresor (`/clan tresor [Seite]`)**: Mehrseitiges gemeinsames Clan-Lager mit MySQL-Lease-Schutz gegen Duplizierung bei mehreren Servern.
 - **Lokal oder MySQL/MariaDB**: Speichert standardmäßig lokal in `features/clans/clans.yml` oder bei aktivierter Datenbank serverübergreifend über das gesamte Netzwerk.
@@ -145,7 +146,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/chunk trust <add\|remove\|list> [Spieler] [all]` | `claim.trust.add`, `claim.trust.remove`, `claim.trust.list` | Verwaltet vertraute Spieler für das aktuelle Gebiet oder alle eigenen Chunks (`all`). |
 | `/chunk ban <Spieler> [all]` & `/chunk entban <Spieler> [all]` | `claim.ban` | Sperrt oder entsperrt Spieler für das aktuelle Gebiet oder alle eigenen Chunks. |
 | `/chunk settings title <Text\|reset>` | `claim.settings.title` | Setzt einen eigenen Gebiets-Titel oder setzt ihn zurück. |
-| `/chunk settings <pvp\|pve\|explosion> <true\|false>` | `claim.settings.title` | Schaltet PvP, PvE oder Explosionen für das aktuelle zusammenhängende Claim-Gebiet um. |
+| `/chunk settings explosion <true\|false>` | `claim.settings.title` | Schaltet Explosionen (TNT, Creeper etc.) für das aktuelle zusammenhängende Claim-Gebiet ein oder aus. |
 | `/chunk info` & `/chunk help` | `claim.info`, `claim.help` | Zeigt Chunk-Informationen bzw. die Befehlshilfe. |
 | `/chunkadmin <unclaim\|settings\|tp\|ban\|entban>` | `claim.admin` (`claim.admin.unclaim`, `claim.admin.settings.title`, `claim.admin.bypass`, `claim.admin.ban`, `claim.admin.trust`) | Administrative Verwaltung fremder Chunks (ohne `/chunkadmin claim`). |
 | `/pvp [an\|aus]` & `/pvp <Spieler> [an\|aus]` | `system.pvp`, `system.pvp.admin` | Schaltet das persönliche PvP um (mit stillem individuellem Keep-Inventory bei PvP aus). |
