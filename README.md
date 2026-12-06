@@ -81,7 +81,7 @@
 ### 3. 1v1-Duel-System & flache Duel-Arena-Welt (`features/duel/`)
 - **Herausforderung per GUI (`/duel <Spieler>`)**: Öffnet ein Auswahlmenü mit zwei Modi — die Einladung enthält klickbare **`[Annehmen]`** / **`[Ablehnen]`**-Buttons (`/duel accept`, `/duel deny`, Aufgeben via `/duel leave`).
   - **Standard-Modus (Eigene Items, `Keep-Inventory: AUS`)**: Beide kämpfen mit ihrer aktuell gefarmten Ausrüstung. Der Verlierer verliert seine Items; der Gewinner hat standardmäßig 5 Sekunden Zeit zum Einsammeln, bevor er zurückteleportiert wird.
-  - **Kit-Modus (Server-Kit)**: Ein Admin speichert sein aktuelles Inventar inkl. Rüstung & Off-Hand per **`/dueladmin kit set`**. Vor dem Duel wird das eigene Inventar beider Spieler absturzsicher gesichert (`features/duel/backups/`) und nach dem Duel vollständig wiederhergestellt.
+  - **Kit-Modus (Server-Kits)**: Admins speichern beliebig viele benannte Kits (Inventar inkl. Rüstung & Off-Hand) per **`/dueladmin setkit <Kitname>`** (`system.duel.admin.setkit`) und löschen sie per **`/dueladmin delkit <Kitname>`** (`system.duel.admin.delkit`). Bei mehreren Kits öffnet `/duel` direkt ein Kit-Auswahlmenü. Vor dem Duel wird das eigene Inventar beider Spieler absturzsicher gesichert (`features/duel/backups/`) und nach dem Duel vollständig wiederhergestellt.
 - **Dedizierte flache Duel-Welt (`duel_arena`)**: Automatisch erzeugte flache Welt ohne Strukturen, **ohne Kreaturen**, **immer Tag** (Mittag) und **ohne Regen**, mit isolierten Arena-Plattformen für beliebig viele gleichzeitige Duels.
 - **Faire Kampfregeln**: Überspringt während eines aktiven Duels das persönliche `/pvp` sowie Clan-`PvP Member`, blockiert Item-Drops (`Q`) und Flucht-Befehle, erlaubt aber uneingeschränkt Interaktionen, Wurf-/Verweiltränke, Essen, Bögen, Schilde und Enderperlen innerhalb der Arena.
 
@@ -159,7 +159,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/chunkadmin <unclaim\|settings\|tp\|ban\|entban>` | `claim.admin` (`claim.admin.unclaim`, `claim.admin.settings.title`, `claim.admin.bypass`, `claim.admin.ban`, `claim.admin.trust`) | Administrative Verwaltung fremder Chunks (ohne `/chunkadmin claim`). |
 | `/pvp [an\|aus]` & `/pvp <Spieler> [an\|aus]` | `system.pvp`, `system.pvp.admin` | Schaltet das persönliche PvP um (mit stillem individuellem Keep-Inventory bei PvP aus). |
 | `/duel <Spieler \| accept \| deny \| leave>` | `system.duel` | Fordert Spieler per Modus-GUI (`Standard` / `Kit`) zu einem 1v1-Duel in der flachen Duel-Welt heraus (überspringt `/pvp`). |
-| `/dueladmin <kit set \| kit clear \| reload>` | `system.duel.admin` | Speichert Inventar, Rüstung & Off-Hand als Duel-Kit, löscht es oder lädt die Duel-Konfiguration neu. |
+| `/dueladmin <setkit <Kitname> \| delkit <Kitname> \| reload>` | `system.duel.admin`, `system.duel.admin.setkit`, `system.duel.admin.delkit` | Speichert Inventar, Rüstung & Off-Hand als benanntes Duel-Kit, löscht ein Kit oder lädt die Duel-Konfiguration neu. |
 
 ### Clans
 
