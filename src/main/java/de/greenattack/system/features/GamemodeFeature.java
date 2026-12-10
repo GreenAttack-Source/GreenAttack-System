@@ -45,7 +45,8 @@ public final class GamemodeFeature extends FeatureModule implements CommandExecu
          return true;
       }
 
-      GameMode mode = SHORTCUTS.get(label.toLowerCase(Locale.ROOT));
+      String normalizedLabel = stripNamespace(label);
+      GameMode mode = SHORTCUTS.get(normalizedLabel);
       int targetIndex;
       if (mode == null) {
          if (args.length < 1 || args.length > 2) {
@@ -61,7 +62,7 @@ public final class GamemodeFeature extends FeatureModule implements CommandExecu
          }
       } else {
          if (args.length > 1) {
-            this.send(sender, this.config.getString("messages.shortcut-usage", "&7Verwendung: &f/%label% [Spieler]").replace("%label%", label));
+            this.send(sender, this.config.getString("messages.shortcut-usage", "&7Verwendung: &f/%label% [Spieler]").replace("%label%", normalizedLabel));
             return true;
          }
 
@@ -76,7 +77,7 @@ public final class GamemodeFeature extends FeatureModule implements CommandExecu
             return true;
          }
 
-         target = this.plugin.getServer().getPlayer(args[targetIndex]);
+         target = this.plugin.getServer().getPlayerExact(args[targetIndex]);
          if (target == null) {
             this.send(
                sender,
@@ -99,8 +100,12 @@ public final class GamemodeFeature extends FeatureModule implements CommandExecu
       }
 
       target.setGameMode(mode);
+      if (target.getGameMode() != mode) {
+         this.sendPath(sender, "messages.change-cancelled", "&cDer Spielmodus konnte nicht geändert werden.");
+         return true;
+      }
       String modeName = this.modeName(mode);
-      if (otherTarget) {
+      if (otherTarget && !sender.equals(target)) {
          this.send(
             sender,
             this.config
@@ -118,12 +123,20 @@ public final class GamemodeFeature extends FeatureModule implements CommandExecu
       return true;
    }
 
+   private static String stripNamespace(String raw) {
+      if (raw == null) {
+         return "";
+      }
+      int colon = raw.indexOf(':');
+      return (colon >= 0 ? raw.substring(colon + 1) : raw).toLowerCase(Locale.ROOT);
+   }
+
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
       if (!this.isEnabled()) {
          return List.of();
       }
 
-      GameMode shortcutMode = SHORTCUTS.get(alias.toLowerCase(Locale.ROOT));
+      GameMode shortcutMode = SHORTCUTS.get(stripNamespace(alias));
       if (shortcutMode != null) {
          return args.length == 1 && this.hasFeaturePermission(sender, "system.gamemode.other") && this.canUseMode(sender, shortcutMode)
             ? this.onlinePlayerNames(args[0])

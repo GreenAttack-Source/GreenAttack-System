@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'de.greenattack'
-version = '3.8'
+version = '5.2'
 
 repositories {
     mavenCentral()
@@ -19,6 +19,14 @@ dependencies {
     }
     compileOnly 'me.clip:placeholderapi:2.12.3'
     compileOnly 'net.luckperms:api:5.5'
+
+    testImplementation 'io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
 }
 
 java {

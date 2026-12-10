@@ -84,7 +84,7 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
    }
 
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-      if (args.length == 1 && this.hasFeaturePermission(sender, this.config.getString("permissions.admin", "system.rank"))) {
+      if (this.isEnabled() && args.length == 1 && this.hasFeaturePermission(sender, this.config.getString("permissions.admin", "system.rank"))) {
          return "reload".startsWith(args[0].toLowerCase(Locale.ROOT)) ? List.of("reload") : List.of();
       } else {
          return List.of();
@@ -96,6 +96,10 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
    }
 
    private void openMenu(Player player, int requestedPage) {
+      if (this.kristallFeature == null || !this.kristallFeature.isEnabled()) {
+         this.sendPath(player, "messages.kristall-missing", "&cDas Kristall-System ist derzeit nicht verfügbar.");
+         return;
+      }
       RankFeature.RankMenuHolder holder = new RankFeature.RankMenuHolder();
       String title = color(this.config.getString("menu.title", "&8Rangmarkt"));
       Inventory inventory = Bukkit.createInventory(holder, 27, title);
@@ -149,30 +153,32 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
 
    @EventHandler
    public void onMenuClick(InventoryClickEvent event) {
-      if (event.getView().getTopInventory().getHolder() instanceof RankFeature.RankMenuHolder) {
+      if (event.getView().getTopInventory().getHolder() instanceof RankFeature.RankMenuHolder holder) {
          event.setCancelled(true);
-         if (event.getWhoClicked() instanceof Player player
-            && event.getClickedInventory() != null
-            && event.getClickedInventory().equals(event.getView().getTopInventory())) {
-            int slot = event.getRawSlot();
-            if (slot == 22) {
+         if (event.getWhoClicked() instanceof Player player) {
+            if (!this.isEnabled() || !this.hasFeaturePermission(player, this.config.getString("permissions.use", "system.rank.use"))) {
                player.closeInventory();
-            } else if (slot == 18 && ((RankFeature.RankMenuHolder)event.getView().getTopInventory().getHolder()).page > 0) {
-               this.openMenu(player, ((RankFeature.RankMenuHolder)event.getView().getTopInventory().getHolder()).page - 1);
-            } else if (slot == 26) {
-               RankFeature.RankMenuHolder holder = (RankFeature.RankMenuHolder)event.getView().getTopInventory().getHolder();
-               List<RankFeature.RankOffer> offers = this.loadOffers();
-               if ((holder.page + 1) * RANK_ROW_LENGTH < offers.size()) {
-                  this.openMenu(player, holder.page + 1);
-               }
-            } else {
-               RankFeature.RankMenuHolder holder = (RankFeature.RankMenuHolder)event.getView().getTopInventory().getHolder();
-               RankFeature.RankOffer offer = holder.offersBySlot.get(slot);
-               if (offer != null) {
+               return;
+            }
+            if (event.getClickedInventory() != null && event.getClickedInventory().equals(event.getView().getTopInventory())) {
+               int slot = event.getRawSlot();
+               if (slot == 22) {
+                  player.closeInventory();
+               } else if (slot == 18 && holder.page > 0) {
+                  this.openMenu(player, holder.page - 1);
+               } else if (slot == 26) {
                   List<RankFeature.RankOffer> offers = this.loadOffers();
-                  RankFeature.RankOffer currentOffer = offers.stream().filter(current -> current.key().equals(offer.key())).findFirst().orElse(null);
-                  if (currentOffer != null) {
-                     this.purchase(player, currentOffer, offers);
+                  if ((holder.page + 1) * RANK_ROW_LENGTH < offers.size()) {
+                     this.openMenu(player, holder.page + 1);
+                  }
+               } else {
+                  RankFeature.RankOffer offer = holder.offersBySlot.get(slot);
+                  if (offer != null) {
+                     List<RankFeature.RankOffer> offers = this.loadOffers();
+                     RankFeature.RankOffer currentOffer = offers.stream().filter(current -> current.key().equals(offer.key())).findFirst().orElse(null);
+                     if (currentOffer != null) {
+                        this.purchase(player, currentOffer, offers);
+                     }
                   }
                }
             }
@@ -189,6 +195,11 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
 
    private void purchase(Player player, RankFeature.RankOffer offer, List<RankFeature.RankOffer> offers) {
       UUID playerId = player.getUniqueId();
+      if (this.kristallFeature == null || !this.kristallFeature.isEnabled()) {
+         this.sendPath(player, "messages.kristall-missing", "&cDas Kristall-System ist derzeit nicht verfügbar.");
+         player.closeInventory();
+         return;
+      }
       if (!this.hasFeaturePermission(player, this.config.getString("permissions.use", "system.rank.use"))) {
          this.sendPath(player, "messages.no-permission", "&cDafür hast du keine Berechtigung.");
          player.closeInventory();
@@ -242,27 +253,32 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
          try {
             plan.apply();
             CompletionStage<?> save = plan.save();
-            save.whenComplete(
-               (ignored, failure) -> Bukkit.getScheduler()
-                  .runTask(
-                     this.plugin,
-                     () -> {
-                        this.pendingPurchases.remove(playerId);
-                        if (failure == null) {
-                           this.send(
-                              player,
-                              this.config
-                                 .getString("messages.purchase-success", "&aDu hast den Rang &f%rank% &afür &b%price% Kristalle &agekauft.")
-                                 .replace("%rank%", offer.plainName())
-                                 .replace("%price%", compactAmount(offer.price()))
-                           );
-                           player.closeInventory();
-                        } else {
-                           this.rollbackAndRefund(player, plan, offer);
-                        }
+            save.whenComplete((ignored, failure) -> {
+               if (!this.plugin.isEnabled()) {
+                  this.pendingPurchases.remove(playerId);
+                  if (failure != null) {
+                     this.rollbackAndRefund(player, plan, offer);
+                  }
+                  return;
+               }
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
+                  this.pendingPurchases.remove(playerId);
+                  if (failure == null) {
+                     if (player.isOnline()) {
+                        this.send(
+                           player,
+                           this.config
+                              .getString("messages.purchase-success", "&aDu hast den Rang &f%rank% &afür &b%price% Kristalle &agekauft.")
+                              .replace("%rank%", offer.plainName())
+                              .replace("%price%", compactAmount(offer.price()))
+                        );
+                        player.closeInventory();
                      }
-                  )
-            );
+                  } else {
+                     this.rollbackAndRefund(player, plan, offer);
+                  }
+               });
+            });
          } catch (ReflectiveOperationException | RuntimeException exception) {
             this.pendingPurchases.remove(playerId);
             this.plugin.getLogger().severe("Rangänderung für " + player.getName() + " konnte nicht gespeichert werden: " + exception.getMessage());
@@ -361,15 +377,31 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
 
          Object data = invoke(user, "data");
          if (invoke(data, "toCollection") instanceof Collection<?> existingNodes) {
+            Class<?> inheritanceNodeClass = Class.forName("net.luckperms.api.node.types.InheritanceNode", true, loader);
             ArrayList managedNodes = new ArrayList();
             ArrayList existingRankNodes = new ArrayList();
             int currentRankIndex = -1;
 
             for (int selectedIndex = 0; selectedIndex < offers.size(); selectedIndex++) {
-               Object node = createInheritanceNode(loader, resolvedGroupNames.get(selectedIndex));
+               String groupName = resolvedGroupNames.get(selectedIndex);
+               Object node = createInheritanceNode(loader, groupName);
                managedNodes.add(node);
-               if (existingNodes.stream().anyMatch(node::equals)) {
-                  existingRankNodes.add(node);
+               boolean matched = false;
+               for (Object existing : existingNodes) {
+                  if (inheritanceNodeClass.isInstance(existing)) {
+                     Object existingGroup = invoke(existing, "getGroupName");
+                     Object valueObj = invoke(existing, "getValue");
+                     boolean positive = !(valueObj instanceof Boolean b) || b;
+                     if (positive && existingGroup instanceof String existingGroupName && existingGroupName.equalsIgnoreCase(groupName)) {
+                        existingRankNodes.add(existing);
+                        matched = true;
+                     }
+                  } else if (node.equals(existing)) {
+                     existingRankNodes.add(existing);
+                     matched = true;
+                  }
+               }
+               if (matched) {
                   currentRankIndex = selectedIndex;
                }
             }
@@ -397,20 +429,24 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
    }
 
    private static String resolveGroupName(Object groupManager, String configuredName) throws ReflectiveOperationException {
-      if (invoke(groupManager, "getGroup", configuredName) instanceof Optional<?> exactMatch && exactMatch.isPresent()) {
-         return (String)invoke(exactMatch.get(), "getName");
-      } else {
-         Object loadedGroups = invoke(groupManager, "getLoadedGroups");
-         if (loadedGroups instanceof Iterable) {
-            for (Object group : (Iterable)loadedGroups) {
-               if (invoke(group, "getName") instanceof String actualName && actualName.equalsIgnoreCase(configuredName)) {
-                  return actualName;
-               }
+      Object exact = invoke(groupManager, "getGroup", configuredName);
+      if (exact instanceof Optional<?> exactMatch) {
+         if (exactMatch.isPresent()) {
+            return (String) invoke(exactMatch.get(), "getName");
+         }
+      } else if (exact != null) {
+         return (String) invoke(exact, "getName");
+      }
+      Object loadedGroups = invoke(groupManager, "getLoadedGroups");
+      if (loadedGroups instanceof Iterable) {
+         for (Object group : (Iterable)loadedGroups) {
+            if (invoke(group, "getName") instanceof String actualName && actualName.equalsIgnoreCase(configuredName)) {
+               return actualName;
             }
          }
-
-         return null;
       }
+
+      return null;
    }
 
    private List<RankFeature.RankOffer> loadOffers() {
@@ -439,11 +475,11 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
          }
 
          if (key == null || !key.matches("[A-Za-z0-9_-]+") || group == null || !group.matches("[A-Za-z0-9_-]+")
-            || !configuredGroups.add(group.toLowerCase(Locale.ROOT)) || material == null || price <= previousPrice) {
+            || !configuredGroups.add(group.toLowerCase(Locale.ROOT)) || material == null || !material.isItem() || material.isAir() || price <= previousPrice) {
             this.plugin
                .getLogger()
-               .warning("Ungültiges Rangangebot in features/rank/config.yml: " + key + ". Schlüssel, eindeutige LuckPerms-Gruppe, Item und steigender Kristallpreis müssen gültig sein.");
-            return List.of();
+               .warning("Ungültiges Rangangebot in features/rank/config.yml übersprungen: " + key + ". Schlüssel, eindeutige LuckPerms-Gruppe, Item und steigender Kristallpreis müssen gültig sein.");
+            continue;
          }
 
          offers.add(new RankFeature.RankOffer(key, RankFeature.ChatColorText.strip(display), color(display), group, price, material));
@@ -455,7 +491,7 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
 
    private ItemStack createItem(String materialName, String displayName, List<String> lore) {
       Material material = Material.matchMaterial(materialName == null ? "" : materialName);
-      if (material == null) {
+      if (material == null || !material.isItem() || material.isAir()) {
          material = Material.PAPER;
       }
 

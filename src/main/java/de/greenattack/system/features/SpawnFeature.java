@@ -101,7 +101,7 @@ public final class SpawnFeature extends FeatureModule implements CommandExecutor
                this.send(
                   sender, this.config.getString("messages.sent-other", "&aDu hast &e%player% &azum Spawn teleportiert.").replace("%player%", target.getName())
                );
-               if (this.config.getBoolean("notify-target", true)) {
+               if (this.config.getBoolean("notify-target", true) && !sender.equals(target)) {
                   this.send(target, this.config.getString("messages.target-teleported", "&aDu wurdest zum Spawn teleportiert."));
                }
             } else {
@@ -185,16 +185,23 @@ public final class SpawnFeature extends FeatureModule implements CommandExecutor
 
       for (String configuredGroup : priorities) {
          String group = this.normalizeGroup(configuredGroup);
-         if (group != null
-            && !group.equals("default")
-            && (
-               luckPermsGroups.contains(group)
-                  || this.hasFeaturePermission(player, "system.spawn.group." + group)
-                  || this.hasFeaturePermission(player, "system.spawn.group.*")
-            )) {
+         if (group != null && !group.equals("default") && luckPermsGroups.contains(group)) {
             Location groupSpawn = this.readSpawn(group);
             if (groupSpawn != null) {
                return groupSpawn;
+            }
+         }
+      }
+
+      for (String configuredGroup : priorities) {
+         String group = this.normalizeGroup(configuredGroup);
+         if (group != null && !group.equals("default")) {
+            String perm = "system.spawn.group." + group;
+            if (player.isPermissionSet(perm) && player.hasPermission(perm)) {
+               Location groupSpawn = this.readSpawn(group);
+               if (groupSpawn != null) {
+                  return groupSpawn;
+               }
             }
          }
       }
@@ -368,11 +375,18 @@ public final class SpawnFeature extends FeatureModule implements CommandExecutor
 
    @EventHandler(priority = EventPriority.HIGHEST)
    public void onPlayerRespawn(PlayerRespawnEvent event) {
-      if (this.isEnabled() && this.config.getBoolean("respawn-at-spawn", false)) {
-         Location spawn = this.findSpawn(event.getPlayer());
-         if (spawn != null) {
-            event.setRespawnLocation(spawn);
-         }
+      if (!this.isEnabled() || !this.config.getBoolean("respawn-at-spawn", false)) {
+         return;
+      }
+      if (event.getRespawnReason() != PlayerRespawnEvent.RespawnReason.DEATH) {
+         return;
+      }
+      if (!this.config.getBoolean("override-bed-spawn", false) && (event.isBedSpawn() || event.isAnchorSpawn())) {
+         return;
+      }
+      Location spawn = this.findSpawn(event.getPlayer());
+      if (spawn != null) {
+         event.setRespawnLocation(spawn);
       }
    }
 
@@ -386,7 +400,7 @@ public final class SpawnFeature extends FeatureModule implements CommandExecutor
    }
 
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-      if (!this.isEnabled()) {
+      if (!this.isEnabled() || args.length == 0) {
          return List.of();
       } else {
          String partial = args[args.length - 1].toLowerCase(Locale.ROOT);

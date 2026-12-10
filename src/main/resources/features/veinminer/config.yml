@@ -1,0 +1,16 @@
+enabled: true
+
+# Maximalzahl zusammenhängender Blöcke (Erze oder Holz-Logs) inklusive des abgebauten Blocks.
+max-blocks-per-click: 128
+
+# Lore-Markierung auf dem Werkzeug, solange VeinMiner aktiv ist.
+lore-line: "&a✦ VeinMiner &7(Aktiv)"
+
+messages:
+  disabled: "&cVeinMiner ist derzeit deaktiviert."
+  no-permission: "&cDazu hast du keine Rechte."
+  player-only: "&cDiesen Befehl können nur Spieler verwenden."
+  usage: "&7Verwendung: &f/veinminer"
+  invalid-item: "&cHalte dafür eine Axt oder Spitzhacke in der Haupthand."
+  enabled: "&aVeinMiner wurde für deine gehaltene &e%type% &aaktiviert."
+  disabled-item: "&cVeinMiner wurde für deine gehaltene &e%type% &cdeaktiviert."

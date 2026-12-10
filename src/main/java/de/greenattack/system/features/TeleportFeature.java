@@ -50,13 +50,18 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    private final Map<String, TeleportFeature.NetworkPlayer> proxyPlayersByName = new ConcurrentHashMap<>();
    private final Map<UUID, TeleportFeature.NetworkPlayer> proxyPlayersById = new ConcurrentHashMap<>();
    private final Set<UUID> proxyPendingReceivers = ConcurrentHashMap.newKeySet();
-   private boolean databaseRequested;
-   private boolean mysqlEnabled;
+   private final Map<UUID, Long> notifiedRequestCreatedAt = new ConcurrentHashMap<>();
+   private final Map<String, Long> dispatchedTransferTokens = new ConcurrentHashMap<>();
+   private final Map<String, TeleportFeature.NetworkPlayer> cachedDbPlayersByName = new ConcurrentHashMap<>();
+   private final Map<UUID, TeleportFeature.NetworkPlayer> cachedDbPlayersById = new ConcurrentHashMap<>();
+   private volatile boolean databaseRequested;
+   private volatile boolean mysqlEnabled;
    private String jdbcUrl;
    private String databaseUser;
    private String databasePassword;
    private String serverId;
    private BukkitTask presenceTask;
+   private BukkitTask crossServerPollTask;
    private BukkitTask proxyPlayerListTask;
    private volatile long proxySnapshotAt;
    private static final String VELOCITY_HOME_CHANNEL = "greenattack:home_connect";
@@ -69,6 +74,24 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       plugin.getServer().getMessenger().registerIncomingPluginChannel(plugin, "greenattack:home_connect", this);
       this.proxyPlayerListTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> this.requestProxyPlayerList(), 20L, 100L);
       this.initializeDatabase();
+   }
+
+   public record CachedNetworkTarget(UUID uuid, String name, String serverId) {
+   }
+
+   public boolean hasActiveProxyCompanion() {
+      return this.hasFreshProxySnapshot();
+   }
+
+   public CachedNetworkTarget findCachedNetworkTarget(String name) {
+      if (name == null || name.isBlank()) {
+         return null;
+      }
+      String lower = name.toLowerCase(Locale.ROOT);
+      TeleportFeature.NetworkPlayer found = this.hasFreshProxySnapshot()
+         ? this.proxyPlayersByName.get(lower)
+         : this.cachedDbPlayersByName.get(lower);
+      return found == null ? null : new CachedNetworkTarget(found.uuid(), found.name(), found.serverId());
    }
 
    public void reloadFeature() {
@@ -123,8 +146,18 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          this.presenceTask.cancel();
          this.presenceTask = null;
       }
+      if (this.crossServerPollTask != null) {
+         this.crossServerPollTask.cancel();
+         this.crossServerPollTask = null;
+      }
 
       this.mysqlEnabled = false;
+      this.cachedDbPlayersByName.clear();
+      this.cachedDbPlayersById.clear();
+      if (!this.isEnabled()) {
+         this.databaseRequested = false;
+         return;
+      }
       this.databaseRequested = this.config.getBoolean("database.enabled", false);
       if (this.databaseRequested) {
          this.serverId = this.config.getString("database.server-id", "").trim();
@@ -165,9 +198,13 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                }
 
                this.presenceTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this.plugin, this::refreshPresence, 600L, 600L);
+               this.crossServerPollTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this.plugin, this::pollCrossServerEvents, 30L, 30L);
                this.plugin.getLogger().info("Serverübergreifende TPA/TP-Datenbank ist bereit für Backend '" + this.serverId + "'.");
             } catch (Exception exception) {
                this.plugin.getLogger().severe("TPA/TP-Datenbank konnte nicht gestartet werden: " + exception.getMessage());
+               if (ResilientJdbc.isTransientConnectionError(exception) && this.plugin.isEnabled()) {
+                  this.scheduleTeleportDbRecovery();
+               }
             }
          } else {
             this.plugin.getLogger().severe("TPA/TP-Datenbank benötigt database.server-id und database.user in features/teleportsystem/config.yml.");
@@ -175,8 +212,42 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       }
    }
 
+   private void scheduleTeleportDbRecovery() {
+      Bukkit.getScheduler().runTaskLaterAsynchronously(this.plugin, () -> {
+         if (!this.plugin.isEnabled() || !this.isEnabled() || this.mysqlEnabled || this.jdbcUrl == null) {
+            return;
+         }
+         try (Connection connection = this.openDatabaseConnection()) {
+            this.createTeleportTables(connection);
+            try (PreparedStatement clear = connection.prepareStatement("UPDATE greenattack_network_players SET is_online=FALSE WHERE server_id=?")) {
+               clear.setString(1, this.serverId);
+               clear.executeUpdate();
+            }
+            Bukkit.getScheduler().runTask(this.plugin, () -> {
+               if (!this.plugin.isEnabled() || !this.isEnabled() || this.mysqlEnabled) {
+                  return;
+               }
+               this.mysqlEnabled = true;
+               for (Player online : Bukkit.getOnlinePlayers()) {
+                  this.knownOnlineNames.put(online.getUniqueId(), online.getName());
+                  this.updatePresence(online.getUniqueId(), online.getName(), true);
+               }
+               if (this.presenceTask != null) this.presenceTask.cancel();
+               if (this.crossServerPollTask != null) this.crossServerPollTask.cancel();
+               this.presenceTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this.plugin, this::refreshPresence, 600L, 600L);
+               this.crossServerPollTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this.plugin, this::pollCrossServerEvents, 30L, 30L);
+               this.plugin.getLogger().info("Serverübergreifende TPA/TP-Datenbank nachträglich bereit für Backend '" + this.serverId + "'.");
+            });
+         } catch (Exception ex) {
+            if (ResilientJdbc.isTransientConnectionError(ex) && this.plugin.isEnabled()) {
+               this.scheduleTeleportDbRecovery();
+            }
+         }
+      }, 300L);
+   }
+
    private Connection openDatabaseConnection() throws SQLException {
-      return DriverManager.getConnection(this.jdbcUrl, this.databaseUser, this.databasePassword);
+      return ResilientJdbc.getConnection(this.jdbcUrl, this.databaseUser, this.databasePassword);
    }
 
    private void createTeleportTables(Connection connection) throws SQLException {
@@ -194,8 +265,12 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             "CREATE TABLE IF NOT EXISTS greenattack_teleport_history (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, event_time BIGINT NOT NULL, player_name VARCHAR(32) NOT NULL, by_name VARCHAR(32) NOT NULL, target_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, INDEX idx_gc_tp_history_time (event_time)) ENGINE=InnoDB"
          );
          statement.executeUpdate(
-            "CREATE TABLE IF NOT EXISTS greenattack_tp_transfers (token CHAR(36) NOT NULL PRIMARY KEY, mover_uuid CHAR(36) NOT NULL, destination_uuid CHAR(36) NOT NULL, actor_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, expires_at BIGINT NOT NULL) ENGINE=InnoDB"
+            "CREATE TABLE IF NOT EXISTS greenattack_tp_transfers (token CHAR(36) NOT NULL PRIMARY KEY, mover_uuid CHAR(36) NOT NULL, destination_uuid CHAR(36) NOT NULL, destination_server VARCHAR(64) NOT NULL DEFAULT '', actor_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, expires_at BIGINT NOT NULL) ENGINE=InnoDB"
          );
+         try {
+            statement.executeUpdate("ALTER TABLE greenattack_tp_transfers ADD COLUMN destination_server VARCHAR(64) NOT NULL DEFAULT ''");
+         } catch (SQLException ignored) {
+         }
       }
    }
 
@@ -210,14 +285,13 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          try (
             Connection connection = this.openDatabaseConnection();
             PreparedStatement statement = connection.prepareStatement(
-               "UPDATE greenattack_network_players SET last_seen=? WHERE player_uuid=? AND server_id=? AND is_online=TRUE"
+               "INSERT INTO greenattack_network_players (player_uuid,player_name,server_id,is_online,last_seen) VALUES (?,?,?,TRUE,UNIX_TIMESTAMP()*1000) "
+                  + "ON DUPLICATE KEY UPDATE player_name=VALUES(player_name),server_id=VALUES(server_id),is_online=TRUE,last_seen=UNIX_TIMESTAMP()*1000"
             );
          ) {
-            long now = System.currentTimeMillis();
-
             for (Entry<UUID, String> entry : this.knownOnlineNames.entrySet()) {
-               statement.setLong(1, now);
-               statement.setString(2, entry.getKey().toString());
+               statement.setString(1, entry.getKey().toString());
+               statement.setString(2, entry.getValue());
                statement.setString(3, this.serverId);
                statement.addBatch();
             }
@@ -234,14 +308,13 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          try (
             Connection connection = this.openDatabaseConnection();
             PreparedStatement statement = connection.prepareStatement(
-               "INSERT INTO greenattack_network_players (player_uuid,player_name,server_id,is_online,last_seen) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE player_name=VALUES(player_name),server_id=VALUES(server_id),is_online=VALUES(is_online),last_seen=VALUES(last_seen)"
+               "INSERT INTO greenattack_network_players (player_uuid,player_name,server_id,is_online,last_seen) VALUES (?,?,?,?,UNIX_TIMESTAMP()*1000) ON DUPLICATE KEY UPDATE player_name=VALUES(player_name),server_id=VALUES(server_id),is_online=VALUES(is_online),last_seen=UNIX_TIMESTAMP()*1000"
             );
          ) {
             statement.setString(1, playerId.toString());
             statement.setString(2, playerName);
             statement.setString(3, this.serverId);
             statement.setBoolean(4, online);
-            statement.setLong(5, System.currentTimeMillis());
             statement.executeUpdate();
          } catch (SQLException exception) {
             this.plugin.getLogger().warning("Netzwerk-Spielerstatus konnte nicht gespeichert werden: " + exception.getMessage());
@@ -254,12 +327,11 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          try (
             Connection connection = this.openDatabaseConnection();
             PreparedStatement statement = connection.prepareStatement(
-               "UPDATE greenattack_network_players SET is_online=FALSE,last_seen=? WHERE player_uuid=? AND server_id=?"
+               "UPDATE greenattack_network_players SET is_online=FALSE,last_seen=UNIX_TIMESTAMP()*1000 WHERE player_uuid=? AND server_id=?"
             );
          ) {
-            statement.setLong(1, System.currentTimeMillis());
-            statement.setString(2, playerId.toString());
-            statement.setString(3, this.serverId);
+            statement.setString(1, playerId.toString());
+            statement.setString(2, this.serverId);
             statement.executeUpdate();
          } catch (SQLException exception) {
             this.plugin.getLogger().warning("Spielerstatus konnte beim Verlassen nicht aktualisiert werden: " + exception.getMessage());
@@ -270,15 +342,32 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    public void shutdownFeature() {
       if (this.presenceTask != null) {
          this.presenceTask.cancel();
+         this.presenceTask = null;
+      }
+      if (this.crossServerPollTask != null) {
+         this.crossServerPollTask.cancel();
+         this.crossServerPollTask = null;
       }
 
       if (this.proxyPlayerListTask != null) {
          this.proxyPlayerListTask.cancel();
+         this.proxyPlayerListTask = null;
+      }
+
+      if (this.mysqlEnabled && this.serverId != null && !this.serverId.isBlank()) {
+         try (Connection connection = this.openDatabaseConnection();
+              PreparedStatement clear = connection.prepareStatement("UPDATE greenattack_network_players SET is_online=FALSE WHERE server_id=?")) {
+            clear.setString(1, this.serverId);
+            clear.executeUpdate();
+         } catch (SQLException ignored) {
+         }
       }
 
       this.plugin.getServer().getMessenger().unregisterOutgoingPluginChannel(this.plugin, "greenattack:home_connect");
       this.plugin.getServer().getMessenger().unregisterIncomingPluginChannel(this.plugin, "greenattack:home_connect", this);
       this.mysqlEnabled = false;
+      this.cachedDbPlayersByName.clear();
+      this.cachedDbPlayersById.clear();
    }
 
    private boolean addDefault(String path, Object value) {
@@ -328,7 +417,13 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    private boolean handleTpa(CommandSender sender, String[] args) {
-      return args.length == 1 && args[0].equalsIgnoreCase("__notify") ? this.notifyPendingRequest(sender) : this.requestTeleport(sender, args, false);
+      if (args.length == 1 && args[0].equalsIgnoreCase("__notify")) {
+         if (!this.hasPermission(sender, "permissions.request", "system.tpa")) {
+            return true;
+         }
+         return this.notifyPendingRequest(sender);
+      }
+      return this.requestTeleport(sender, args, false);
    }
 
    private boolean requestTeleport(CommandSender sender, String[] args, boolean here) {
@@ -350,39 +445,68 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          return true;
       }
 
-      TeleportFeature.NetworkPlayer networkTarget = null;
-      Player target = Bukkit.getPlayerExact(args[0]);
-      if (target == null && this.hasFreshProxySnapshot()) {
-         networkTarget = this.findNetworkPlayer(args[0]);
-         if (networkTarget != null) {
-            target = Bukkit.getPlayer(networkTarget.uuid());
-         }
+      this.ensureDatabaseAvailable();
+      if (this.mysqlEnabled) {
+         return this.createNetworkRequest(player, args[0], here);
       }
 
+      Player target = Bukkit.getPlayerExact(args[0]);
+      if (target != null && !player.canSee(target)) {
+         target = null;
+      }
       if (target == null) {
-         String targetName = networkTarget == null ? args[0] : networkTarget.name();
-         if (!this.sendProxyTpaRequest(player, targetName, here, false)) {
+         if (this.hasFreshProxySnapshot()) {
+            TeleportFeature.NetworkPlayer networkTarget = this.findNetworkPlayer(args[0]);
+            if (networkTarget != null) {
+               if (networkTarget.uuid().equals(player.getUniqueId())) {
+                  this.sendPath(sender, "messages.cannot-target-self", "&cDu kannst dich nicht selbst auswählen.");
+                  return true;
+               }
+               if (!this.sendProxyTpaRequest(player, networkTarget.name(), here, false)) {
+                  this.sendPath(player, "messages.teleport-failed", "&cDie Anfrage konnte nicht an Velocity gesendet werden.");
+               }
+               return true;
+            }
+         }
+         this.sendPath(player, "messages.player-not-found", "&cDieser Spieler ist nicht online.");
+         return true;
+      }
+
+      if (target.equals(player)) {
+         this.sendPath(sender, "messages.cannot-target-self", "&cDu kannst dich nicht selbst auswählen.");
+         return true;
+      }
+
+      if (this.hasFreshProxySnapshot()) {
+         if (!this.sendProxyTpaRequest(player, target.getName(), here, this.autoAccept.contains(target.getUniqueId()))) {
             this.sendPath(player, "messages.teleport-failed", "&cDie Anfrage konnte nicht an Velocity gesendet werden.");
          }
-
          return true;
-      } else {
-         if (target.equals(player)) {
-            this.sendPath(sender, "messages.cannot-target-self", "&cDu kannst dich nicht selbst auswählen.");
-            return true;
-         }
-
-         if (!this.mysqlEnabled) {
-            if (!this.sendProxyTpaRequest(player, target.getName(), here, false)) {
-               this.sendPath(player, "messages.teleport-failed", "&cDie Anfrage konnte nicht an Velocity gesendet werden.");
-            }
-
-            return true;
-         } else {
-            this.ensureDatabaseAvailable();
-            return this.createNetworkRequest(player, target.getName(), here);
-         }
       }
+
+      // Lokaler Modus (ohne MySQL / ohne Velocity-Companion-Plugin)
+      if (this.autoAccept.contains(target.getUniqueId())) {
+         Player teleported = here ? target : player;
+         Player destination = here ? player : target;
+         if (!this.performTeleport(teleported, destination, player.getName(), here ? "TPA-HERE (AUTO)" : "TPA (AUTO)")) {
+            this.sendPath(player, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
+         } else {
+            this.sendPath(player, "messages.teleported", "&aTeleportiert.");
+            this.send(
+               target,
+               here
+                  ? "&aDu wurdest automatisch zu &e" + player.getName() + " &ateleportiert."
+                  : "&e" + player.getName() + " &ahat sich zu dir teleportiert."
+            );
+         }
+         return true;
+      }
+
+      long timeoutMillis = Math.max(0L, this.config.getLong("request.expires-seconds", 0L)) * 1000L;
+      this.requestsByReceiver.put(target.getUniqueId(), new TeleportFeature.TeleportRequest(player.getUniqueId(), target.getUniqueId(), here, System.currentTimeMillis(), timeoutMillis));
+      this.send(player, this.config.getString("messages.request-sent", "&aTeleport-Anfrage an &e%player% &agesendet.").replace("%player%", target.getName()));
+      this.showRequestToTarget(target, player.getName(), here);
+      return true;
    }
 
    private boolean createNetworkRequest(Player requester, String targetInput, boolean here) {
@@ -409,7 +533,12 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                this.sendPath(requester, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
             } else {
                this.sendPath(requester, "messages.teleported", "&aTeleportiert.");
-               this.send(localTarget, "&e" + requester.getName() + " &ahat sich zu dir teleportiert.");
+               this.send(
+                  localTarget,
+                  here
+                     ? "&aDu wurdest automatisch zu &e" + requester.getName() + " &ateleportiert."
+                     : "&e" + requester.getName() + " &ahat sich zu dir teleportiert."
+               );
             }
 
             return true;
@@ -449,9 +578,8 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          this.send(requester, this.config.getString("messages.request-sent", "&aTeleport-Anfrage an &e%player% &agesendet.").replace("%player%", target.name()));
          Player localTarget = Bukkit.getPlayer(target.uuid());
          if (localTarget != null) {
+            this.notifiedRequestCreatedAt.put(localTarget.getUniqueId(), now);
             this.showRequestToTarget(localTarget, requester.getName(), here);
-         } else if (!this.requestNetworkConnect(requester, target.uuid(), target.serverId(), "/tpa __notify")) {
-            this.sendPath(requester, "messages.teleport-failed", "&cDie Anfrage wurde gespeichert, aber der Spieler konnte nicht benachrichtigt werden.");
          }
 
          return true;
@@ -489,7 +617,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    private boolean acceptNetworkRequest(Player receiver) {
       TeleportFeature.NetworkTeleportRequest request = this.readNetworkRequest(receiver.getUniqueId());
       if (request == null) {
-         this.sendProxyTpaControl(receiver, "tpa-accept");
+         this.sendPath(receiver, "messages.no-request", "&cDu hast keine offene Teleport-Anfrage.");
          return true;
       }
 
@@ -551,7 +679,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    private boolean denyNetworkRequest(Player receiver) {
       TeleportFeature.NetworkTeleportRequest request = this.readNetworkRequest(receiver.getUniqueId());
       if (request == null) {
-         this.sendProxyTpaControl(receiver, "tpa-deny");
+         this.sendPath(receiver, "messages.no-request", "&cDu hast keine offene Teleport-Anfrage.");
          return true;
       } else {
          this.deleteNetworkRequest(receiver.getUniqueId());
@@ -559,6 +687,13 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             receiver,
             this.config.getString("messages.request-denied", "&cTeleport-Anfrage von &e%player% &cabgelehnt.").replace("%player%", request.requesterName())
          );
+         Player localRequester = Bukkit.getPlayer(request.requesterUuid());
+         if (localRequester != null && localRequester.isOnline()) {
+            this.send(
+               localRequester,
+               this.config.getString("messages.request-denied-by", "&e%player% &chat deine Teleport-Anfrage abgelehnt.").replace("%player%", receiver.getName())
+            );
+         }
          return true;
       }
    }
@@ -584,17 +719,15 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          return null;
       }
 
-      long cutoff = System.currentTimeMillis() - 120000L;
       String sql = uuid == null
-         ? "SELECT player_uuid,player_name,server_id FROM greenattack_network_players WHERE is_online=TRUE AND last_seen>=? AND LOWER(player_name)=LOWER(?) LIMIT 1"
-         : "SELECT player_uuid,player_name,server_id FROM greenattack_network_players WHERE is_online=TRUE AND last_seen>=? AND player_uuid=? LIMIT 1";
+         ? "SELECT player_uuid,player_name,server_id FROM greenattack_network_players WHERE is_online=TRUE AND last_seen>=(UNIX_TIMESTAMP()*1000 - 120000) AND LOWER(player_name)=LOWER(?) LIMIT 1"
+         : "SELECT player_uuid,player_name,server_id FROM greenattack_network_players WHERE is_online=TRUE AND last_seen>=(UNIX_TIMESTAMP()*1000 - 120000) AND player_uuid=? LIMIT 1";
 
       try (
          Connection connection = this.openDatabaseConnection();
          PreparedStatement statement = connection.prepareStatement(sql);
       ) {
-         statement.setLong(1, cutoff);
-         statement.setString(2, uuid == null ? input : uuid.toString());
+         statement.setString(1, uuid == null ? input : uuid.toString());
 
          try (ResultSet result = statement.executeQuery()) {
             return result.next() ? new TeleportFeature.NetworkPlayer(UUID.fromString(result.getString(1)), result.getString(2), result.getString(3)) : null;
@@ -688,31 +821,240 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    private boolean createNetworkTransfer(Player actor, UUID moverId, UUID destinationId, String actorName, String type, String destinationServer) {
+      if (destinationServer == null || destinationServer.isBlank()) {
+         return false;
+      }
       UUID token = UUID.randomUUID();
 
-      try (
-         Connection connection = this.openDatabaseConnection();
-         PreparedStatement statement = connection.prepareStatement(
-            "INSERT INTO greenattack_tp_transfers (token,mover_uuid,destination_uuid,actor_name,teleport_type,expires_at) VALUES (?,?,?,?,?,?)"
-         );
-      ) {
-         statement.setString(1, token.toString());
-         statement.setString(2, moverId.toString());
-         statement.setString(3, destinationId.toString());
-         statement.setString(4, actorName);
-         statement.setString(5, type);
-         statement.setLong(6, System.currentTimeMillis() + 60000L);
-         statement.executeUpdate();
+      try (Connection connection = this.openDatabaseConnection()) {
+         try (PreparedStatement delPrev = connection.prepareStatement("DELETE FROM greenattack_tp_transfers WHERE mover_uuid=?")) {
+            delPrev.setString(1, moverId.toString());
+            delPrev.executeUpdate();
+         }
+         try (PreparedStatement statement = connection.prepareStatement(
+            "INSERT INTO greenattack_tp_transfers (token,mover_uuid,destination_uuid,destination_server,actor_name,teleport_type,expires_at) VALUES (?,?,?,?,?,?,UNIX_TIMESTAMP()*1000 + 60000)"
+         )) {
+            statement.setString(1, token.toString());
+            statement.setString(2, moverId.toString());
+            statement.setString(3, destinationId.toString());
+            statement.setString(4, destinationServer);
+            statement.setString(5, actorName);
+            statement.setString(6, type);
+            statement.executeUpdate();
+         }
       } catch (SQLException exception) {
          throw new TeleportFeature.TeleportStorageException(exception);
       }
 
-      if (this.requestNetworkConnect(actor, moverId, destinationServer, "/tp __finish " + token)) {
-         return true;
+      Player localMover = Bukkit.getPlayer(moverId);
+      if (localMover != null) {
+         if (destinationServer.equalsIgnoreCase(this.serverId)) {
+            this.deleteNetworkTransfer(token);
+            Player localDest = Bukkit.getPlayer(destinationId);
+            return localDest != null && this.performTeleport(localMover, localDest, actorName, type);
+         }
+         this.dispatchedTransferTokens.put(token.toString(), System.currentTimeMillis());
+         this.send(localMover, "&aVerbinde zu &e" + destinationServer + " &afür den Teleport...");
+         if (this.sendBungeeConnect(localMover, destinationServer)) {
+            return true;
+         }
+         this.deleteNetworkTransfer(token);
+         return false;
       }
 
-      this.deleteNetworkTransfer(token);
-      return false;
+      // Der Zielspieler befindet sich auf einem anderen Backend-Server: dessen Poll-Task übernimmt den Connect/Teleport.
+      return true;
+   }
+
+   private boolean sendBungeeConnect(Player player, String targetServer) {
+      if (player == null || !player.isOnline() || targetServer == null || targetServer.isBlank()) {
+         return false;
+      }
+      try {
+         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+         try (DataOutputStream output = new DataOutputStream(bytes)) {
+            output.writeUTF("Connect");
+            output.writeUTF(targetServer);
+         }
+         player.sendPluginMessage(this.plugin, "BungeeCord", bytes.toByteArray());
+         return true;
+      } catch (IOException | RuntimeException exception) {
+         this.plugin.getLogger().warning("BungeeCord-Connect zu '" + targetServer + "' fehlgeschlagen: " + exception.getMessage());
+         return false;
+      }
+   }
+
+   private void pollCrossServerEvents() {
+      if (!this.isEnabled() || !this.mysqlEnabled) {
+         return;
+      }
+      long now = System.currentTimeMillis();
+      this.dispatchedTransferTokens.entrySet().removeIf(entry -> now - entry.getValue() > 120_000L);
+      try (Connection connection = this.openDatabaseConnection()) {
+         // 1. Online-Netzwerkspieler asynchron cachen (für non-blocking Tab-Complete und /msg)
+         Map<String, TeleportFeature.NetworkPlayer> refreshedByName = new HashMap<>();
+         Map<UUID, TeleportFeature.NetworkPlayer> refreshedById = new HashMap<>();
+         try (PreparedStatement onlineStmt = connection.prepareStatement(
+            "SELECT player_uuid,player_name,server_id FROM greenattack_network_players WHERE is_online=TRUE AND last_seen>=(UNIX_TIMESTAMP()*1000 - 120000)"
+         ); ResultSet rs = onlineStmt.executeQuery()) {
+            while (rs.next()) {
+               try {
+                  UUID uid = UUID.fromString(rs.getString(1));
+                  String pname = rs.getString(2);
+                  String sid = rs.getString(3);
+                  TeleportFeature.NetworkPlayer np = new TeleportFeature.NetworkPlayer(uid, pname, sid);
+                  refreshedByName.put(pname.toLowerCase(Locale.ROOT), np);
+                  refreshedById.put(uid, np);
+               } catch (IllegalArgumentException ignored) {
+               }
+            }
+         }
+         this.cachedDbPlayersByName.keySet().retainAll(refreshedByName.keySet());
+         this.cachedDbPlayersByName.putAll(refreshedByName);
+         this.cachedDbPlayersById.keySet().retainAll(refreshedById.keySet());
+         this.cachedDbPlayersById.putAll(refreshedById);
+
+         // 2. Abgelaufene Zeilen aufräumen
+         try (Statement cleanup = connection.createStatement()) {
+            cleanup.executeUpdate("DELETE FROM greenattack_tp_transfers WHERE expires_at < (UNIX_TIMESTAMP()*1000)");
+            cleanup.executeUpdate("DELETE FROM greenattack_tpa_requests WHERE expires_at > 0 AND expires_at < (UNIX_TIMESTAMP()*1000)");
+         } catch (SQLException ignored) {
+         }
+
+         if (this.knownOnlineNames.isEmpty()) {
+            return;
+         }
+
+         // 3. Ausstehende Transfers (sowohl Serverwechsel als auch Remote-ausgelöste lokale Teleports!)
+         try (PreparedStatement transferStmt = connection.prepareStatement(
+            "SELECT token,mover_uuid,destination_uuid,destination_server,actor_name,teleport_type FROM greenattack_tp_transfers WHERE expires_at >= (UNIX_TIMESTAMP()*1000) AND destination_server <> ''"
+         ); ResultSet rs = transferStmt.executeQuery()) {
+            while (rs.next()) {
+               String token = rs.getString("token");
+               UUID moverUuid = UUID.fromString(rs.getString("mover_uuid"));
+               if (!this.knownOnlineNames.containsKey(moverUuid)) {
+                  continue;
+               }
+               UUID destUuid = UUID.fromString(rs.getString("destination_uuid"));
+               String destServer = rs.getString("destination_server");
+               String actorName = rs.getString("actor_name");
+               String tpType = rs.getString("teleport_type");
+
+               if (this.serverId != null && destServer.equalsIgnoreCase(this.serverId)) {
+                  // Beide Spieler sind bereits auf diesem Server (z.B. /tp Alice Bob von anderem Backend ausgelöst)
+                  if (this.dispatchedTransferTokens.putIfAbsent(token, now) == null) {
+                     try (PreparedStatement del = connection.prepareStatement("DELETE FROM greenattack_tp_transfers WHERE token=?")) {
+                        del.setString(1, token);
+                        del.executeUpdate();
+                     }
+                     Bukkit.getScheduler().runTask(this.plugin, () -> {
+                        Player mover = Bukkit.getPlayer(moverUuid);
+                        Player destination = Bukkit.getPlayer(destUuid);
+                        if (mover != null && mover.isOnline() && destination != null && destination.isOnline()) {
+                           if (this.performTeleport(mover, destination, actorName, tpType)) {
+                              this.sendPath(mover, "messages.teleported", "&aTeleportiert.");
+                           }
+                        }
+                     });
+                  }
+               } else if (this.dispatchedTransferTokens.putIfAbsent(token, now) == null) {
+                  Bukkit.getScheduler().runTask(this.plugin, () -> {
+                     Player mover = Bukkit.getPlayer(moverUuid);
+                     if (mover != null && mover.isOnline()) {
+                        this.send(mover, "&aVerbinde zu &e" + destServer + " &afür den Teleport...");
+                        this.sendBungeeConnect(mover, destServer);
+                     }
+                  });
+               }
+            }
+         }
+
+         // 4. Offene TPA-Benachrichtigungen für lokal verbundene Empfänger
+         try (PreparedStatement reqStmt = connection.prepareStatement(
+            "SELECT receiver_uuid,requester_name,here,created_at,expires_at FROM greenattack_tpa_requests WHERE expires_at=0 OR expires_at >= (UNIX_TIMESTAMP()*1000)"
+         ); ResultSet rs = reqStmt.executeQuery()) {
+            while (rs.next()) {
+               UUID receiverUuid = UUID.fromString(rs.getString("receiver_uuid"));
+               if (!this.knownOnlineNames.containsKey(receiverUuid)) {
+                  continue;
+               }
+               long createdAt = rs.getLong("created_at");
+               Long lastNotified = this.notifiedRequestCreatedAt.get(receiverUuid);
+               if (lastNotified != null && lastNotified.longValue() == createdAt) {
+                  continue;
+               }
+               this.notifiedRequestCreatedAt.put(receiverUuid, createdAt);
+               String requesterName = rs.getString("requester_name");
+               boolean here = rs.getBoolean("here");
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
+                  Player receiver = Bukkit.getPlayer(receiverUuid);
+                  if (receiver != null && receiver.isOnline()) {
+                     this.showRequestToTarget(receiver, requesterName, here);
+                  }
+               });
+            }
+         }
+      } catch (SQLException exception) {
+         this.plugin.getLogger().fine("Cross-Server-Teleport-Abfrage fehlgeschlagen: " + exception.getMessage());
+      }
+   }
+
+   private void checkPendingTransferOnJoin(UUID playerId) {
+      if (!this.isEnabled() || !this.mysqlEnabled) {
+         return;
+      }
+      String foundToken = null;
+      UUID destinationId = null;
+      String actorName = null;
+      String type = null;
+      try (Connection connection = this.openDatabaseConnection()) {
+         try (PreparedStatement stmt = connection.prepareStatement(
+            "SELECT token,destination_uuid,actor_name,teleport_type FROM greenattack_tp_transfers WHERE mover_uuid=? AND expires_at >= (UNIX_TIMESTAMP()*1000) AND (destination_server='' OR LOWER(destination_server)=LOWER(?)) ORDER BY expires_at DESC LIMIT 1"
+         )) {
+            stmt.setString(1, playerId.toString());
+            stmt.setString(2, this.serverId == null ? "" : this.serverId);
+            try (ResultSet rs = stmt.executeQuery()) {
+               if (rs.next()) {
+                  foundToken = rs.getString("token");
+                  destinationId = UUID.fromString(rs.getString("destination_uuid"));
+                  actorName = rs.getString("actor_name");
+                  type = rs.getString("teleport_type");
+               }
+            }
+         }
+         if (foundToken != null) {
+            try (PreparedStatement del = connection.prepareStatement("DELETE FROM greenattack_tp_transfers WHERE token=?")) {
+               del.setString(1, foundToken);
+               del.executeUpdate();
+            }
+            this.dispatchedTransferTokens.remove(foundToken);
+         }
+      } catch (SQLException exception) {
+         this.plugin.getLogger().warning("Ausstehender Cross-Server-Teleport konnte beim Join nicht geladen werden: " + exception.getMessage());
+         return;
+      }
+
+      if (foundToken != null && destinationId != null) {
+         final UUID finalDestId = destinationId;
+         final String finalActor = actorName;
+         final String finalType = type;
+         Bukkit.getScheduler().runTask(this.plugin, () -> {
+            Player mover = Bukkit.getPlayer(playerId);
+            if (mover == null || !mover.isOnline()) {
+               return;
+            }
+            Player destination = Bukkit.getPlayer(finalDestId);
+            if (destination == null || !destination.isOnline()) {
+               this.sendPath(mover, "messages.player-not-found", "&cDer Zielspieler ist nicht mehr auf diesem Server.");
+               return;
+            }
+            if (!this.performTeleport(mover, destination, finalActor, finalType)) {
+               this.sendPath(mover, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
+            } else {
+               this.sendPath(mover, "messages.teleported", "&aTeleportiert.");
+            }
+         });
+      }
    }
 
    private boolean requestNetworkConnect(Player actor, UUID moverId, String targetServer, String command) {
@@ -894,7 +1236,8 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                }
 
                return true;
-            } else if (sender instanceof Player actor) {
+            } else {
+               Player actor = sender instanceof Player p ? p : null;
                String destinationServer = second.serverId();
                if (!this.createNetworkTransfer(actor, first.uuid(), second.uuid(), sender.getName(), "TP", destinationServer)) {
                   this.sendPath(sender, "messages.teleport-failed", "&cDer Serverwechsel für den Teleport ist fehlgeschlagen.");
@@ -909,9 +1252,6 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                }
 
                return true;
-            } else {
-               this.sendPath(sender, "messages.player-only", "&cServerübergreifende Teleports müssen von einem Spieler ausgelöst werden.");
-               return true;
             }
          } else {
             this.sendPath(sender, "messages.player-not-found", "&cDieser Spieler ist nicht online.");
@@ -921,13 +1261,14 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    private void sendActions(Player receiver) {
-      String acceptLabel = color(this.config.getString("buttons.accept", "&a[Annehmen]"));
-      String denyLabel = color(this.config.getString("buttons.deny", "&c[Ablehnen]"));
-      Component prefixComponent = LegacyComponentSerializer.legacySection().deserialize(this.prefix());
-      Component actionMessage = prefixComponent.append(Component.text(acceptLabel).clickEvent(ClickEvent.runCommand("/tpaaccept")))
-         .append(Component.text(color(this.config.getString("button-separator", " &7| "))))
-         .append(Component.text(denyLabel).clickEvent(ClickEvent.runCommand("/tpacancel")));
-      receiver.sendMessage(actionMessage);
+      LegacyComponentSerializer legacy = LegacyComponentSerializer.legacySection();
+      Component prefixComponent = legacy.deserialize(this.prefix());
+      Component acceptButton = legacy.deserialize(color(this.config.getString("buttons.accept", "&a[Annehmen]")))
+         .clickEvent(ClickEvent.runCommand("/tpaaccept"));
+      Component separator = legacy.deserialize(color(this.config.getString("button-separator", " &7| ")));
+      Component denyButton = legacy.deserialize(color(this.config.getString("buttons.deny", "&c[Ablehnen]")))
+         .clickEvent(ClickEvent.runCommand("/tpacancel"));
+      receiver.sendMessage(prefixComponent.append(acceptButton).append(separator).append(denyButton));
    }
 
    private boolean accept(CommandSender sender, String[] args) {
@@ -942,9 +1283,6 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       } else if (this.proxyPendingReceivers.remove(receiver.getUniqueId())) {
          this.sendProxyTpaControl(receiver, "tpa-accept");
          return true;
-      } else if (this.databaseRequested && !this.mysqlEnabled) {
-         this.sendProxyTpaControl(receiver, "tpa-accept");
-         return true;
       } else {
          this.ensureDatabaseAvailable();
          if (this.mysqlEnabled) {
@@ -952,7 +1290,11 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          } else {
             TeleportFeature.TeleportRequest request = this.requestsByReceiver.remove(receiver.getUniqueId());
             if (request == null) {
-               this.sendProxyTpaControl(receiver, "tpa-accept");
+               if (this.hasFreshProxySnapshot()) {
+                  this.sendProxyTpaControl(receiver, "tpa-accept");
+               } else {
+                  this.sendPath(receiver, "messages.no-request", "&cDu hast keine offene Teleport-Anfrage.");
+               }
                return true;
             } else if (request.isExpired()) {
                this.sendPath(sender, "messages.request-expired", "&cDiese Teleport-Anfrage ist abgelaufen.");
@@ -1009,11 +1351,6 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          return true;
       }
 
-      if (this.databaseRequested && !this.mysqlEnabled) {
-         this.sendProxyTpaControl(receiver, "tpa-deny");
-         return true;
-      }
-
       this.ensureDatabaseAvailable();
       if (this.mysqlEnabled) {
          return this.denyNetworkRequest(receiver);
@@ -1021,7 +1358,11 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
       TeleportFeature.TeleportRequest request = this.requestsByReceiver.remove(receiver.getUniqueId());
       if (request == null) {
-         this.sendProxyTpaControl(receiver, "tpa-deny");
+         if (this.hasFreshProxySnapshot()) {
+            this.sendProxyTpaControl(receiver, "tpa-deny");
+         } else {
+            this.sendPath(receiver, "messages.no-request", "&cDu hast keine offene Teleport-Anfrage.");
+         }
          return true;
       }
 
@@ -1149,21 +1490,27 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
    private void recordTeleport(String teleported, String by, String target, String type) {
       if (this.mysqlEnabled) {
-         try (
-            Connection connection = this.openDatabaseConnection();
-            PreparedStatement statement = connection.prepareStatement(
-               "INSERT INTO greenattack_teleport_history (event_time,player_name,by_name,target_name,teleport_type) VALUES (?,?,?,?,?)"
-            );
-         ) {
-            statement.setLong(1, System.currentTimeMillis());
-            statement.setString(2, teleported);
-            statement.setString(3, by);
-            statement.setString(4, target);
-            statement.setString(5, type);
-            statement.executeUpdate();
-         } catch (SQLException exception) {
-            throw new TeleportFeature.TeleportStorageException(exception);
-         }
+         long now = System.currentTimeMillis();
+         Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+            if (!this.mysqlEnabled) {
+               return;
+            }
+            try (
+               Connection connection = this.openDatabaseConnection();
+               PreparedStatement statement = connection.prepareStatement(
+                  "INSERT INTO greenattack_teleport_history (event_time,player_name,by_name,target_name,teleport_type) VALUES (?,?,?,?,?)"
+               );
+            ) {
+               statement.setLong(1, now);
+               statement.setString(2, teleported);
+               statement.setString(3, by);
+               statement.setString(4, target);
+               statement.setString(5, type);
+               statement.executeUpdate();
+            } catch (SQLException exception) {
+               this.plugin.getLogger().warning("Teleport-Verlauf konnte nicht in MySQL gespeichert werden: " + exception.getMessage());
+            }
+         });
       } else {
          List<Map<?, ?>> previous = this.config.getMapList("storage.teleport-history");
          List<Map<String, Object>> history = new ArrayList<>();
@@ -1492,28 +1839,19 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       if (snapshotAge <= 60000L) {
          this.proxyPlayersByName.values().forEach(networkPlayer -> namesByLowercase.put(networkPlayer.name().toLowerCase(Locale.ROOT), networkPlayer.name()));
       } else if (this.mysqlEnabled) {
-         try (
-            Connection connection = this.openDatabaseConnection();
-            PreparedStatement statement = connection.prepareStatement(
-               "SELECT player_name FROM greenattack_network_players WHERE is_online=TRUE AND last_seen>=? ORDER BY player_name"
-            );
-         ) {
-            statement.setLong(1, System.currentTimeMillis() - 120000L);
-
-            try (ResultSet result = statement.executeQuery()) {
-               while (result.next()) {
-                  String name = result.getString(1);
-                  namesByLowercase.put(name.toLowerCase(Locale.ROOT), name);
-               }
-            }
-         } catch (SQLException exception) {
-            this.plugin.getLogger().fine("Netzwerk-Spieler konnten für Tab-Vervollständigung nicht geladen werden: " + exception.getMessage());
-         }
+         this.cachedDbPlayersByName.values().forEach(networkPlayer -> namesByLowercase.put(networkPlayer.name().toLowerCase(Locale.ROOT), networkPlayer.name()));
       }
 
-      Bukkit.getOnlinePlayers().forEach(playerx -> namesByLowercase.put(playerx.getName().toLowerCase(Locale.ROOT), playerx.getName()));
-      if (excludeSender && sender instanceof Player player) {
-         namesByLowercase.remove(player.getName().toLowerCase(Locale.ROOT));
+      Player viewer = sender instanceof Player p ? p : null;
+      for (Player online : Bukkit.getOnlinePlayers()) {
+         if (viewer != null && !viewer.canSee(online)) {
+            namesByLowercase.remove(online.getName().toLowerCase(Locale.ROOT));
+         } else {
+            namesByLowercase.put(online.getName().toLowerCase(Locale.ROOT), online.getName());
+         }
+      }
+      if (excludeSender && viewer != null) {
+         namesByLowercase.remove(viewer.getName().toLowerCase(Locale.ROOT));
       }
 
       return namesByLowercase.values().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
@@ -1554,25 +1892,44 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
    @EventHandler
    public void onJoin(PlayerJoinEvent event) {
+      if (!this.isEnabled()) {
+         return;
+      }
       Player player = event.getPlayer();
-      this.knownOnlineNames.put(player.getUniqueId(), player.getName());
-      this.updatePresence(player.getUniqueId(), player.getName(), true);
+      UUID playerId = player.getUniqueId();
+      String playerName = player.getName();
+      this.knownOnlineNames.put(playerId, playerName);
       if (this.mysqlEnabled) {
-         try {
-            this.sendProxyTpaAuto(player, this.isAutoAccepted(player.getUniqueId()));
-         } catch (TeleportFeature.TeleportStorageException exception) {
-            this.plugin.getLogger().fine("Gespeicherter TPA-Auto-Status konnte nicht mit Velocity synchronisiert werden.");
-         }
+         Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+            this.updatePresence(playerId, playerName, true);
+            try {
+               boolean auto = this.isAutoAccepted(playerId);
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
+                  if (player.isOnline()) {
+                     this.sendProxyTpaAuto(player, auto);
+                  }
+               });
+            } catch (TeleportFeature.TeleportStorageException ignored) {
+            }
+         });
+         Bukkit.getScheduler().runTaskLaterAsynchronously(this.plugin, () -> this.checkPendingTransferOnJoin(playerId), 5L);
       }
 
-      Bukkit.getScheduler().runTaskLater(this.plugin, () -> this.requestProxyPlayerList(player), 1L);
+      Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+         if (player.isOnline() && this.isEnabled()) {
+            this.requestProxyPlayerList(player);
+         }
+      }, 1L);
    }
 
    @EventHandler
    public void onQuit(PlayerQuitEvent event) {
       UUID quitId = event.getPlayer().getUniqueId();
       this.knownOnlineNames.remove(quitId);
-      this.markPresenceOffline(quitId);
+      this.notifiedRequestCreatedAt.remove(quitId);
+      if (this.mysqlEnabled) {
+         Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> this.markPresenceOffline(quitId));
+      }
       this.autoAccept.remove(quitId);
       if (!this.mysqlEnabled) {
          this.requestsByReceiver.remove(quitId);
@@ -1581,7 +1938,10 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    public void onPluginMessageReceived(String channel, Player carrier, byte[] message) {
-      if ("greenattack:home_connect".equals(channel)) {
+      if (!this.isEnabled() || !"greenattack:home_connect".equals(channel)) {
+         return;
+      }
+      {
          try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(message))) {
             String action = input.readUTF();
             switch (action) {
@@ -1739,6 +2099,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    private void requestProxyPlayerList() {
+      if (!this.isEnabled()) {
+         return;
+      }
       Player carrier = (Player)Bukkit.getOnlinePlayers().stream().findFirst().orElse(null);
       if (carrier != null) {
          this.requestProxyPlayerList(carrier);
@@ -1746,6 +2109,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    private void requestProxyPlayerList(Player carrier) {
+      if (!this.isEnabled() || carrier == null || !carrier.isOnline()) {
+         return;
+      }
       try {
          ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 
@@ -1754,7 +2120,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          }
 
          carrier.sendPluginMessage(this.plugin, "greenattack:home_connect", bytes.toByteArray());
-      } catch (IOException exception) {
+      } catch (IOException | RuntimeException exception) {
          this.plugin.getLogger().fine("Proxy-Spielerliste konnte nicht angefragt werden: " + exception.getMessage());
       }
    }
@@ -1801,7 +2167,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
          carrier.sendPluginMessage(this.plugin, "greenattack:home_connect", bytes.toByteArray());
          return true;
-      } catch (IOException exception) {
+      } catch (IOException | RuntimeException exception) {
          this.plugin.getLogger().warning("Velocity-Nachricht konnte nicht erstellt werden: " + exception.getMessage());
          return false;
       }

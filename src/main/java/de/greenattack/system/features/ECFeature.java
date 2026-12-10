@@ -29,8 +29,9 @@ public final class ECFeature extends FeatureModule implements CommandExecutor, T
             this.sendPath(player, "messages.usage", "&7Verwendung: &f/ec");
             return true;
          } else {
-            player.openInventory(player.getEnderChest());
-            this.sendPath(player, "messages.opened", "&aDu hast deine Endertruhe geöffnet.");
+            if (player.openInventory(player.getEnderChest()) != null) {
+               this.sendPath(player, "messages.opened", "&aDu hast deine Endertruhe geöffnet.");
+            }
             return true;
          }
       } else {

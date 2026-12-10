@@ -25,7 +25,7 @@ final class ConfigDefaults {
          YamlConfiguration defaults = YamlConfiguration.loadConfiguration(new InputStreamReader(input, StandardCharsets.UTF_8));
          boolean changed = false;
          for (String key : defaults.getKeys(true)) {
-            if (target.contains(key)) {
+            if (target.contains(key, true)) {
                continue;
             }
             if (defaults.isConfigurationSection(key)) {

@@ -22,10 +22,16 @@ database:
   table-name: "greenattack_homes"
   connection-timeout-ms: 3000
 
+# Wenn true, wird eine lokal vorhandene aber noch nicht geladene Zielwelt beim Teleport automatisch geladen.
+world-fallback: true
+# Optionaler Konsolen-Befehl für Serverwechsel; leer lassen für Velocitys integrierten BungeeCord-Connect.
+server-switch-command: ""
+
 messages:
   disabled: "&cDas Home-Feature ist deaktiviert."
   no-permission: "&cDafür hast du keine Berechtigung."
   database-error: "&cDeine Homes sind gerade nicht verfügbar. Bitte versuche es später erneut."
-  remote-home: "&eDieses Home liegt auf &6%server%&e. Verbinde dich dorthin über Velocity."
+  remote-home: "&eVerbinde dich mit &6%server% &efür dein Home..."
   home-not-found: "&cHome &e%home% &cvon &e%player% &cwurde nicht gefunden."
   home-not-found-local: "&cHome &e%home% &cvon &e%player% &cwurde nicht gefunden."
+  list: "&aDeine Homes: &e%homes%"

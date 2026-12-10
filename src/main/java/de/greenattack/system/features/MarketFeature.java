@@ -11,14 +11,19 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.Map.Entry;
+import java.util.concurrent.ConcurrentHashMap;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -29,33 +34,58 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.MenuType;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.view.AnvilView;
+import org.bukkit.persistence.PersistentDataType;
 
 public final class MarketFeature extends FeatureModule implements CommandExecutor, TabCompleter, Listener {
+   private static final int[] CATEGORY_HUB_SLOTS = {
+      10, 12, 14, 16,
+      28, 30, 32, 34,
+      11, 13, 15, 29, 31, 33,
+      20, 21, 22, 23, 24
+   };
+   private static final int[] PRODUCT_SLOTS = {
+      10, 11, 12, 13, 14, 15, 16,
+      19, 20, 21, 22, 23, 24, 25,
+      28, 29, 30, 31, 32, 33, 34,
+      37, 38, 39, 40, 41, 42, 43
+   };
+   private static final int CURRENT_CATEGORY_LAYOUT_VERSION = 5;
    private static final int MENU_SIZE = 54;
-   private static final int PAGE_SIZE = 35;
+   private static final int PAGE_SIZE = PRODUCT_SLOTS.length;
+   private static final int BACK_SLOT = 45;
    private static final int SEARCH_SLOT = 47;
+   private static final int PREVIOUS_SLOT = 48;
    private static final int BALANCE_SLOT = 49;
-   private static final int PREVIOUS_SLOT = 51;
-   private static final int NEXT_SLOT = 52;
-   private static final int SELL_SLOT = 8;
+   private static final int NEXT_SLOT = 50;
+   private static final int MAIN_SELL_SLOT = 51;
+   private static final int CATEGORY_SELL_SLOT = 53;
    private final File stockFile;
    private final SellFeature sellFeature;
+   private final NamespacedKey searchDummyKey;
+   private final Map<UUID, Inventory> searchAnvils = new ConcurrentHashMap<>();
+   private volatile Map<Material, MarketFeature.Offer> offersByMaterial = Map.of();
    private YamlConfiguration stock;
 
    public MarketFeature(GreenAttackSystemPlugin plugin, SellFeature sellFeature) {
       super(plugin, "market");
       this.sellFeature = sellFeature;
-      this.migrateCategoryLayout();
+      this.searchDummyKey = new NamespacedKey(plugin, "market_search_dummy");
       this.stockFile = this.featureFile("stock.yml");
+      this.migrateCategoryLayout();
+      this.brightenLegacySearchTitles();
+      this.rebuildOfferCache();
       this.loadStock();
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
    }
@@ -103,7 +133,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-      if (!this.isAdmin(sender)) {
+      if (!this.isEnabled() || !this.hasFeaturePermission(sender, this.config.getString("permissions.admin", "system.market.admin"))) {
          return List.of();
       } else if (args.length == 1) {
          return List.of("reload", "reset").stream().filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
@@ -117,7 +147,95 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
 
    public void reloadFeature() {
       this.reload();
+      this.migrateCategoryLayout();
+      this.brightenLegacySearchTitles();
+      this.rebuildOfferCache();
       this.loadStock();
+   }
+
+   private void rebuildOfferCache() {
+      Map<Material, MarketFeature.Offer> lookup = new HashMap<>();
+      for (MarketFeature.Category category : this.categories()) {
+         for (MarketFeature.Offer offer : category.offers()) {
+            lookup.putIfAbsent(offer.material(), offer);
+         }
+      }
+      this.offersByMaterial = Map.copyOf(lookup);
+   }
+
+   public boolean hasOffer(Material material) {
+      return this.isEnabled() && material != null && this.offersByMaterial.containsKey(material);
+   }
+
+   public double previewUnitSellPrice(Material material) {
+      if (!this.isEnabled() || material == null) {
+         return 0.0;
+      }
+      MarketFeature.Offer offer = this.offersByMaterial.get(material);
+      if (offer == null) {
+         return 0.0;
+      }
+      return this.sellTotal(offer, this.getStock(offer), 1);
+   }
+
+   public double previewSellTotal(Material material, int amount) {
+      if (!this.isEnabled() || material == null || amount <= 0) {
+         return 0.0;
+      }
+      MarketFeature.Offer offer = this.offersByMaterial.get(material);
+      if (offer == null) {
+         return 0.0;
+      }
+      return this.sellTotal(offer, this.getStock(offer), amount);
+   }
+
+   public void recordExternalSales(Map<Material, Integer> soldAmounts) {
+      if (!this.isEnabled() || soldAmounts == null || soldAmounts.isEmpty()) {
+         return;
+      }
+      boolean changed = false;
+      for (Entry<Material, Integer> entry : soldAmounts.entrySet()) {
+         Material material = entry.getKey();
+         int amount = entry.getValue() == null ? 0 : entry.getValue();
+         if (material == null || amount <= 0) {
+            continue;
+         }
+         MarketFeature.Offer offer = this.offersByMaterial.get(material);
+         if (offer == null) {
+            continue;
+         }
+         long currentStock = this.getStock(offer);
+         long updatedStock = currentStock > Long.MAX_VALUE - amount ? Long.MAX_VALUE : currentStock + amount;
+         this.setStock(offer, updatedStock);
+         changed = true;
+      }
+      if (changed) {
+         this.saveStock();
+      }
+   }
+
+   private void brightenLegacySearchTitles() {
+      boolean changed = false;
+      String searchTitle = this.config.getString("gui.search-results-title", "");
+      if (searchTitle != null && (searchTitle.contains("&7Suche:") || searchTitle.contains("&fSuche:"))) {
+         this.config.set("gui.search-results-title", "&2Markt &8» &eSuche: %query% &8(&e%page%&8/&e%pages%&8)");
+         changed = true;
+      }
+      String catTitle = this.config.getString("gui.category-title", "");
+      if (catTitle != null && (catTitle.equals("&2Markt &8» &7%category% &8(%page%/%pages%)")
+         || catTitle.equals("&2Markt &8» &f%category% &8(&f%page%&7/&f%pages%&8)"))) {
+         this.config.set("gui.category-title", "&2Markt &8» &e%category% &8(&e%page%&8/&e%pages%&8)");
+         changed = true;
+      }
+      String anvilTitle = this.config.getString("gui.search-title", "");
+      if (anvilTitle != null && (anvilTitle.equals("&2GreenAttack-Markt &8» &7Suche")
+         || anvilTitle.equals("&2GreenAttack-Markt &8» &fSuche"))) {
+         this.config.set("gui.search-title", "&2GreenAttack-Markt &8» &eSuche");
+         changed = true;
+      }
+      if (changed) {
+         this.save();
+      }
    }
 
    private boolean isAdmin(CommandSender sender) {
@@ -187,38 +305,68 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
 
    private void openMainMenu(Player player) {
       List<MarketFeature.Category> available = this.categories();
-      String preferred = this.config.getString("gui.default-category", "mining");
-      String categoryId = available.stream()
-         .filter(category -> category.id().equalsIgnoreCase(preferred))
-         .map(MarketFeature.Category::id)
-         .findFirst()
-         .orElse(available.isEmpty() ? null : available.getFirst().id());
-      if (categoryId == null) {
+      if (available.isEmpty()) {
          this.sendPath(player, "messages.no-categories", "&cDer Markt hat derzeit keine Kategorien.");
-      } else {
-         this.openCategory(player, categoryId, 0);
+         return;
       }
+
+      MarketFeature.MarketHolder holder = new MarketFeature.MarketHolder(true, "", 0, 1, "");
+      String title = this.config.getString("gui.main-title", "&2Markt &8» &eKategorien");
+      Inventory inventory = Bukkit.createInventory(holder, MENU_SIZE, color(title));
+      holder.inventory = inventory;
+      this.fill(inventory);
+
+      for (Entry<Integer, MarketFeature.Category> entry : this.categoryHubSlots(available).entrySet()) {
+         holder.categoriesBySlot.put(entry.getKey(), entry.getValue());
+         inventory.setItem(entry.getKey(), this.categoryIcon(entry.getValue()));
+      }
+
+      inventory.setItem(
+         SEARCH_SLOT,
+         this.named(
+            Material.OAK_SIGN,
+            this.config.getString("gui.search-name", "&eItems suchen"),
+            List.of(this.config.getString("gui.search-lore", "&7Klicke, um den Suchtext einzugeben."))
+         )
+      );
+      inventory.setItem(BALANCE_SLOT, this.balanceIcon(player));
+      if (this.sellFeature != null && this.sellFeature.isEnabled()) {
+         inventory.setItem(
+            MAIN_SELL_SLOT,
+            this.named(
+               Material.BELL,
+               this.config.getString("gui.sell-name", "&eZum Verkauf"),
+               List.of(this.config.getString("gui.sell-lore", "&7Öffnet das Verkaufsmenü."))
+            )
+         );
+      }
+
+      player.openInventory(inventory);
    }
 
-   private Map<Integer, MarketFeature.Category> categorySlots(List<MarketFeature.Category> categories) {
+   public static int[] categoryHubSlots() {
+      return CATEGORY_HUB_SLOTS.clone();
+   }
+
+   public static int[] productGridSlots() {
+      return PRODUCT_SLOTS.clone();
+   }
+
+   private Map<Integer, MarketFeature.Category> categoryHubSlots(List<MarketFeature.Category> categories) {
       Map<Integer, MarketFeature.Category> slots = new LinkedHashMap<>();
 
-      for (int index = 0; index < Math.min(6, categories.size()); index++) {
-         slots.put(index * 9, categories.get(index));
+      for (int index = 0; index < Math.min(CATEGORY_HUB_SLOTS.length, categories.size()); index++) {
+         slots.put(CATEGORY_HUB_SLOTS[index], categories.get(index));
       }
 
       return slots;
    }
 
-   private ItemStack categoryIcon(MarketFeature.Category category, String selectedCategory) {
+   private ItemStack categoryIcon(MarketFeature.Category category) {
       List<String> lore = new ArrayList<>();
       lore.add("&7Angebote: &e" + category.offers().size());
       lore.add("");
-      lore.add(
-         category.id().equalsIgnoreCase(selectedCategory)
-            ? this.config.getString("gui.category-selected", "&aAusgewählt")
-            : this.config.getString("gui.category-click", "&eKlicke, um die Kategorie zu öffnen.")
-      );
+      lore.add(this.config.getString("gui.category-click", "&eKlicke, um diese Kategorie zu öffnen."));
       return this.named(category.icon(), category.name(), lore);
    }
 
@@ -227,62 +375,73 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    private void openCategory(Player player, String categoryId, int page, String searchQuery) {
-      MarketFeature.Category category = this.categories().stream().filter(value -> value.id().equalsIgnoreCase(categoryId)).findFirst().orElse(null);
-      if (category == null) {
+      boolean isSearch = searchQuery != null && !searchQuery.isBlank();
+      MarketFeature.Category category = isSearch
+         ? null
+         : this.categories().stream().filter(value -> value.id().equalsIgnoreCase(categoryId)).findFirst().orElse(null);
+      if (!isSearch && category == null) {
          this.openMainMenu(player);
-      } else {
-         List<MarketFeature.Offer> visibleOffers = this.offersFor(category, searchQuery);
-         int pages = Math.max(1, (visibleOffers.size() + 35 - 1) / 35);
-         int safePage = Math.max(0, Math.min(page, pages - 1));
-         MarketFeature.MarketHolder holder = new MarketFeature.MarketHolder(category.id(), safePage, searchQuery);
-         String title = searchQuery.isBlank()
-            ? this.config.getString("gui.category-title", "&8Markt &8» &7%category% &8(%page%/%pages%)")
-            : this.config.getString("gui.search-results-title", "&8Markt &8» &7Suche: %query% &8(%page%/%pages%)");
-         title = title.replace("%category%", category.name())
-            .replace("%query%", searchQuery)
-            .replace("%page%", Integer.toString(safePage + 1))
-            .replace("%pages%", Integer.toString(pages));
-         Inventory inventory = Bukkit.createInventory(holder, 54, color(title));
-         holder.inventory = inventory;
-         this.fill(inventory);
+         return;
+      }
 
-         for (Entry<Integer, MarketFeature.Category> entry : this.categorySlots(this.categories()).entrySet()) {
-            inventory.setItem(entry.getKey(), this.categoryIcon(entry.getValue(), searchQuery.isBlank() ? category.id() : ""));
-         }
+      List<MarketFeature.Offer> visibleOffers = isSearch ? this.allSearchOffers(searchQuery) : category.offers();
+      int pages = Math.max(1, (visibleOffers.size() + PAGE_SIZE - 1) / PAGE_SIZE);
+      int safePage = Math.max(0, Math.min(page, pages - 1));
+      MarketFeature.MarketHolder holder = new MarketFeature.MarketHolder(false, category == null ? "" : category.id(), safePage, pages, searchQuery);
+      String title = isSearch
+         ? this.config.getString("gui.search-results-title", "&2Markt &8» &eSuche: %query% &8(&e%page%&8/&e%pages%&8)")
+         : this.config.getString("gui.category-title", "&2Markt &8» &e%category% &8(&e%page%&8/&e%pages%&8)");
+      title = title.replace("%category%", category == null ? "" : category.name())
+         .replace("%query%", searchQuery == null ? "" : searchQuery)
+         .replace("%page%", Integer.toString(safePage + 1))
+         .replace("%pages%", Integer.toString(pages));
+      Inventory inventory = Bukkit.createInventory(holder, MENU_SIZE, color(title));
+      holder.inventory = inventory;
+      this.fillBorderFrame(inventory);
 
-         int start = safePage * 35;
+      int start = safePage * PAGE_SIZE;
+      for (int index = 0; index < PAGE_SIZE && start + index < visibleOffers.size(); index++) {
+         int slot = PRODUCT_SLOTS[index];
+         MarketFeature.Offer offer = visibleOffers.get(start + index);
+         holder.offersBySlot.put(slot, offer);
+         inventory.setItem(slot, this.offerIcon(offer));
+      }
 
-         for (int index = 0; index < 35 && start + index < visibleOffers.size(); index++) {
-            inventory.setItem(this.productSlot(index), this.offerIcon(visibleOffers.get(start + index)));
-         }
-
+      inventory.setItem(
+         BACK_SLOT,
+         this.named(
+            Material.DARK_OAK_DOOR,
+            this.config.getString("gui.back-name", "&c← Zurück"),
+            List.of(this.config.getString("gui.back-lore", "&7Zurück zur Kategorie-Übersicht."))
+         )
+      );
+      inventory.setItem(
+         SEARCH_SLOT,
+         this.named(
+            Material.OAK_SIGN,
+            this.config.getString("gui.search-name", "&eItems suchen"),
+            List.of(this.config.getString("gui.search-lore", "&7Klicke, um den Suchtext einzugeben."))
+         )
+      );
+      inventory.setItem(BALANCE_SLOT, this.balanceIcon(player));
+      if (safePage > 0) {
+         inventory.setItem(PREVIOUS_SLOT, this.named(Material.ARROW, this.config.getString("gui.previous-name", "&e← Vorherige Seite"), List.of()));
+      }
+      if (safePage + 1 < pages) {
+         inventory.setItem(NEXT_SLOT, this.named(Material.ARROW, this.config.getString("gui.next-name", "&eNächste Seite →"), List.of()));
+      }
+      if (this.sellFeature != null && this.sellFeature.isEnabled()) {
          inventory.setItem(
-            8,
+            CATEGORY_SELL_SLOT,
             this.named(
                Material.BELL,
                this.config.getString("gui.sell-name", "&eZum Verkauf"),
                List.of(this.config.getString("gui.sell-lore", "&7Öffnet das Verkaufsmenü."))
             )
          );
-         inventory.setItem(
-            47,
-            this.named(
-               Material.OAK_SIGN,
-               this.config.getString("gui.search-name", "&eItems suchen"),
-               List.of(this.config.getString("gui.search-lore", "&7Klicke, um den Suchtext einzugeben."))
-            )
-         );
-         inventory.setItem(49, this.balanceIcon(player));
-         if (safePage > 0) {
-            inventory.setItem(51, this.named(Material.ARROW, this.config.getString("gui.previous-name", "&e← Vorherige Seite"), List.of()));
-         }
-
-         if (safePage + 1 < pages) {
-            inventory.setItem(52, this.named(Material.ARROW, this.config.getString("gui.next-name", "&eNächste Seite →"), List.of()));
-         }
-
-         player.openInventory(inventory);
       }
+
+      player.openInventory(inventory);
    }
 
    private int productSlot(int index) {
@@ -327,7 +486,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    private ItemStack offerIcon(MarketFeature.Offer offer) {
       long currentStock = this.getStock(offer);
       double buyPrice = this.unitBuyPrice(offer, currentStock);
-      double sellPrice = this.roundMoney(buyPrice * offer.sellRatio());
+      double sellPrice = this.sellTotal(offer, currentStock, 1);
       List<String> lore = this.config.getStringList("gui.offer-lore");
       if (lore.isEmpty()) {
          lore = List.of(
@@ -373,6 +532,18 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       }
    }
 
+   private void fillBorderFrame(Inventory inventory) {
+      ItemStack filler = this.named(Material.GRAY_STAINED_GLASS_PANE, "&7 ", List.of());
+
+      for (int slot = 0; slot < inventory.getSize(); slot++) {
+         int row = slot / 9;
+         int col = slot % 9;
+         if (row == 0 || row == 5 || col == 0 || col == 8) {
+            inventory.setItem(slot, filler.clone());
+         }
+      }
+   }
+
    private ItemStack named(Material material, String name, List<String> lore) {
       ItemStack item = new ItemStack(material);
       ItemMeta meta = item.getItemMeta();
@@ -385,22 +556,77 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       return item;
    }
 
-   private void openSearchMenu(Player player) {
-      MarketFeature.SearchHolder holder = new MarketFeature.SearchHolder();
-      Inventory inventory = Bukkit.createInventory(
-         holder, InventoryType.ANVIL, color(this.config.getString("gui.search-title", "&2GreenAttack-Markt &8» &7Suche"))
-      );
-      holder.inventory = inventory;
-      inventory.setItem(0, this.named(Material.PAPER, this.config.getString("gui.search-placeholder", "&7Suchbegriff eingeben"), List.of()));
-      player.openInventory(inventory);
-      if (player.getOpenInventory() instanceof AnvilView view) {
-         view.setRepairCost(0);
+   private ItemStack markSearchDummy(ItemStack item) {
+      ItemMeta meta = item.getItemMeta();
+      if (meta != null) {
+         meta.getPersistentDataContainer().set(this.searchDummyKey, PersistentDataType.BYTE, (byte) 1);
+         item.setItemMeta(meta);
       }
+      return item;
+   }
+
+   private boolean isSearchDummy(ItemStack item) {
+      return item != null
+         && !item.getType().isAir()
+         && item.hasItemMeta()
+         && item.getItemMeta().getPersistentDataContainer().has(this.searchDummyKey, PersistentDataType.BYTE);
+   }
+
+   private void clearAnvilSafely(Inventory anvil, Player player) {
+      if (anvil != null) {
+         for (int i = 0; i < anvil.getSize(); i++) {
+            anvil.setItem(i, null);
+         }
+      }
+      if (player != null) {
+         this.purgeDummyItems(player);
+         if (this.plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(this.plugin, () -> {
+               if (player.isOnline()) {
+                  this.purgeDummyItems(player);
+               }
+            });
+         }
+      }
+   }
+
+   private void purgeDummyItems(Player player) {
+      if (this.isSearchDummy(player.getItemOnCursor())) {
+         player.setItemOnCursor(null);
+      }
+      PlayerInventory inv = player.getInventory();
+      for (int i = 0; i < inv.getSize(); i++) {
+         if (this.isSearchDummy(inv.getItem(i))) {
+            inv.setItem(i, null);
+         }
+      }
+      if (this.isSearchDummy(inv.getItemInOffHand())) {
+         inv.setItemInOffHand(null);
+      }
+   }
+
+   private void openSearchMenu(Player player) {
+      String title = color(this.config.getString("gui.search-title", "&2GreenAttack-Markt &8» &eSuche"));
+      AnvilView view = MenuType.ANVIL.builder()
+         .title(LegacyComponentSerializer.legacySection().deserialize(title))
+         .checkReachable(false)
+         .build(player);
+      ItemStack dummy = this.markSearchDummy(
+         this.named(Material.PAPER, this.config.getString("gui.search-placeholder", "&7Suchbegriff eingeben"), List.of())
+      );
+      view.setItem(0, dummy);
+      view.setRepairCost(0);
+      this.searchAnvils.put(player.getUniqueId(), view.getTopInventory());
+      player.openInventory(view);
    }
 
    @EventHandler
    public void onSearchAnvilPrepare(PrepareAnvilEvent event) {
-      if (event.getView().getTopInventory().getHolder() instanceof MarketFeature.SearchHolder) {
+      if (!(event.getView().getPlayer() instanceof Player player)) {
+         return;
+      }
+      Inventory tracked = this.searchAnvils.get(player.getUniqueId());
+      if (tracked != null && event.getView().getTopInventory() == tracked) {
          AnvilView view = event.getView();
          String query = view.getRenameText();
          if (query != null && !query.isBlank()) {
@@ -411,7 +637,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
                result.setItemMeta(meta);
             }
 
-            event.setResult(result);
+            event.setResult(this.markSearchDummy(result));
             view.setRepairCost(0);
          } else {
             event.setResult(null);
@@ -420,79 +646,117 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    @EventHandler
-   public void onMarketClick(InventoryClickEvent event) {
-      if (event.getView().getTopInventory().getHolder() instanceof MarketFeature.SearchHolder) {
+   public void onSearchClose(InventoryCloseEvent event) {
+      if (event.getPlayer() instanceof Player player) {
+         Inventory tracked = this.searchAnvils.get(player.getUniqueId());
+         if (tracked != null && event.getView().getTopInventory() == tracked) {
+            this.searchAnvils.remove(player.getUniqueId(), tracked);
+            this.clearAnvilSafely(tracked, player);
+         }
+      }
+   }
+
+   @EventHandler
+   public void onSearchDummyDrop(PlayerDropItemEvent event) {
+      if (this.isSearchDummy(event.getItemDrop().getItemStack())) {
+         event.getItemDrop().remove();
          event.setCancelled(true);
-         if (event.getWhoClicked() instanceof Player player && event.getClickedInventory() == event.getView().getTopInventory() && event.getRawSlot() == 2) {
-            AnvilView view = (AnvilView)event.getView();
+      }
+   }
+
+   @EventHandler
+   public void onMarketQuit(PlayerQuitEvent event) {
+      Inventory tracked = this.searchAnvils.remove(event.getPlayer().getUniqueId());
+      if (tracked != null) {
+         this.clearAnvilSafely(tracked, event.getPlayer());
+      }
+   }
+
+   @EventHandler
+   public void onMarketClick(InventoryClickEvent event) {
+      Inventory top = event.getView().getTopInventory();
+      if (event.getWhoClicked() instanceof Player searchPlayer && top == this.searchAnvils.get(searchPlayer.getUniqueId())) {
+         event.setCancelled(true);
+         if (!this.isEnabled() || !this.hasUsePermission(searchPlayer)) {
+            this.searchAnvils.remove(searchPlayer.getUniqueId());
+            this.clearAnvilSafely(top, searchPlayer);
+            searchPlayer.closeInventory();
+            return;
+         }
+         if (event.getClickedInventory() == top && event.getRawSlot() == 2 && event.getView() instanceof AnvilView view) {
             String query = view.getRenameText() == null ? "" : view.getRenameText().trim();
             String placeholder = stripColors(this.config.getString("gui.search-placeholder", "Suchbegriff eingeben"));
+            this.searchAnvils.remove(searchPlayer.getUniqueId());
+            this.clearAnvilSafely(top, searchPlayer);
             if (!query.isBlank() && !query.equalsIgnoreCase(placeholder)) {
-               this.openSearchResults(player, query, 0);
+               this.openSearchResults(searchPlayer, query, 0);
             } else {
-               this.openMainMenu(player);
+               this.openMainMenu(searchPlayer);
             }
          }
-      } else if (event.getView().getTopInventory().getHolder() instanceof MarketFeature.MarketHolder holder) {
+      } else if (top.getHolder() instanceof MarketFeature.MarketHolder holder) {
          event.setCancelled(true);
          if (!this.isEnabled()) {
             if (event.getWhoClicked() instanceof Player player) {
                this.sendPath(player, "messages.disabled", "&cDer Markt ist derzeit geschlossen.");
                player.closeInventory();
             }
-         } else if (event.getWhoClicked() instanceof Player player && event.getClickedInventory() == event.getView().getTopInventory()) {
+         } else if (event.getWhoClicked() instanceof Player player && event.getClickedInventory() == top) {
             if (!this.hasUsePermission(player)) {
                player.closeInventory();
             } else {
                int slot = event.getRawSlot();
-               if (event.getClickedInventory() == event.getView().getTopInventory()) {
-                  if (slot == 8) {
-                     this.sellFeature.openFromMarket(player);
-                  } else if (slot == 47) {
+               if (holder.mainMenu) {
+                  if (slot == SEARCH_SLOT) {
                      this.openSearchMenu(player);
-                  } else if (slot == 51 && holder.page > 0) {
-                     if (holder.searchQuery.isBlank()) {
-                        this.openCategory(player, holder.categoryId, holder.page - 1);
+                  } else if (slot == MAIN_SELL_SLOT) {
+                     if (this.sellFeature != null && this.sellFeature.isEnabled()) {
+                        this.sellFeature.openFromMarket(player);
                      } else {
-                        this.openSearchResults(player, holder.searchQuery, holder.page - 1);
-                     }
-                  } else if (slot == 52) {
-                     if (holder.searchQuery.isBlank()) {
-                        this.openCategory(player, holder.categoryId, holder.page + 1);
-                     } else {
-                        this.openSearchResults(player, holder.searchQuery, holder.page + 1);
+                        this.sendPath(player, "messages.sell-unavailable", "&cDas Verkaufsmenü ist derzeit nicht verfügbar.");
                      }
                   } else {
-                     MarketFeature.Category sidebarCategory = this.categorySlots(this.categories()).get(slot);
-                     if (sidebarCategory != null) {
-                        this.openCategory(player, sidebarCategory.id(), 0);
-                     } else if (this.isProductSlot(slot)) {
-                        MarketFeature.Category category = this.categories()
-                           .stream()
-                           .filter(value -> value.id().equalsIgnoreCase(holder.categoryId))
-                           .findFirst()
-                           .orElse(null);
-                        if (category == null) {
-                           this.openMainMenu(player);
-                        } else {
-                           List<MarketFeature.Offer> visibleOffers = this.offersFor(category, holder.searchQuery);
-                           int offerIndex = holder.page * 35 + this.productIndex(slot);
-                           if (offerIndex < visibleOffers.size()) {
-                              MarketFeature.Offer offer = visibleOffers.get(offerIndex);
-                              int requested = event.isShiftClick() ? (event.isLeftClick() ? offer.material().getMaxStackSize() : Integer.MAX_VALUE) : 1;
-                              if (event.isLeftClick()) {
-                                 this.buy(player, offer, requested);
-                              } else if (event.isRightClick()) {
-                                 this.sell(player, offer, requested);
-                              }
+                     MarketFeature.Category selectedCategory = holder.categoriesBySlot.get(slot);
+                     if (selectedCategory != null) {
+                        this.openCategory(player, selectedCategory.id(), 0);
+                     }
+                  }
+               } else if (slot == BACK_SLOT) {
+                  this.openMainMenu(player);
+               } else if (slot == CATEGORY_SELL_SLOT) {
+                  if (this.sellFeature != null && this.sellFeature.isEnabled()) {
+                     this.sellFeature.openFromMarket(player);
+                  } else {
+                     this.sendPath(player, "messages.sell-unavailable", "&cDas Verkaufsmenü ist derzeit nicht verfügbar.");
+                  }
+               } else if (slot == SEARCH_SLOT) {
+                  this.openSearchMenu(player);
+               } else if (slot == PREVIOUS_SLOT && holder.page > 0) {
+                  if (holder.searchQuery.isBlank()) {
+                     this.openCategory(player, holder.categoryId, holder.page - 1);
+                  } else {
+                     this.openSearchResults(player, holder.searchQuery, holder.page - 1);
+                  }
+               } else if (slot == NEXT_SLOT && holder.page + 1 < holder.totalPages) {
+                  if (holder.searchQuery.isBlank()) {
+                     this.openCategory(player, holder.categoryId, holder.page + 1);
+                  } else {
+                     this.openSearchResults(player, holder.searchQuery, holder.page + 1);
+                  }
+               } else if (holder.offersBySlot.containsKey(slot)) {
+                  MarketFeature.Offer offer = holder.offersBySlot.get(slot);
+                  if (offer != null) {
+                     int requested = event.isShiftClick() ? (event.isLeftClick() ? offer.material().getMaxStackSize() : Integer.MAX_VALUE) : 1;
+                     if (event.isLeftClick()) {
+                        this.buy(player, offer, requested);
+                     } else if (event.isRightClick()) {
+                        this.sell(player, offer, requested);
+                     }
 
-                              if (holder.searchQuery.isBlank()) {
-                                 this.openCategory(player, holder.categoryId, holder.page);
-                              } else {
-                                 this.openSearchResults(player, holder.searchQuery, holder.page);
-                              }
-                           }
-                        }
+                     if (holder.searchQuery.isBlank()) {
+                        this.openCategory(player, holder.categoryId, holder.page);
+                     } else {
+                        this.openSearchResults(player, holder.searchQuery, holder.page);
                      }
                   }
                }
@@ -502,15 +766,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    private void openSearchResults(Player player, String query, int page) {
-      List<MarketFeature.Category> available = this.categories();
-      if (!available.isEmpty()) {
-         String selected = available.stream()
-            .map(MarketFeature.Category::id)
-            .filter(id -> id.equalsIgnoreCase(this.config.getString("gui.default-category", "mining")))
-            .findFirst()
-            .orElse(available.getFirst().id());
-         this.openCategory(player, selected, page, query);
-      }
+      this.openCategory(player, "", page, query);
    }
 
    private boolean isProductSlot(int slot) {
@@ -525,8 +781,12 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
 
    @EventHandler
    public void onMarketDrag(InventoryDragEvent event) {
-      Object holder = event.getView().getTopInventory().getHolder();
-      if (holder instanceof MarketFeature.MarketHolder || holder instanceof MarketFeature.SearchHolder) {
+      Inventory top = event.getView().getTopInventory();
+      if (top.getHolder() instanceof MarketFeature.MarketHolder) {
+         event.setCancelled(true);
+         return;
+      }
+      if (event.getWhoClicked() instanceof Player player && top == this.searchAnvils.get(player.getUniqueId())) {
          event.setCancelled(true);
       }
    }
@@ -545,8 +805,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
             if (amount <= 0) {
                this.sendPath(player, "messages.inventory-full", "&cIn deinem Inventar ist kein Platz für dieses Item.");
             } else {
-               double unitPrice = this.unitBuyPrice(offer, currentStock);
-               double total = this.roundMoney(unitPrice * amount);
+               double total = this.buyTotal(offer, currentStock, amount);
                if (!economy.has(player, total)) {
                   this.send(
                      player,
@@ -555,10 +814,10 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
                } else if (!economy.withdraw(player, total)) {
                   this.sendPath(player, "messages.transaction-failed", "&cDer Handel ist fehlgeschlagen. Bitte versuche es erneut.");
                } else {
-                  Map<Integer, ItemStack> overflow = player.getInventory().addItem(new ItemStack[]{new ItemStack(offer.material(), amount)});
-                  int delivered = amount - overflow.values().stream().mapToInt(ItemStack::getAmount).sum();
+                  int delivered = this.addItemsToInventory(player.getInventory(), offer.material(), amount);
+                  double paid = delivered <= 0 ? 0.0 : this.buyTotal(offer, currentStock, delivered);
                   if (delivered < amount) {
-                     double refund = this.roundMoney(unitPrice * (amount - delivered));
+                     double refund = this.roundMoney(Math.max(0.0, total - paid));
                      if (refund > 0.0 && !economy.deposit(player, refund)) {
                         this.plugin.getLogger().severe("Markt konnte einen Teilbetrag an " + player.getName() + " nicht erstatten.");
                      }
@@ -569,7 +828,6 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
                   } else {
                      this.setStock(offer, Math.max(0L, currentStock - delivered));
                      this.saveStock();
-                     double paid = this.roundMoney(unitPrice * delivered);
                      this.send(
                         player,
                         this.text("messages.bought", "&aDu hast &e%amount%x %item% &afür &e%price% &agekauft.")
@@ -596,8 +854,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
             this.send(player, this.text("messages.no-items", "&cDu hast keine normalen %item% zum Verkaufen.").replace("%item%", plainName(offer.material())));
          } else {
             long currentStock = this.getStock(offer);
-            double unitPrice = this.roundMoney(this.unitBuyPrice(offer, currentStock) * offer.sellRatio());
-            double total = this.roundMoney(unitPrice * amount);
+            double total = this.sellTotal(offer, currentStock, amount);
             if (!this.removePlainItems(player.getInventory(), template, amount)) {
                this.sendPath(player, "messages.transaction-failed", "&cDer Handel ist fehlgeschlagen. Bitte versuche es erneut.");
             } else if (!economy.deposit(player, total)) {
@@ -617,6 +874,24 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
             }
          }
       }
+   }
+
+   private int addItemsToInventory(PlayerInventory inventory, Material material, int amount) {
+      int maxStack = Math.max(1, material.getMaxStackSize());
+      int remaining = amount;
+      int delivered = 0;
+      while (remaining > 0) {
+         int chunk = Math.min(maxStack, remaining);
+         Map<Integer, ItemStack> overflow = inventory.addItem(new ItemStack[]{new ItemStack(material, chunk)});
+         int overflowCount = overflow.values().stream().mapToInt(ItemStack::getAmount).sum();
+         int added = chunk - overflowCount;
+         delivered += added;
+         remaining -= chunk;
+         if (overflowCount > 0) {
+            break;
+         }
+      }
+      return delivered;
    }
 
    private int inventoryCapacity(PlayerInventory inventory, Material material) {
@@ -647,6 +922,9 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    private boolean removePlainItems(PlayerInventory inventory, ItemStack template, int requested) {
+      if (this.countPlainItems(inventory, template) < requested) {
+         return false;
+      }
       ItemStack[] contents = inventory.getStorageContents();
       int remaining = requested;
 
@@ -658,7 +936,9 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
             if (left <= 0) {
                contents[slot] = null;
             } else {
-               item.setAmount(left);
+               ItemStack copy = item.clone();
+               copy.setAmount(left);
+               contents[slot] = copy;
             }
 
             remaining -= removed;
@@ -674,20 +954,73 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    private void restoreItems(Player player, ItemStack template, int amount) {
-      Map<Integer, ItemStack> overflow = player.getInventory().addItem(new ItemStack[]{new ItemStack(template.getType(), amount)});
-
-      for (ItemStack item : overflow.values()) {
-         player.getWorld().dropItemNaturally(player.getLocation(), item);
+      int maxStack = Math.max(1, template.getType().getMaxStackSize());
+      int remaining = amount;
+      while (remaining > 0) {
+         int chunk = Math.min(maxStack, remaining);
+         Map<Integer, ItemStack> overflow = player.getInventory().addItem(new ItemStack[]{new ItemStack(template.getType(), chunk)});
+         for (ItemStack item : overflow.values()) {
+            player.getWorld().dropItemNaturally(player.getLocation(), item);
+         }
+         remaining -= chunk;
       }
    }
 
-   private double unitBuyPrice(MarketFeature.Offer offer, long currentStock) {
-      double target = Math.max(1.0, offer.initialStock());
-      double multiplier = 1.0 + (target - Math.max(0L, currentStock)) / target;
+   private double buyTotal(MarketFeature.Offer offer, long currentStock, int amount) {
       double min = Math.max(0.01, this.config.getDouble("pricing.minimum-multiplier", 0.5));
       double max = Math.max(min, this.config.getDouble("pricing.maximum-multiplier", 2.0));
-      multiplier = Math.max(min, Math.min(max, multiplier));
-      return this.roundMoney(offer.basePrice() * multiplier);
+      int places = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
+      return calculateBuyTotal(offer.basePrice(), offer.initialStock(), currentStock, amount, min, max, places);
+   }
+
+   private double sellTotal(MarketFeature.Offer offer, long currentStock, int amount) {
+      double min = Math.max(0.01, this.config.getDouble("pricing.minimum-multiplier", 0.5));
+      double max = Math.max(min, this.config.getDouble("pricing.maximum-multiplier", 2.0));
+      int places = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
+      return calculateSellTotal(offer.basePrice(), offer.initialStock(), currentStock, amount, offer.sellRatio(), min, max, places);
+   }
+
+   public static double calculateUnitBuyPrice(double basePrice, long initialStock, long stockLevel, double minMultiplier, double maxMultiplier, int scale) {
+      double target = Math.max(1.0, (double) initialStock);
+      double multiplier = 1.0 + (target - Math.max(0L, stockLevel)) / target;
+      multiplier = Math.max(minMultiplier, Math.min(maxMultiplier, multiplier));
+      return BigDecimal.valueOf(basePrice * multiplier).setScale(scale, RoundingMode.HALF_UP).doubleValue();
+   }
+
+   public static double calculateBuyTotal(double basePrice, long initialStock, long currentStock, int amount, double minMultiplier, double maxMultiplier, int scale) {
+      if (amount <= 0) {
+         return 0.0;
+      }
+      BigDecimal sum = BigDecimal.ZERO;
+      for (int i = 0; i < amount; i++) {
+         long stockAtUnit = Math.max(0L, currentStock - i);
+         double unit = calculateUnitBuyPrice(basePrice, initialStock, stockAtUnit, minMultiplier, maxMultiplier, scale);
+         sum = sum.add(BigDecimal.valueOf(unit));
+      }
+      return sum.setScale(scale, RoundingMode.HALF_UP).doubleValue();
+   }
+
+   public static double calculateSellTotal(double basePrice, long initialStock, long currentStock, int amount, double sellRatio, double minMultiplier, double maxMultiplier, int scale) {
+      if (amount <= 0 || sellRatio <= 0.0) {
+         return 0.0;
+      }
+      double clampedRatio = Math.max(0.0, Math.min(1.0, sellRatio));
+      BigDecimal ratio = BigDecimal.valueOf(clampedRatio);
+      BigDecimal sum = BigDecimal.ZERO;
+      for (int i = 0; i < amount; i++) {
+         long stockAtUnit = currentStock >= Long.MAX_VALUE - (i + 1L) ? Long.MAX_VALUE : currentStock + i + 1L;
+         double buyUnit = calculateUnitBuyPrice(basePrice, initialStock, stockAtUnit, minMultiplier, maxMultiplier, scale);
+         BigDecimal sellUnit = BigDecimal.valueOf(buyUnit).multiply(ratio).setScale(scale, RoundingMode.DOWN);
+         sum = sum.add(sellUnit);
+      }
+      return sum.setScale(scale, RoundingMode.DOWN).doubleValue();
+   }
+
+   private double unitBuyPrice(MarketFeature.Offer offer, long currentStock) {
+      double min = Math.max(0.01, this.config.getDouble("pricing.minimum-multiplier", 0.5));
+      double max = Math.max(min, this.config.getDouble("pricing.maximum-multiplier", 2.0));
+      int places = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
+      return calculateUnitBuyPrice(offer.basePrice(), offer.initialStock(), currentStock, min, max, places);
    }
 
    private double roundMoney(double amount) {
@@ -803,50 +1136,25 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    private void migrateCategoryLayout() {
-      if (this.config.getInt("category-layout-version", 0) < 2) {
+      if (this.config.getInt("category-layout-version", 0) < CURRENT_CATEGORY_LAYOUT_VERSION) {
          try (InputStream resource = this.plugin.getResource("features/market/config.yml")) {
             if (resource != null) {
                YamlConfiguration defaults = YamlConfiguration.loadConfiguration(new InputStreamReader(resource, StandardCharsets.UTF_8));
                ConfigurationSection defaultCategories = defaults.getConfigurationSection("categories");
-               ConfigurationSection oldCategories = this.config.getConfigurationSection("categories");
+               ConfigurationSection defaultPricing = defaults.getConfigurationSection("pricing");
                if (defaultCategories != null) {
-                  Map<String, Map<String, Object>> oldItems = new LinkedHashMap<>();
-                  if (oldCategories != null) {
-                     for (String oldCategoryId : oldCategories.getKeys(false)) {
-                        ConfigurationSection oldCategory = oldCategories.getConfigurationSection(oldCategoryId);
-                        ConfigurationSection items = oldCategory == null ? null : oldCategory.getConfigurationSection("items");
-                        if (items != null) {
-                           for (String materialName : items.getKeys(false)) {
-                              if (!materialName.equalsIgnoreCase("GOLD_BLOCK")) {
-                                 ConfigurationSection itemConfig = items.getConfigurationSection(materialName);
-                                 Material material = Material.matchMaterial(materialName);
-                                 if (itemConfig != null && material != null && material.isItem()) {
-                                    String targetId = this.categoryFor(material);
-                                    oldItems.put(targetId + "." + material.name(), new LinkedHashMap<>(itemConfig.getValues(false)));
-                                 }
-                              }
-                           }
-                        }
-                     }
-                  }
-
                   this.config.set("categories", this.copySection(defaultCategories));
-
-                  for (Entry<String, Map<String, Object>> entry : oldItems.entrySet()) {
-                     String[] parts = entry.getKey().split("\\.", 2);
-                     ConfigurationSection defaultItem = this.config.getConfigurationSection("categories." + parts[0] + ".items." + parts[1]);
-                     Map<String, Object> values = new LinkedHashMap<>();
-                     if (defaultItem != null) {
-                        values.putAll(defaultItem.getValues(false));
-                     }
-
-                     values.putAll(entry.getValue());
-                     this.config.set("categories." + parts[0] + ".items." + parts[1], values);
+                  if (defaultPricing != null) {
+                     this.config.set("pricing", this.copySection(defaultPricing));
                   }
-
-                  this.config.set("category-layout-version", 2);
+                  String defaultCat = defaults.getString("gui.default-category", "ores");
+                  this.config.set("gui.default-category", defaultCat);
+                  this.config.set("category-layout-version", CURRENT_CATEGORY_LAYOUT_VERSION);
                   if (!this.save()) {
                      this.plugin.getLogger().warning("Die Markt-Kategorien konnten nicht migriert werden.");
+                  }
+                  if (this.stockFile != null && this.stockFile.isFile()) {
+                     this.stockFile.delete();
                   }
                }
             }
@@ -999,14 +1307,20 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    private static final class MarketHolder implements InventoryHolder {
+      private final boolean mainMenu;
       private final String categoryId;
       private final int page;
+      private final int totalPages;
       private final String searchQuery;
+      private final Map<Integer, MarketFeature.Category> categoriesBySlot = new HashMap<>();
+      private final Map<Integer, MarketFeature.Offer> offersBySlot = new HashMap<>();
       private Inventory inventory;
 
-      private MarketHolder(String categoryId, int page, String searchQuery) {
-         this.categoryId = categoryId;
+      private MarketHolder(boolean mainMenu, String categoryId, int page, int totalPages, String searchQuery) {
+         this.mainMenu = mainMenu;
+         this.categoryId = categoryId == null ? "" : categoryId;
          this.page = page;
+         this.totalPages = Math.max(1, totalPages);
          this.searchQuery = searchQuery == null ? "" : searchQuery;
       }
 
@@ -1016,13 +1330,5 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    private record Offer(String categoryId, Material material, double basePrice, long initialStock, double sellRatio, String displayName) {
-   }
-
-   private static final class SearchHolder implements InventoryHolder {
-      private Inventory inventory;
-
-      public Inventory getInventory() {
-         return this.inventory;
-      }
    }
 }

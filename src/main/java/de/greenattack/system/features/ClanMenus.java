@@ -12,8 +12,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -23,6 +25,7 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.SkullMeta;
 
 /** Clan-Menü (Inventar-Oberfläche). Alle Aktionen laufen über dieselben Methoden wie die Befehle. */
 public final class ClanMenus {
@@ -133,7 +136,7 @@ public final class ClanMenus {
          "&7Beitritt: &f" + this.feature.joinModeLabel(clan.joinMode),
          "&7Deine Rolle: &f" + current.role(me.clanKey, me.roleKey).name)), null);
 
-      this.put(holder, 10, this.item("PLAYER_HEAD", "&aMitglieder", lines("&7Mitglieder ansehen und verwalten.", this.hint(current.can(me, "members_view")))),
+      this.put(holder, 10, this.playerHead(player.getUniqueId(), player.getName(), "&aMitglieder", lines("&7Mitglieder ansehen und verwalten.", this.hint(current.can(me, "members_view")))),
          (p, right) -> this.guarded(p, "members_view", () -> this.openMembers(p)));
       this.put(holder, 11, this.item("NAME_TAG", "&aRollen", lines("&7Rollen, Gewichte und Rechte.", this.hint(current.can(me, "roles_view")))),
          (p, right) -> this.guarded(p, "roles_view", () -> this.openRoles(p)));
@@ -141,7 +144,10 @@ public final class ClanMenus {
          (p, right) -> this.guarded(p, "home_use", () -> this.openHomes(p)));
       this.put(holder, 13, this.item("PINK_DYE", "&aTag-Farbe", lines("&7Farbe deines Clan-Tags ändern.", "&7Kosten: je nach Clan-Konfiguration.", this.hint(current.can(me, "color")))),
          (p, right) -> this.guarded(p, "color", () -> this.openColors(p)));
-      this.put(holder, 14, this.item("COMPARATOR", "&aEinstellungen", lines("&7Beitritt: &f" + this.feature.joinModeLabel(clan.joinMode), this.hint(current.can(me, "settings")))),
+      this.put(holder, 14, this.item("COMPARATOR", "&aEinstellungen", lines(
+            "&7Beitritt: &f" + this.feature.joinModeLabel(clan.joinMode),
+            "&7PvP Member & Explosionen.",
+            this.hint(current.can(me, "settings") || current.can(me, "chunks")))),
          (p, right) -> this.openSettings(p));
       this.put(holder, 15, this.item("ANVIL", "&aName und Tag ändern", lines("&7Linksklick: &fClan-Name", "&7Rechtsklick: &fClan-Tag &7(kostenlos)", this.hint(current.can(me, "rename") || current.can(me, "tag")))),
          (p, right) -> {
@@ -151,13 +157,30 @@ public final class ClanMenus {
                this.guarded(p, "rename", () -> this.feature.startPrompt(p, "rename", "", "messages.prompt-rename", "&aSchreibe den neuen Clan-Namen in den Chat."));
             }
          });
-      this.put(holder, 16, this.item("WRITABLE_BOOK", "&aClan-Chat", lines("&7Klick: Clan-Chat ein- oder ausschalten.", "&7Oder nutze &f/cc <Nachricht>&7.")),
+      this.put(holder, 16, this.item("WRITABLE_BOOK", "&aClan-Chat", lines("&7Schreibe im normalen Chat:", "&f@clan <Nachricht>")),
          (p, right) -> {
             p.closeInventory();
-            p.performCommand("clan chat");
+            this.feature.tell(p, "messages.chat-usage", "&7Verwendung: &f@clan <Nachricht>");
          });
-      this.put(holder, 19, this.item("GRASS_BLOCK", "&7Clan-Plot", lines("&8Kommt bald.", "&7Das Recht kann schon vergeben werden.")), null);
-      this.put(holder, 20, this.item("CHEST", "&7Clan-Aufgaben", lines("&8Kommt bald.", "&7Das Recht kann schon vergeben werden.")), null);
+      int chunkCount = this.feature.countClanChunks(me.clanKey);
+      int maxChunks = this.feature.maxChunks();
+      this.put(holder, 19, this.item("GRASS_BLOCK", "&aChunks", lines(
+            "&7Clan-Chunks: &f" + chunkCount + "&7/&f" + (maxChunks <= 0 ? "∞" : maxChunks),
+            "&7Linksklick: &fChunk hier sichern",
+            "&7Rechtsklick: &fChunk hier freigeben",
+            this.hint(current.can(me, "chunks")))),
+         (p, right) -> this.guarded(p, "chunks", () -> {
+            p.closeInventory();
+            p.performCommand(right ? "clan chunk unclaim" : "clan chunk claim");
+         }));
+      this.put(holder, 20, this.item("CHEST", "&6Clan-Tresor", lines(
+            "&7Seiten: &f" + this.feature.tresorPages(),
+            "&7Gemeinsames Item-Lager deines Clans.",
+            "&aKlick zum Öffnen &7(oder &f/clan tresor&7)")),
+         (p, right) -> {
+            p.closeInventory();
+            this.feature.openTresor(p, 1);
+         });
       if (ClanModel.OWNER.equals(me.roleKey)) {
          this.put(holder, 27, this.item("TNT", "&cClan löschen", lines("&7Klick: &f/clan delete", "&7Die Löschung muss bestätigt werden.")), (p, right) -> {
             p.closeInventory();
@@ -171,6 +194,35 @@ public final class ClanMenus {
       }
       this.put(holder, 31, this.item("BARRIER", "&cSchließen", lines()), (p, right) -> p.closeInventory());
       this.show(player, holder);
+   }
+
+   private final Map<UUID, com.destroystokyo.paper.profile.PlayerProfile> profileCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+   private ItemStack playerHead(UUID uuid, String playerName, String displayName, List<String> lore) {
+      ItemStack item = this.item("PLAYER_HEAD", displayName, lore);
+      ItemMeta meta = item.getItemMeta();
+      if (meta instanceof SkullMeta skull && uuid != null) {
+         Player online = Bukkit.getPlayer(uuid);
+         if (online != null) {
+            skull.setPlayerProfile(online.getPlayerProfile());
+            this.profileCache.put(uuid, online.getPlayerProfile());
+         } else {
+            com.destroystokyo.paper.profile.PlayerProfile cached = this.profileCache.get(uuid);
+            if (cached != null) {
+               skull.setPlayerProfile(cached);
+            } else {
+               com.destroystokyo.paper.profile.PlayerProfile profile = Bukkit.createProfile(uuid, playerName);
+               skull.setPlayerProfile(profile);
+               profile.update().thenAccept(updated -> {
+                  if (updated != null && updated.hasTextures()) {
+                     this.profileCache.put(uuid, updated);
+                  }
+               });
+            }
+         }
+         item.setItemMeta(skull);
+      }
+      return item;
    }
 
    private String hint(boolean allowed) {
@@ -251,7 +303,7 @@ public final class ClanMenus {
          if (manage && lower) {
             lore.add("&aKlick zum Verwalten");
          }
-         this.put(holder, index, this.item("PLAYER_HEAD", (online ? "&a" : "&7") + member.name, lore), (manage && lower) ? (p, right) -> this.openMemberActions(p, member.name) : null);
+         this.put(holder, index, this.playerHead(member.uuid, member.name, (online ? "&a" : "&7") + member.name, lore), (manage && lower) ? (p, right) -> this.openMemberActions(p, member.name) : null);
       }
       this.back(holder, 49, () -> this.openMain(player));
       this.show(player, holder);
@@ -277,7 +329,7 @@ public final class ClanMenus {
 
       final MemberData chosen = target;
       MenuHolder holder = this.open(player, 36, "&8Mitglied: &e" + chosen.name);
-      this.put(holder, 4, this.item("PLAYER_HEAD", "&e" + chosen.name, lines("&7Rolle: &f" + current.role(chosen.clanKey, chosen.roleKey).name)), null);
+      this.put(holder, 4, this.playerHead(chosen.uuid, chosen.name, "&e" + chosen.name, lines("&7Rolle: &f" + current.role(chosen.clanKey, chosen.roleKey).name)), null);
       int weight = current.weight(me);
       if (current.can(me, "role_assign")) {
          int slot = 9;
@@ -386,6 +438,13 @@ public final class ClanMenus {
    // ------------------------------------------------------------------ Homes
 
    void openHomes(Player player) {
+      this.feature.refreshHomesBefore(player, () -> this.renderHomes(player));
+   }
+
+   private void renderHomes(Player player) {
+      if (!player.isOnline()) {
+         return;
+      }
       Snapshot current = this.feature.snapshot();
       MemberData me = current.members.get(player.getUniqueId());
       if (me == null || !current.can(me, "home_use")) {
@@ -430,6 +489,10 @@ public final class ClanMenus {
          return;
       }
       ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.openNoClan(player);
+         return;
+      }
       MenuHolder holder = this.open(player, 36, "&8Tag-Farbe");
       int slot = 10;
       for (String[] entry : COLOR_ITEMS) {
@@ -457,44 +520,127 @@ public final class ClanMenus {
          this.openNoClan(player);
          return;
       }
-      ClanData clan = current.clans.get(me.clanKey);
-      boolean edit = current.can(me, "settings");
-      MenuHolder holder = this.open(player, 27, "&8Einstellungen");
+      this.openUnifiedSettings(player, me.clanKey, true, false);
+   }
+
+   void openChunkSettings(Player player, String clanKey, boolean showBackToMain, boolean adminBypass) {
+      this.openUnifiedSettings(player, clanKey, showBackToMain, adminBypass);
+   }
+
+   private void openUnifiedSettings(Player player, String clanKey, boolean showBackToMain, boolean adminBypass) {
+      Snapshot current = this.feature.snapshot();
+      ClanData clan = clanKey == null ? null : current.clans.get(clanKey);
+      if (clan == null) {
+         if (showBackToMain) {
+            this.openNoClan(player);
+         } else {
+            player.closeInventory();
+         }
+         return;
+      }
+      MemberData me = current.members.get(player.getUniqueId());
+      boolean canEditJoinMode = adminBypass || (me != null && me.clanKey.equals(clan.key) && current.can(me, "settings"));
+      boolean canEditChunkSettings = adminBypass || (me != null && me.clanKey.equals(clan.key)
+         && (current.can(me, "settings") || current.can(me, "chunks")));
+
+      MenuHolder holder = this.open(player, 45, adminBypass ? "&8Clan-Einstellungen: &e" + clan.name : "&8Einstellungen");
+
       Object[][] modes = {
          {JoinMode.CLOSED, "BARRIER", "&cGeschlossen", "&7Niemand kann beitreten, auch nicht per Einladung."},
          {JoinMode.OPEN, "OAK_DOOR", "&aOffen", "&7Jeder kann mit &f/clan join <Clan> &7beitreten."},
          {JoinMode.INVITE, "PAPER", "&eNur mit Einladung", "&7Beitritt nur mit &f/clan invite&7."}};
-      int[] slots = {11, 13, 15};
+      int[] modeSlots = {11, 13, 15};
       for (int index = 0; index < modes.length; index++) {
          final JoinMode mode = (JoinMode) modes[index][0];
-         boolean active = clan != null && clan.joinMode == mode;
-         this.put(holder, slots[index], this.item((String) modes[index][1], (String) modes[index][2],
-            lines((String) modes[index][3], active ? "&a✔ Aktuell aktiv" : (edit ? "&7Klick zum Aktivieren" : "&cKein Recht im Clan"))),
+         boolean active = clan.joinMode == mode;
+         this.put(holder, modeSlots[index], this.item((String) modes[index][1], (String) modes[index][2],
+            lines((String) modes[index][3], active ? "&a✔ Aktuell aktiv" : (canEditJoinMode ? "&7Klick zum Aktivieren" : "&cKein Recht im Clan"))),
             (p, right) -> {
-               if (edit) {
-                  this.feature.setJoinMode(p, mode, () -> this.openSettings(p));
-               } else {
+               if (!canEditJoinMode) {
                   this.denied(p);
+                  return;
+               }
+               if (adminBypass) {
+                  this.feature.setJoinModeAdmin(p, clan.key, mode, () -> this.openUnifiedSettings(p, clan.key, showBackToMain, true));
+               } else {
+                  this.feature.setJoinMode(p, mode, () -> this.openUnifiedSettings(p, clan.key, showBackToMain, false));
                }
             });
       }
-      this.back(holder, 22, () -> this.openMain(player));
+
+      String[][] defs = {
+         {"pvp_member", "PvP Member", "Clan-Mitglieder untereinander PvP (überall).", "Nur möglich, wenn beide /pvp AN haben."},
+         {"explosion", "Explosion", "Explosionen (TNT, Creeper, etc.) in Clan-Chunks.", ""}
+      };
+      int[] bookSlots = {21, 23};
+      int[] dyeSlots = {30, 32};
+
+      for (int i = 0; i < defs.length; i++) {
+         final String key = defs[i][0];
+         final String title = defs[i][1];
+         final String desc = defs[i][2];
+         final String pvpHint = defs[i][3];
+         boolean enabled = this.feature.isClanChunkSettingEnabled(clan.key, key);
+
+         String stateLabel = enabled ? "&aAN (Erlaubt)" : "&cAUS (Geschützt)";
+         List<String> bookLore = new ArrayList<>();
+         bookLore.add("&7" + desc);
+         if (!pvpHint.isEmpty()) {
+            bookLore.add("&8" + pvpHint);
+         }
+         bookLore.add("&7Aktuell: " + stateLabel);
+         this.put(holder, bookSlots[i], this.item("BOOK", "&e" + title, bookLore), null);
+
+         String dyeMat = enabled ? "LIME_DYE" : "GRAY_DYE";
+         String dyeTitle = enabled ? "&a" + title + ": AN (Erlaubt)" : "&c" + title + ": AUS (Geschützt)";
+         List<String> dyeLore = new ArrayList<>();
+         dyeLore.add("&7" + desc);
+         if (!pvpHint.isEmpty()) {
+            dyeLore.add("&8" + pvpHint);
+         }
+         dyeLore.add(canEditChunkSettings ? "&eKlick zum Umschalten" : "&cKein Recht im Clan");
+         this.put(holder, dyeSlots[i], this.item(dyeMat, dyeTitle, dyeLore), (p, right) -> {
+            if (!canEditChunkSettings) {
+               this.denied(p);
+               return;
+            }
+            this.feature.toggleClanChunkSetting(clan.key, key);
+            this.openUnifiedSettings(p, clan.key, showBackToMain, adminBypass);
+         });
+      }
+
+      if (showBackToMain) {
+         this.back(holder, 40, () -> this.openMain(player));
+      } else {
+         this.put(holder, 40, this.item("BARRIER", "&cSchließen", lines()), (p, right) -> p.closeInventory());
+      }
       this.show(player, holder);
    }
 
    // ------------------------------------------------------------------ Ereignisse
 
    public static final class MenuListener implements Listener {
+      private final ClanFeature feature;
+
+      MenuListener(ClanFeature feature) {
+         this.feature = feature;
+      }
+
       @EventHandler
       public void onMenuClick(InventoryClickEvent event) {
          if (!(event.getView().getTopInventory().getHolder() instanceof MenuHolder holder)) {
             return;
          }
          event.setCancelled(true);
-         if (event.getClickedInventory() == null || !event.getClickedInventory().equals(event.getView().getTopInventory())) {
+         if (!(event.getWhoClicked() instanceof Player player)) {
             return;
          }
-         if (!(event.getWhoClicked() instanceof Player player)) {
+         if (!this.feature.isEnabled() || (!this.feature.hasFeaturePermission(player, ClanFeature.USE_PERMISSION)
+            && !this.feature.hasFeaturePermission(player, ClanFeature.ADMIN_PERMISSION))) {
+            player.closeInventory();
+            return;
+         }
+         if (event.getClickedInventory() == null || !event.getClickedInventory().equals(event.getView().getTopInventory())) {
             return;
          }
          MenuAction action = holder.actions.get(event.getRawSlot());

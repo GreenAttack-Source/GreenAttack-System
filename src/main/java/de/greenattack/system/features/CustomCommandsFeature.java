@@ -1,31 +1,23 @@
 package de.greenattack.system.features;
 
 import de.greenattack.system.GreenAttackSystemPlugin;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandMap;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 
-/**
- * "create-cmd's": eigene Befehle, die komplett in features/create-cmds/config.yml definiert werden
- * (Name, Aliase, Berechtigung, Beschreibung, einer oder mehrere Konsolenbefehle pro Aufruf). Jeder
- * Eintrag wird beim Start und bei /customcmd reload als echter Spielbefehl angemeldet, über dieselbe
- * CommandMap-Reflektion, die GreenAttack-System schon für /pay, /eco und /invsee verwendet.
- *
- * Kollidiert ein eigener Befehl mit einem schon vorhandenen Plugin-Befehl, wird er NICHT angemeldet
- * und eine Warnung ins Log geschrieben, damit kein wichtiger Befehl (zum Beispiel /home) überschrieben wird.
- */
 public final class CustomCommandsFeature extends FeatureModule implements CommandExecutor, TabCompleter {
    private static final String MANAGE_PERMISSION = "system.customcmd.admin";
    private final List<String> registeredNames = new ArrayList<>();
@@ -47,11 +39,23 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
       }
    }
 
-   // ------------------------------------------------------------------ Verwaltung (/customcmd)
+   public void reloadFeature() {
+      this.reload();
+      this.registerConfiguredCommands();
+   }
+
+   public void shutdownFeature() {
+      this.unregisterPrevious();
+      this.registeredNames.clear();
+   }
 
    @Override
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
       this.reload();
+      if (!this.isEnabled()) {
+         this.sendPath(sender, "messages.disabled", "&cDas Feature create-cmd's ist derzeit deaktiviert.");
+         return true;
+      }
       if (!this.hasFeaturePermission(sender, MANAGE_PERMISSION)) {
          this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
          return true;
@@ -98,8 +102,19 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
       }
    }
 
-   /** Schnelles Anlegen ohne die Config zu öffnen: ein Befehl, ein Konsolenbefehl. Für mehr (Aliase, Rechte,
-    * mehrere Befehle) editiert man weiterhin die config.yml und lädt mit /customcmd reload neu. */
+   private String findConfiguredCommandKey(String targetLower) {
+      ConfigurationSection root = this.config.getConfigurationSection("commands");
+      if (root == null) {
+         return null;
+      }
+      for (String key : root.getKeys(false)) {
+         if (key.equalsIgnoreCase(targetLower)) {
+            return key;
+         }
+      }
+      return null;
+   }
+
    private void handleCreate(CommandSender sender, String[] args) {
       if (args.length < 3) {
          this.sendPath(sender, "messages.usage-create", "&7Verwendung: &f/customcmd create <Name> <Konsolenbefehl mit %player%>");
@@ -110,8 +125,13 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
          this.sendPath(sender, "messages.invalid-name", "&cDer Befehlsname darf nur Kleinbuchstaben, Zahlen, _ und - enthalten (2 bis 32 Zeichen).");
          return;
       }
-      if (this.config.contains("commands." + name)) {
+      if (this.findConfiguredCommandKey(name) != null) {
          this.send(sender, this.text("messages.already-exists", "&cDen Befehl &e/%command% &cgibt es schon.").replace("%command%", name));
+         return;
+      }
+      Map<String, Command> knownCommands = this.knownCommandsMap();
+      if (knownCommands != null && this.collides(knownCommands, name)) {
+         this.send(sender, this.text("messages.collision", "&cDer Befehl &e/%command% &ckollidiert mit einem vorhandenen Befehl.").replace("%command%", name));
          return;
       }
       String action = String.join(" ", List.of(args).subList(2, args.length));
@@ -122,7 +142,10 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
       this.config.set("commands." + name + ".permission", "");
       this.config.set("commands." + name + ".description", "Eigener Befehl.");
       this.config.set("commands." + name + ".actions", List.of(action));
-      this.save();
+      if (!this.save()) {
+         this.sendPath(sender, "messages.save-failed", "&cKonfiguration konnte nicht gespeichert werden.");
+         return;
+      }
       this.registerConfiguredCommands();
       this.send(sender, this.text("messages.created", "&aBefehl &e/%command% &awurde erstellt und angemeldet.").replace("%command%", name));
    }
@@ -133,11 +156,12 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
          return;
       }
       String name = args[1].toLowerCase(Locale.ROOT);
-      if (!this.config.contains("commands." + name)) {
+      String existingKey = this.findConfiguredCommandKey(name);
+      if (existingKey == null) {
          this.send(sender, this.text("messages.unknown-command", "&cDen Befehl &e/%command% &cgibt es nicht.").replace("%command%", name));
          return;
       }
-      this.config.set("commands." + name, null);
+      this.config.set("commands." + existingKey, null);
       this.save();
       this.registerConfiguredCommands();
       this.send(sender, this.text("messages.deleted", "&aBefehl &e/%command% &awurde gelöscht.").replace("%command%", name));
@@ -145,7 +169,7 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
 
    @Override
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-      if (!this.hasFeaturePermission(sender, MANAGE_PERMISSION)) {
+      if (!this.isEnabled() || !this.hasFeaturePermission(sender, MANAGE_PERMISSION)) {
          return List.of();
       }
       if (args.length == 1) {
@@ -154,22 +178,40 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
       }
       if (args.length == 2 && args[0].equalsIgnoreCase("delete")) {
          String prefix = args[1].toLowerCase(Locale.ROOT);
-         return this.registeredNames.stream().filter(name -> name.startsWith(prefix)).toList();
+         Set<String> names = new LinkedHashSet<>(this.registeredNames);
+         ConfigurationSection root = this.config.getConfigurationSection("commands");
+         if (root != null) {
+            for (String key : root.getKeys(false)) {
+               names.add(key.toLowerCase(Locale.ROOT));
+            }
+         }
+         return names.stream().filter(name -> name.startsWith(prefix)).sorted(String.CASE_INSENSITIVE_ORDER).toList();
+      }
+      if (args.length == 2 && args[0].equalsIgnoreCase("create")) {
+         return args[1].isEmpty() ? List.of("<Name>") : List.of();
+      }
+      if (args.length == 3 && args[0].equalsIgnoreCase("create")) {
+         String prefix = args[2].toLowerCase(Locale.ROOT);
+         return List.of("message:", "broadcast:", "player:", "say", "give").stream().filter(option -> option.startsWith(prefix)).toList();
+      }
+      if (args.length >= 4 && args[0].equalsIgnoreCase("create")) {
+         String prefix = args[args.length - 1].toLowerCase(Locale.ROOT);
+         return List.of("%player%", "%uuid%", "%args%", "{plugin_prefix}").stream().filter(option -> option.startsWith(prefix)).toList();
       }
       return List.of();
    }
-
-   // ------------------------------------------------------------------ Dynamische Anmeldung
 
    private void registerConfiguredCommands() {
       this.unregisterPrevious();
       this.registeredNames.clear();
       if (!this.isEnabled()) {
+         this.syncCommandTree();
          return;
       }
 
       ConfigurationSection root = this.config.getConfigurationSection("commands");
       if (root == null) {
+         this.syncCommandTree();
          return;
       }
 
@@ -218,12 +260,30 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
          }
 
          DynamicCommand dynamic = new DynamicCommand(key, description, permission, freeAliases, actions);
-         knownCommands.put("greenattack-create-cmds:" + key, dynamic);
-         knownCommands.put(key, dynamic);
-         for (String aliasKey : freeAliases) {
-            knownCommands.put(aliasKey, dynamic);
+         try {
+            this.plugin.getServer().getCommandMap().register("greenattack-create-cmds", dynamic);
+         } catch (Throwable ignored) {
+            knownCommands.put("greenattack-create-cmds:" + key, dynamic);
+            knownCommands.put(key, dynamic);
+            for (String aliasKey : freeAliases) {
+               knownCommands.put(aliasKey, dynamic);
+            }
          }
          this.registeredNames.add(key);
+      }
+      this.syncCommandTree();
+   }
+
+   private void syncCommandTree() {
+      try {
+         this.plugin.getServer().getClass().getMethod("syncCommands").invoke(this.plugin.getServer());
+      } catch (Throwable ignored) {
+      }
+      for (Player online : Bukkit.getOnlinePlayers()) {
+         try {
+            online.updateCommands();
+         } catch (Throwable ignored) {
+         }
       }
    }
 
@@ -233,38 +293,38 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
    }
 
    private void unregisterPrevious() {
+      CommandMap commandMap = this.plugin.getServer().getCommandMap();
       Map<String, Command> knownCommands = this.knownCommandsMap();
       if (knownCommands == null) {
          return;
       }
-      knownCommands.entrySet().removeIf(entry -> entry.getValue() instanceof DynamicCommand || entry.getKey().startsWith("greenattack-create-cmds:"));
+      List<Command> toUnregister = new ArrayList<>();
+      knownCommands.entrySet().removeIf(entry -> {
+         if (entry.getValue() instanceof DynamicCommand || entry.getKey().startsWith("greenattack-create-cmds:")) {
+            if (entry.getValue() instanceof DynamicCommand) {
+               toUnregister.add(entry.getValue());
+            }
+            return true;
+         }
+         return false;
+      });
+      for (Command cmd : toUnregister) {
+         try {
+            cmd.unregister(commandMap);
+         } catch (Throwable ignored) {
+         }
+      }
    }
 
-   @SuppressWarnings("unchecked")
    private Map<String, Command> knownCommandsMap() {
       try {
-         Object commandMap = this.plugin.getServer().getClass().getMethod("getCommandMap").invoke(this.plugin.getServer());
-         Field knownCommandsField = null;
-         for (Class<?> type = commandMap.getClass(); type != null && knownCommandsField == null; type = type.getSuperclass()) {
-            try {
-               knownCommandsField = type.getDeclaredField("knownCommands");
-            } catch (NoSuchFieldException ignored) {
-               // in der Oberklasse weitersuchen
-            }
-         }
-         if (knownCommandsField == null) {
-            throw new NoSuchFieldException("knownCommands");
-         }
-         knownCommandsField.setAccessible(true);
-         Object knownCommandsObject = knownCommandsField.get(commandMap);
-         return knownCommandsObject instanceof Map<?, ?> ? (Map<String, Command>) knownCommandsObject : null;
-      } catch (ReflectiveOperationException | RuntimeException exception) {
+         return this.plugin.getServer().getCommandMap().getKnownCommands();
+      } catch (Throwable exception) {
          this.plugin.getLogger().log(Level.WARNING, "create-cmd's: CommandMap nicht erreichbar", exception);
          return null;
       }
    }
 
-   /** Ein per Config erstellter Befehl: führt beim Aufruf eine oder mehrere Konsolenbefehle aus. */
    private final class DynamicCommand extends Command {
       private final String permission;
       private final List<String> actions;
@@ -275,22 +335,87 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
          this.setUsage("/" + name);
          this.setAliases(aliases);
          this.permission = permission == null ? "" : permission.trim();
+         if (!this.permission.isEmpty()) {
+            this.setPermission(this.permission);
+         }
          this.actions = actions;
       }
 
       @Override
       public boolean execute(CommandSender sender, String label, String[] args) {
+         if (!CustomCommandsFeature.this.isEnabled()) {
+            CustomCommandsFeature.this.sendPath(sender, "messages.disabled", "&cDas Feature create-cmd's ist derzeit deaktiviert.");
+            return true;
+         }
          if (!this.permission.isEmpty() && !CustomCommandsFeature.this.hasFeaturePermission(sender, this.permission) && !sender.hasPermission(this.permission)) {
             CustomCommandsFeature.this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
             return true;
          }
-         String playerName = sender instanceof Player player ? player.getName() : "";
-         String uuid = sender instanceof Player player ? player.getUniqueId().toString() : "";
+         Player playerSender = sender instanceof Player player ? player : null;
+         String playerName = playerSender != null ? playerSender.getName() : "";
+         String uuid = playerSender != null ? playerSender.getUniqueId().toString() : "";
          String joinedArgs = String.join(" ", args);
-         for (String action : this.actions) {
-            String resolved = action.replace("%player%", playerName).replace("%uuid%", uuid).replace("%args%", joinedArgs);
-            if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), resolved)) {
-               CustomCommandsFeature.this.plugin.getLogger().warning("create-cmd's: Befehl fehlgeschlagen (/" + this.getName() + "): " + resolved);
+
+         for (String rawAction : this.actions) {
+            if (rawAction == null || rawAction.isBlank()) {
+               continue;
+            }
+            String trimmed = rawAction.trim();
+            if (playerSender == null && (trimmed.contains("%player%") || trimmed.contains("%uuid%"))) {
+               CustomCommandsFeature.this.sendPath(sender, "messages.player-only", "&cDiesen Befehl können nur Spieler verwenden.");
+               return true;
+            }
+            // Präfix-Erkennung & PlaceholderAPI VOR dem Einfügen von %args% (verhindert Injection)
+            String lower = trimmed.toLowerCase(Locale.ROOT);
+            String mode = "console";
+            String body = trimmed;
+            if (lower.startsWith("message:")) {
+               mode = "message";
+               body = trimmed.substring(8).trim();
+            } else if (lower.startsWith("broadcast:")) {
+               mode = "broadcast";
+               body = trimmed.substring(10).trim();
+            } else if (lower.startsWith("player:")) {
+               mode = "player";
+               body = trimmed.substring(7).trim();
+            }
+
+            body = body.replace("%player%", playerName)
+               .replace("%uuid%", uuid)
+               .replace("{plugin_prefix}", CustomCommandsFeature.this.rawPrefix());
+            if (playerSender != null) {
+               body = CustomCommandsFeature.this.plugin.applyPlaceholders(playerSender, body);
+            }
+
+            switch (mode) {
+               case "message" -> {
+                  String formatted = color(body).replace("%args%", joinedArgs);
+                  sender.sendMessage(formatted);
+               }
+               case "broadcast" -> {
+                  String formatted = color(body).replace("%args%", joinedArgs);
+                  Bukkit.broadcastMessage(formatted);
+               }
+               case "player" -> {
+                  String playerCmd = body.replace("%args%", joinedArgs);
+                  if (playerCmd.startsWith("/")) {
+                     playerCmd = playerCmd.substring(1);
+                  }
+                  if (playerSender != null) {
+                     playerSender.performCommand(playerCmd);
+                  } else {
+                     Bukkit.dispatchCommand(Bukkit.getConsoleSender(), playerCmd);
+                  }
+               }
+               default -> {
+                  String consoleCmd = body.replace("%args%", joinedArgs);
+                  if (consoleCmd.startsWith("/")) {
+                     consoleCmd = consoleCmd.substring(1);
+                  }
+                  if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), consoleCmd)) {
+                     CustomCommandsFeature.this.plugin.getLogger().warning("create-cmd's: Befehl fehlgeschlagen (/" + this.getName() + "): " + consoleCmd);
+                  }
+               }
             }
          }
          return true;
@@ -298,10 +423,16 @@ public final class CustomCommandsFeature extends FeatureModule implements Comman
 
       @Override
       public List<String> tabComplete(CommandSender sender, String alias, String[] args) {
+         if (!CustomCommandsFeature.this.isEnabled()) {
+            return List.of();
+         }
+         if (!this.permission.isEmpty() && !CustomCommandsFeature.this.hasFeaturePermission(sender, this.permission) && !sender.hasPermission(this.permission)) {
+            return List.of();
+         }
          if (args.length == 0) {
             return List.of();
          }
-         return OfflinePlayerNames.suggest(args[args.length - 1]);
+         return OfflinePlayerNames.suggest(sender, args[args.length - 1]);
       }
    }
 }

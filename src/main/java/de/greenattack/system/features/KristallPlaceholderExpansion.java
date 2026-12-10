@@ -28,7 +28,7 @@ public final class KristallPlaceholderExpansion extends PlaceholderExpansion {
    }
 
    public String getVersion() {
-      return this.plugin.getDescription().getVersion();
+      return this.plugin.getPluginMeta().getVersion();
    }
 
    public boolean persist() {

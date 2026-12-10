@@ -25,7 +25,7 @@ elements:
 
 messages:
   disabled: "&cDieses Feature ist deaktiviert."
-  no-permission: "&a&lGreenAttack &8» &cDazu hast du keine Rechte!"
+  no-permission: "&cDazu hast du keine Rechte!"
   player-only: "&cDiesen Befehl können nur Spieler verwenden."
   enabled-by-player: "&7Actionbar-Monitoring wurde &aaktiviert &7(Standard: ping tps ram)."
   disabled-by-player: "&7Actionbar-Monitoring wurde &cdeaktiviert&7."

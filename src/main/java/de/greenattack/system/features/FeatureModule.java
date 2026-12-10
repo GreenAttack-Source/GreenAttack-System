@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 
@@ -17,7 +18,8 @@ public abstract class FeatureModule {
    private final String resourcePath;
    private final File featureFolder;
    private final File configFile;
-   protected YamlConfiguration config;
+   protected volatile YamlConfiguration config;
+   private volatile String lastReloadError;
 
    protected FeatureModule(GreenAttackSystemPlugin plugin, String featureName) {
       if (featureName != null && featureName.matches("[A-Za-z0-9_-]+")) {
@@ -67,18 +69,52 @@ public abstract class FeatureModule {
          }
       }
 
+      this.lastReloadError = null;
       if (!this.configFile.isFile()) {
          this.config = new YamlConfiguration();
       } else {
-         this.config = YamlConfiguration.loadConfiguration(this.configFile);
-         this.removeFeaturePrefixSettings();
+         YamlConfiguration parsed = new YamlConfiguration();
+         try {
+            parsed.load(this.configFile);
+            this.config = parsed;
+            this.cleanupLegacyFeaturePrefixSettings();
+         } catch (IOException | InvalidConfigurationException exception) {
+            this.lastReloadError = "features/" + this.featureName + "/config.yml: " + exception.getMessage();
+            this.plugin.getLogger().severe("Ungültige YAML-Konfiguration in features/" + this.featureName + "/config.yml: " + exception.getMessage());
+            if (this.config == null) {
+               this.config = new YamlConfiguration();
+            }
+         }
       }
    }
 
-   private void removeFeaturePrefixSettings() {
-      if (this.config.contains("prefix") || this.config.contains("messages.prefix")) {
+   public final String getLastReloadError() {
+      return this.lastReloadError;
+   }
+
+   public final String getFeatureName() {
+      return this.featureName;
+   }
+
+   private void cleanupLegacyFeaturePrefixSettings() {
+      boolean changed = false;
+      if (this.config.contains("prefix")) {
          this.config.set("prefix", null);
+         changed = true;
+      }
+      if (this.config.contains("feature-prefix")) {
+         this.config.set("feature-prefix", null);
+         changed = true;
+      }
+      if (this.config.isString("text")) {
+         this.config.set("text", null);
+         changed = true;
+      }
+      if (this.config.contains("messages.prefix")) {
          this.config.set("messages.prefix", null);
+         changed = true;
+      }
+      if (changed) {
          this.save();
       }
    }
@@ -101,20 +137,37 @@ public abstract class FeatureModule {
       return color(this.configuredText(path, fallback));
    }
 
+   protected final String rawPluginPrefix() {
+      return this.plugin.getConfig().getString("messages.prefix", DEFAULT_PREFIX);
+   }
+
+   protected final String rawPrefix() {
+      return this.rawPluginPrefix();
+   }
+
    protected final String prefix() {
-      return color(this.plugin.getConfig().getString("messages.prefix", "&2GreenAttack-Plugin &8» &7"));
+      return color(this.rawPrefix());
    }
 
    protected final void send(CommandSender sender, String message) {
-      String output = this.prefix() + message;
+      String raw = message == null ? "" : message;
+      String effectivePrefix = this.rawPrefix();
+      String output = raw.contains("{plugin_prefix}")
+         ? raw.replace("{plugin_prefix}", effectivePrefix)
+         : effectivePrefix + raw;
       if (sender instanceof Player player) {
          output = this.plugin.applyPlaceholders(player, output);
+      } else {
+         output = output.replace("{plugin_prefix}", this.rawPluginPrefix());
       }
 
       sender.sendMessage(color(output));
    }
 
    protected final boolean hasFeaturePermission(CommandSender sender, String permission) {
+      if (!this.isEnabled()) {
+         return false;
+      }
       return this.plugin.hasSystemPermission(sender, permission);
    }
 
@@ -123,12 +176,11 @@ public abstract class FeatureModule {
    }
 
    private String configuredText(String path, String fallback) {
-      if (!this.config.contains(path)) {
-         this.config.set(path, fallback);
-         this.save();
+      YamlConfiguration current = this.config;
+      if (current == null) {
+         return fallback;
       }
-
-      return this.config.getString(path, fallback);
+      return current.getString(path, fallback);
    }
 
    protected final boolean save() {

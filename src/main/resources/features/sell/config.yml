@@ -258,10 +258,14 @@ gui:
   sell-material: EMERALD
   sell-name: "&aItems verkaufen"
   sell-lore:
-    - "&7Verkauft nur die Items aus den oberen Feldern."
+    - "&7Verkauft alle Items aus den oberen Feldern."
+    - "&7Auch automatisch beim Schließen mit &fESC&7."
     - "&eKlicken zum Verkaufen"
   close-slot: 53
   close-material: BARRIER
-  close-name: "&cSchließen"
+  close-name: "&cAbbrechen"
   close-lore:
-    - "&7Nicht verkaufte Items bekommst du zurück."
+    - "&7Schließt ohne Verkauf und gibt Items zurück."
+  item-price-unit-lore: "&7Verkaufswert: &e%price% &8/ Stk."
+  item-price-lore: "&7Verkaufswert: &e%price%"
+  item-unsellable-lore: "&cNicht verkaufbar"

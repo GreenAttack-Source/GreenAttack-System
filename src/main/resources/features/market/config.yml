@@ -1,27 +1,30 @@
 enabled: true
-category-layout-version: 2
+category-layout-version: 5
 
 permissions:
   use: "system.market.use"
   admin: "system.market.admin"
 
-# Wenig Bestand erhöht den Preis; viel Bestand senkt ihn.
+# Dynamische Preisbildung: Wenig Bestand erhöht den Preis; viel Bestand senkt ihn.
 pricing:
-  minimum-multiplier: 0.5
-  maximum-multiplier: 2.0
-  sell-ratio: 0.55
+  minimum-multiplier: 0.50
+  maximum-multiplier: 2.00
+  sell-ratio: 0.35
 
 gui:
-  default-category: mining
-  category-title: "&2Markt &8» &7%category% &8(%page%/%pages%)"
-  search-results-title: "&2Markt &8» &7Suche: %query% &8(%page%/%pages%)"
+  default-category: ores
+  main-title: "&2Markt &8» &eKategorien"
+  category-title: "&2Markt &8» &e%category% &8(&e%page%&8/&e%pages%&8)"
+  search-results-title: "&2Markt &8» &eSuche: %query% &8(&e%page%&8/&e%pages%&8)"
   category-click: "&eKlicke, um diese Kategorie zu öffnen."
   category-selected: "&aAusgewählt"
+  back-name: "&c← Zurück"
+  back-lore: "&7Zurück zur Kategorie-Übersicht."
   sell-name: "&eZum Verkauf"
   sell-lore: "&7Öffnet das Verkaufsmenü."
   search-name: "&eItems suchen"
   search-lore: "&7Klicke, um den Suchtext einzugeben."
-  search-title: "&2GreenAttack-Markt &8» &7Suche"
+  search-title: "&2GreenAttack-Markt &8» &eSuche"
   search-placeholder: "&7Suchbegriff eingeben"
   search-result-name: "&aSuche: &f%query%"
   balance-name: "&aDein Kontostand"
@@ -38,161 +41,257 @@ gui:
     - "&cRechtsklick: 1 verkaufen"
     - "&cShift + Rechtsklick: alle verkaufen"
 
+# Abenteuer- & PvP-SMP-Katalog: Nur Rohstoffe, Werkstoffe, Monster-Beute & seltene Relikte (keine Werkzeuge, Waffen oder vorgecraftete Items).
 categories:
-  mining:
+  ores:
     enabled: true
     order: 0
-    name: "&bBergbau"
-    icon: DIAMOND_PICKAXE
+    name: "&bErze & Werkstoffe"
+    icon: RAW_GOLD
     items:
-      COBBLESTONE: {base-price: 0.08, initial-stock: 5000}
-      STONE: {base-price: 0.12, initial-stock: 4000}
-      DEEPSLATE: {base-price: 0.18, initial-stock: 2500}
-      COBBLED_DEEPSLATE: {base-price: 0.14, initial-stock: 3000}
-      TUFF: {base-price: 0.16, initial-stock: 1800}
-      GRANITE: {base-price: 0.12, initial-stock: 1400}
-      DIORITE: {base-price: 0.12, initial-stock: 1400}
-      ANDESITE: {base-price: 0.12, initial-stock: 1400}
-      DIRT: {base-price: 0.10, initial-stock: 3000}
-      SAND: {base-price: 0.25, initial-stock: 2000}
-      GRAVEL: {base-price: 0.18, initial-stock: 1500}
-      COAL: {base-price: 0.35, initial-stock: 1600}
-      RAW_COPPER: {base-price: 0.45, initial-stock: 1100}
-      COPPER_INGOT: {base-price: 0.75, initial-stock: 1000}
-      RAW_IRON: {base-price: 0.95, initial-stock: 900}
-      IRON_INGOT: {base-price: 1.50, initial-stock: 900}
-      RAW_GOLD: {base-price: 1.40, initial-stock: 700}
-      GOLD_INGOT: {base-price: 2.50, initial-stock: 700}
-      LAPIS_LAZULI: {base-price: 0.45, initial-stock: 900}
-      REDSTONE: {base-price: 0.40, initial-stock: 1500}
-      DIAMOND: {base-price: 12.00, initial-stock: 250}
-      EMERALD: {base-price: 8.00, initial-stock: 300}
-      AMETHYST_SHARD: {base-price: 0.60, initial-stock: 700}
-      PRISMARINE_SHARD: {base-price: 0.55, initial-stock: 800}
-      PRISMARINE_CRYSTALS: {base-price: 0.90, initial-stock: 500}
+      COAL: {base-price: 4.00, initial-stock: 4000}
+      RAW_COPPER: {base-price: 3.00, initial-stock: 3500}
+      COPPER_INGOT: {base-price: 4.50, initial-stock: 2500}
+      RAW_IRON: {base-price: 10.00, initial-stock: 2500}
+      IRON_INGOT: {base-price: 14.00, initial-stock: 2000}
+      RAW_GOLD: {base-price: 16.00, initial-stock: 1800}
+      GOLD_INGOT: {base-price: 24.00, initial-stock: 1500}
+      LAPIS_LAZULI: {base-price: 4.50, initial-stock: 2500}
+      REDSTONE: {base-price: 3.50, initial-stock: 3500}
+      QUARTZ: {base-price: 8.00, initial-stock: 2500}
+      AMETHYST_SHARD: {base-price: 8.00, initial-stock: 1800}
+      FLINT: {base-price: 3.00, initial-stock: 3000}
+      RESIN_CLUMP: {base-price: 12.00, initial-stock: 1800}
+      DIAMOND: {base-price: 600.00, initial-stock: 350}
+      EMERALD: {base-price: 75.00, initial-stock: 600}
+      ECHO_SHARD: {base-price: 1800.00, initial-stock: 100}
+      ANCIENT_DEBRIS: {base-price: 7500.00, initial-stock: 50}
+      NETHERITE_SCRAP: {base-price: 8000.00, initial-stock: 50}
+
+  stones:
+    enabled: true
+    order: 1
+    name: "&7Steine & Erden"
+    icon: COBBLESTONE
+    items:
+      COBBLESTONE: {base-price: 0.50, initial-stock: 15000}
+      STONE: {base-price: 1.00, initial-stock: 10000}
+      COBBLED_DEEPSLATE: {base-price: 0.80, initial-stock: 12000}
+      DEEPSLATE: {base-price: 1.20, initial-stock: 8000}
+      TUFF: {base-price: 1.00, initial-stock: 5000}
+      CALCITE: {base-price: 3.00, initial-stock: 3000}
+      GRANITE: {base-price: 0.80, initial-stock: 5000}
+      DIORITE: {base-price: 0.80, initial-stock: 5000}
+      ANDESITE: {base-price: 0.80, initial-stock: 5000}
+      DRIPSTONE_BLOCK: {base-price: 2.00, initial-stock: 4000}
+      POINTED_DRIPSTONE: {base-price: 2.50, initial-stock: 3500}
+      DIRT: {base-price: 0.50, initial-stock: 12000}
+      GRASS_BLOCK: {base-price: 2.00, initial-stock: 5000}
+      PODZOL: {base-price: 3.00, initial-stock: 3500}
+      MYCELIUM: {base-price: 8.00, initial-stock: 2000}
+      ROOTED_DIRT: {base-price: 2.00, initial-stock: 3500}
+      MUD: {base-price: 1.50, initial-stock: 4000}
+      CLAY_BALL: {base-price: 2.00, initial-stock: 4000}
+      SAND: {base-price: 2.00, initial-stock: 6000}
+      RED_SAND: {base-price: 3.50, initial-stock: 3500}
+      GRAVEL: {base-price: 0.80, initial-stock: 6000}
+      ICE: {base-price: 3.50, initial-stock: 3500}
+      PACKED_ICE: {base-price: 12.00, initial-stock: 2000}
+      BLUE_ICE: {base-price: 45.00, initial-stock: 1000}
+      SNOWBALL: {base-price: 0.60, initial-stock: 6000}
+      OBSIDIAN: {base-price: 45.00, initial-stock: 1200}
+      CRYING_OBSIDIAN: {base-price: 95.00, initial-stock: 600}
 
   wood:
     enabled: true
-    order: 1
-    name: "&6Holz"
-    icon: DIAMOND_AXE
-    items:
-      OAK_LOG: {base-price: 0.80, initial-stock: 1000}
-      SPRUCE_LOG: {base-price: 0.80, initial-stock: 1000}
-      BIRCH_LOG: {base-price: 0.80, initial-stock: 900}
-      JUNGLE_LOG: {base-price: 0.90, initial-stock: 700}
-      ACACIA_LOG: {base-price: 0.85, initial-stock: 800}
-      DARK_OAK_LOG: {base-price: 0.90, initial-stock: 800}
-      MANGROVE_LOG: {base-price: 1.00, initial-stock: 600}
-      CHERRY_LOG: {base-price: 1.00, initial-stock: 600}
-      PALE_OAK_LOG: {base-price: 1.00, initial-stock: 600}
-      OAK_PLANKS: {base-price: 0.22, initial-stock: 2000}
-      SPRUCE_PLANKS: {base-price: 0.22, initial-stock: 2000}
-      BIRCH_PLANKS: {base-price: 0.22, initial-stock: 1800}
-      JUNGLE_PLANKS: {base-price: 0.24, initial-stock: 1200}
-      ACACIA_PLANKS: {base-price: 0.24, initial-stock: 1400}
-      DARK_OAK_PLANKS: {base-price: 0.24, initial-stock: 1400}
-      MANGROVE_PLANKS: {base-price: 0.28, initial-stock: 1000}
-      CHERRY_PLANKS: {base-price: 0.28, initial-stock: 1000}
-      STICK: {base-price: 0.08, initial-stock: 2500}
-      BAMBOO: {base-price: 0.18, initial-stock: 1200}
-      BAMBOO_BLOCK: {base-price: 0.45, initial-stock: 800}
-      OAK_SAPLING: {base-price: 0.20, initial-stock: 800}
-      SPRUCE_SAPLING: {base-price: 0.20, initial-stock: 800}
-      BIRCH_SAPLING: {base-price: 0.20, initial-stock: 800}
-
-  combat:
-    enabled: true
     order: 2
-    name: "&cKampf"
-    icon: DIAMOND_SWORD
+    name: "&6Hölzer & Natur"
+    icon: OAK_LOG
     items:
-      ROTTEN_FLESH: {base-price: 0.10, initial-stock: 1800}
-      BONE: {base-price: 0.30, initial-stock: 1500}
-      STRING: {base-price: 0.35, initial-stock: 1200}
-      GUNPOWDER: {base-price: 0.80, initial-stock: 900}
-      ENDER_PEARL: {base-price: 1.20, initial-stock: 600}
-      SLIME_BALL: {base-price: 0.70, initial-stock: 700}
-      LEATHER: {base-price: 0.45, initial-stock: 900}
-      FEATHER: {base-price: 0.15, initial-stock: 1200}
-      BLAZE_ROD: {base-price: 2.50, initial-stock: 400}
-      GHAST_TEAR: {base-price: 6.00, initial-stock: 200}
-      SPIDER_EYE: {base-price: 0.35, initial-stock: 700}
-      PHANTOM_MEMBRANE: {base-price: 1.25, initial-stock: 300}
-      ARROW: {base-price: 0.12, initial-stock: 1200}
-      SHIELD: {base-price: 4.00, initial-stock: 250}
-      BOW: {base-price: 3.50, initial-stock: 250}
-      CROSSBOW: {base-price: 5.00, initial-stock: 180}
-      TRIDENT: {base-price: 25.00, initial-stock: 50}
-      IRON_SWORD: {base-price: 3.00, initial-stock: 300}
-      DIAMOND_SWORD: {base-price: 20.00, initial-stock: 100}
+      OAK_LOG: {base-price: 2.50, initial-stock: 5000}
+      SPRUCE_LOG: {base-price: 2.50, initial-stock: 5000}
+      BIRCH_LOG: {base-price: 2.50, initial-stock: 4500}
+      JUNGLE_LOG: {base-price: 3.00, initial-stock: 3500}
+      ACACIA_LOG: {base-price: 3.00, initial-stock: 3500}
+      DARK_OAK_LOG: {base-price: 3.00, initial-stock: 4000}
+      MANGROVE_LOG: {base-price: 3.50, initial-stock: 3000}
+      CHERRY_LOG: {base-price: 3.50, initial-stock: 3000}
+      PALE_OAK_LOG: {base-price: 4.00, initial-stock: 2500}
+      CRIMSON_STEM: {base-price: 3.50, initial-stock: 3000}
+      WARPED_STEM: {base-price: 3.50, initial-stock: 3000}
+      BAMBOO: {base-price: 0.60, initial-stock: 8000}
+      SUGAR_CANE: {base-price: 1.80, initial-stock: 6000}
+      CACTUS: {base-price: 1.50, initial-stock: 5000}
+      OAK_SAPLING: {base-price: 2.50, initial-stock: 2000}
+      SPRUCE_SAPLING: {base-price: 2.50, initial-stock: 2000}
+      BIRCH_SAPLING: {base-price: 2.50, initial-stock: 2000}
+      JUNGLE_SAPLING: {base-price: 3.50, initial-stock: 1500}
+      ACACIA_SAPLING: {base-price: 3.00, initial-stock: 1500}
+      DARK_OAK_SAPLING: {base-price: 3.00, initial-stock: 1500}
+      MANGROVE_PROPAGULE: {base-price: 4.00, initial-stock: 1500}
+      CHERRY_SAPLING: {base-price: 4.00, initial-stock: 1500}
+      PALE_OAK_SAPLING: {base-price: 4.50, initial-stock: 1500}
+      MOSS_BLOCK: {base-price: 2.50, initial-stock: 3000}
+      AZALEA: {base-price: 3.50, initial-stock: 1800}
+      VINE: {base-price: 2.00, initial-stock: 2500}
+      GLOW_LICHEN: {base-price: 2.50, initial-stock: 2500}
+      LILY_PAD: {base-price: 3.50, initial-stock: 1500}
+      KELP: {base-price: 1.00, initial-stock: 5000}
+      SEA_PICKLE: {base-price: 5.00, initial-stock: 1800}
+      SPONGE: {base-price: 650.00, initial-stock: 120}
 
-  food:
+  harvest:
     enabled: true
     order: 3
-    name: "&eNahrung"
-    icon: DIAMOND_HOE
+    name: "&eErnte & Rohwaren"
+    icon: WHEAT
     items:
-      WHEAT: {base-price: 0.30, initial-stock: 2000}
-      CARROT: {base-price: 0.35, initial-stock: 1600}
-      POTATO: {base-price: 0.30, initial-stock: 1600}
-      SUGAR_CANE: {base-price: 0.65, initial-stock: 1200}
-      CACTUS: {base-price: 0.55, initial-stock: 1000}
-      PUMPKIN: {base-price: 0.70, initial-stock: 800}
-      MELON_SLICE: {base-price: 0.10, initial-stock: 1500}
-      NETHER_WART: {base-price: 0.90, initial-stock: 700}
-      BEETROOT: {base-price: 0.35, initial-stock: 800}
-      BREAD: {base-price: 0.75, initial-stock: 1200}
-      COOKED_BEEF: {base-price: 1.60, initial-stock: 800}
-      COOKED_PORKCHOP: {base-price: 1.50, initial-stock: 800}
-      COOKED_CHICKEN: {base-price: 0.90, initial-stock: 900}
-      BAKED_POTATO: {base-price: 0.65, initial-stock: 1000}
-      GOLDEN_CARROT: {base-price: 1.40, initial-stock: 500}
-      APPLE: {base-price: 0.50, initial-stock: 900}
-      COOKED_COD: {base-price: 0.80, initial-stock: 600}
-      COOKED_SALMON: {base-price: 1.00, initial-stock: 600}
-      SWEET_BERRIES: {base-price: 0.30, initial-stock: 900}
-      GLOW_BERRIES: {base-price: 0.40, initial-stock: 700}
+      WHEAT: {base-price: 2.00, initial-stock: 6000}
+      WHEAT_SEEDS: {base-price: 0.50, initial-stock: 6000}
+      CARROT: {base-price: 2.00, initial-stock: 6000}
+      POTATO: {base-price: 2.00, initial-stock: 6000}
+      BEETROOT: {base-price: 2.00, initial-stock: 3500}
+      BEETROOT_SEEDS: {base-price: 0.60, initial-stock: 4000}
+      PUMPKIN: {base-price: 3.00, initial-stock: 4000}
+      MELON_SLICE: {base-price: 0.75, initial-stock: 7000}
+      COCOA_BEANS: {base-price: 2.50, initial-stock: 3500}
+      SWEET_BERRIES: {base-price: 1.20, initial-stock: 4500}
+      GLOW_BERRIES: {base-price: 2.50, initial-stock: 2500}
+      APPLE: {base-price: 5.00, initial-stock: 2500}
+      BROWN_MUSHROOM: {base-price: 2.50, initial-stock: 3000}
+      RED_MUSHROOM: {base-price: 2.50, initial-stock: 3000}
+      BEEF: {base-price: 8.00, initial-stock: 3000}
+      PORKCHOP: {base-price: 7.50, initial-stock: 3000}
+      MUTTON: {base-price: 6.00, initial-stock: 2500}
+      CHICKEN: {base-price: 5.00, initial-stock: 3000}
+      RABBIT: {base-price: 6.50, initial-stock: 2000}
+      COD: {base-price: 4.50, initial-stock: 2500}
+      SALMON: {base-price: 6.00, initial-stock: 2500}
+      TROPICAL_FISH: {base-price: 12.00, initial-stock: 1500}
+      PUFFERFISH: {base-price: 24.00, initial-stock: 800}
+      EGG: {base-price: 1.50, initial-stock: 3000}
+      HONEYCOMB: {base-price: 10.00, initial-stock: 1500}
+      LEATHER: {base-price: 10.00, initial-stock: 2500}
+      WHITE_WOOL: {base-price: 3.00, initial-stock: 4000}
+      FEATHER: {base-price: 2.50, initial-stock: 3500}
 
-  misc:
+  mobs:
     enabled: true
     order: 4
-    name: "&aSonstiges"
-    icon: GRASS_BLOCK
+    name: "&cMonster-Beute"
+    icon: BLAZE_ROD
     items:
-      GLASS: {base-price: 0.35, initial-stock: 1200}
-      BRICKS: {base-price: 1.20, initial-stock: 500}
-      OBSIDIAN: {base-price: 1.50, initial-stock: 400}
-      NETHERRACK: {base-price: 0.08, initial-stock: 2500}
-      QUARTZ: {base-price: 0.75, initial-stock: 900}
-      GLOWSTONE_DUST: {base-price: 0.45, initial-stock: 800}
-      SOUL_SAND: {base-price: 0.45, initial-stock: 700}
-      CHORUS_FRUIT: {base-price: 0.40, initial-stock: 700}
-      REPEATER: {base-price: 0.90, initial-stock: 500}
-      COMPARATOR: {base-price: 1.20, initial-stock: 400}
-      PISTON: {base-price: 2.00, initial-stock: 400}
-      OBSERVER: {base-price: 2.50, initial-stock: 350}
-      HOPPER: {base-price: 5.00, initial-stock: 250}
-      REDSTONE_LAMP: {base-price: 1.50, initial-stock: 400}
-      CHEST: {base-price: 0.80, initial-stock: 900}
-      BARREL: {base-price: 1.10, initial-stock: 700}
-      ENDER_CHEST: {base-price: 20.00, initial-stock: 100}
+      ROTTEN_FLESH: {base-price: 1.50, initial-stock: 7000}
+      BONE: {base-price: 5.00, initial-stock: 4500}
+      STRING: {base-price: 5.00, initial-stock: 4000}
+      SPIDER_EYE: {base-price: 6.00, initial-stock: 2500}
+      GUNPOWDER: {base-price: 12.00, initial-stock: 3000}
+      SLIME_BALL: {base-price: 12.00, initial-stock: 2500}
+      ENDER_PEARL: {base-price: 18.00, initial-stock: 2000}
+      BLAZE_ROD: {base-price: 45.00, initial-stock: 1000}
+      MAGMA_CREAM: {base-price: 20.00, initial-stock: 1200}
+      GHAST_TEAR: {base-price: 240.00, initial-stock: 400}
+      PHANTOM_MEMBRANE: {base-price: 45.00, initial-stock: 700}
+      PRISMARINE_SHARD: {base-price: 8.00, initial-stock: 2500}
+      PRISMARINE_CRYSTALS: {base-price: 12.00, initial-stock: 1800}
+      INK_SAC: {base-price: 5.00, initial-stock: 2500}
+      GLOW_INK_SAC: {base-price: 12.00, initial-stock: 1500}
+      RABBIT_HIDE: {base-price: 3.00, initial-stock: 2500}
+      RABBIT_FOOT: {base-price: 140.00, initial-stock: 300}
+      TURTLE_SCUTE: {base-price: 160.00, initial-stock: 300}
+      ARMADILLO_SCUTE: {base-price: 65.00, initial-stock: 500}
+      BREEZE_ROD: {base-price: 320.00, initial-stock: 300}
+      NAUTILUS_SHELL: {base-price: 380.00, initial-stock: 250}
+      WITHER_SKELETON_SKULL: {base-price: 14000.00, initial-stock: 30}
+      SHULKER_SHELL: {base-price: 3500.00, initial-stock: 120}
+      TOTEM_OF_UNDYING: {base-price: 9500.00, initial-stock: 50}
 
-  special:
+  nether_end:
     enabled: true
     order: 5
-    name: "&dBesonderes"
-    icon: BEACON
+    name: "&5Nether & End"
+    icon: CHORUS_FRUIT
     items:
-      BEACON: {base-price: 300.00, initial-stock: 20}
-      NETHER_STAR: {base-price: 250.00, initial-stock: 30}
-      ELYTRA: {base-price: 300.00, initial-stock: 20}
-      TOTEM_OF_UNDYING: {base-price: 80.00, initial-stock: 40}
-      SHULKER_SHELL: {base-price: 16.00, initial-stock: 100}
-      NETHERITE_INGOT: {base-price: 140.00, initial-stock: 20}
-      NETHERITE_SCRAP: {base-price: 70.00, initial-stock: 64}
-      ENCHANTED_GOLDEN_APPLE: {base-price: 100.00, initial-stock: 25}
-      DRAGON_EGG: {base-price: 1000.00, initial-stock: 1}
+      NETHERRACK: {base-price: 0.50, initial-stock: 15000}
+      SOUL_SAND: {base-price: 3.00, initial-stock: 3500}
+      SOUL_SOIL: {base-price: 3.00, initial-stock: 3500}
+      BASALT: {base-price: 0.80, initial-stock: 6000}
+      BLACKSTONE: {base-price: 1.50, initial-stock: 5000}
+      GILDED_BLACKSTONE: {base-price: 280.00, initial-stock: 350}
+      MAGMA_BLOCK: {base-price: 8.00, initial-stock: 2500}
+      GLOWSTONE_DUST: {base-price: 8.00, initial-stock: 3000}
+      SHROOMLIGHT: {base-price: 14.00, initial-stock: 1500}
+      NETHER_WART: {base-price: 8.00, initial-stock: 2500}
+      CRIMSON_FUNGUS: {base-price: 3.50, initial-stock: 2000}
+      WARPED_FUNGUS: {base-price: 3.50, initial-stock: 2000}
+      WEEPING_VINES: {base-price: 2.50, initial-stock: 2000}
+      TWISTING_VINES: {base-price: 2.50, initial-stock: 2000}
+      END_STONE: {base-price: 2.00, initial-stock: 6000}
+      CHORUS_FRUIT: {base-price: 3.50, initial-stock: 3500}
+      CHORUS_FLOWER: {base-price: 18.00, initial-stock: 1000}
+      DRAGON_BREATH: {base-price: 650.00, initial-stock: 220}
+
+  ocean_flora:
+    enabled: true
+    order: 6
+    name: "&3Ozean, Höhlen & Flora"
+    icon: FIRE_CORAL_BLOCK
+    items:
+      TUBE_CORAL_BLOCK: {base-price: 12.00, initial-stock: 1500}
+      BRAIN_CORAL_BLOCK: {base-price: 12.00, initial-stock: 1500}
+      BUBBLE_CORAL_BLOCK: {base-price: 12.00, initial-stock: 1500}
+      FIRE_CORAL_BLOCK: {base-price: 12.00, initial-stock: 1500}
+      HORN_CORAL_BLOCK: {base-price: 12.00, initial-stock: 1500}
+      SEAGRASS: {base-price: 1.00, initial-stock: 4000}
+      SPORE_BLOSSOM: {base-price: 25.00, initial-stock: 800}
+      HANGING_ROOTS: {base-price: 2.50, initial-stock: 2000}
+      BIG_DRIPLEAF: {base-price: 6.00, initial-stock: 1500}
+      SMALL_DRIPLEAF: {base-price: 6.00, initial-stock: 1500}
+      SCULK: {base-price: 8.00, initial-stock: 2500}
+      SCULK_VEIN: {base-price: 4.00, initial-stock: 2500}
+      SCULK_CATALYST: {base-price: 220.00, initial-stock: 400}
+      SCULK_SENSOR: {base-price: 180.00, initial-stock: 450}
+      OCHRE_FROGLIGHT: {base-price: 42.00, initial-stock: 900}
+      VERDANT_FROGLIGHT: {base-price: 42.00, initial-stock: 900}
+      PEARLESCENT_FROGLIGHT: {base-price: 42.00, initial-stock: 900}
+      HONEY_BOTTLE: {base-price: 14.00, initial-stock: 1200}
+      COBWEB: {base-price: 22.00, initial-stock: 1200}
+      PITCHER_POD: {base-price: 95.00, initial-stock: 400}
+      TORCHFLOWER_SEEDS: {base-price: 95.00, initial-stock: 400}
+      DANDELION: {base-price: 2.00, initial-stock: 2500}
+      POPPY: {base-price: 2.00, initial-stock: 2500}
+      BLUE_ORCHID: {base-price: 4.00, initial-stock: 1800}
+      CORNFLOWER: {base-price: 3.00, initial-stock: 2000}
+      WITHER_ROSE: {base-price: 180.00, initial-stock: 350}
+      LILAC: {base-price: 3.50, initial-stock: 1800}
+      ROSE_BUSH: {base-price: 3.50, initial-stock: 1800}
+      SUNFLOWER: {base-price: 3.50, initial-stock: 1800}
+
+  rares:
+    enabled: true
+    order: 7
+    name: "&6Abenteuer-Relikte"
+    icon: NETHER_STAR
+    items:
+      NETHER_STAR: {base-price: 45000.00, initial-stock: 20}
+      ELYTRA: {base-price: 65000.00, initial-stock: 12}
+      HEAVY_CORE: {base-price: 85000.00, initial-stock: 8}
+      HEART_OF_THE_SEA: {base-price: 14000.00, initial-stock: 25}
+      ENCHANTED_GOLDEN_APPLE: {base-price: 18000.00, initial-stock: 25}
+      EXPERIENCE_BOTTLE: {base-price: 95.00, initial-stock: 1000}
+      NAME_TAG: {base-price: 350.00, initial-stock: 400}
+      SADDLE: {base-price: 280.00, initial-stock: 350}
+      NETHERITE_UPGRADE_SMITHING_TEMPLATE: {base-price: 11000.00, initial-stock: 40}
+      SILENCE_ARMOR_TRIM_SMITHING_TEMPLATE: {base-price: 11500.00, initial-stock: 15}
+      WARD_ARMOR_TRIM_SMITHING_TEMPLATE: {base-price: 6500.00, initial-stock: 25}
+      SPIRE_ARMOR_TRIM_SMITHING_TEMPLATE: {base-price: 6500.00, initial-stock: 25}
+      SNIFFER_EGG: {base-price: 8500.00, initial-stock: 20}
+      TRIAL_KEY: {base-price: 2200.00, initial-stock: 80}
+      OMINOUS_TRIAL_KEY: {base-price: 6500.00, initial-stock: 40}
+      OMINOUS_BOTTLE: {base-price: 1800.00, initial-stock: 80}
+      DISC_FRAGMENT_5: {base-price: 1400.00, initial-stock: 60}
+      DRAGON_HEAD: {base-price: 38000.00, initial-stock: 10}
+      DRAGON_EGG: {base-price: 350000.00, initial-stock: 2}
 
 messages:
   disabled: "&cDer Markt ist derzeit geschlossen."

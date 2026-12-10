@@ -4,7 +4,7 @@ main: de.greenattack.system.GreenAttackSystemPlugin
 api-version: '1.21'
 description: GreenAttack utility features and permission-based full-server join bypass.
 author: GreenAttack
-softdepend: [LuckPerms, Vault, Essentials, EssentialsSpawn, PlaceholderAPI, NBTAPI]
+softdepend: [LuckPerms, Vault, Essentials, EssentialsSpawn, PlaceholderAPI, TAB, NBTAPI]
 libraries:
   - com.mysql:mysql-connector-j:8.4.0
   - org.mariadb.jdbc:mariadb-java-client:3.5.3
@@ -12,13 +12,9 @@ commands:
   greenattack:
     description: Serverweite Admin-Befehle des GreenAttack-Systems.
     usage: /greenattack <reload|slots <anzahl>>
-    permission: system.admin
-    permission-message: "Dafür hast du keine Berechtigung."
   slots:
     description: Ändert das Spielerlimit dieses Paper-Servers.
     usage: /slots <anzahl>
-    permission: system.admin
-    permission-message: "Dafür hast du keine Berechtigung."
   isign:
     description: Signiert das Item in deiner Hand.
     usage: /isign [Spieler]
@@ -59,9 +55,6 @@ commands:
   db:
     description: Öffnet die Item-Datenbank.
     usage: /db [hand]
-  halloween:
-    description: Verwaltet das Halloween-Kopf-Event.
-    usage: /halloween [set [skull]|reset]
   monitoring:
     description: Schaltet das Actionbar-Monitoring um oder ändert das Layout.
     aliases: [mon]
@@ -70,17 +63,9 @@ commands:
     description: Schaltet den globalen Performance-Anzeigemodus um.
     aliases: [perf]
     usage: /performance
-  booster:
-    description: Öffnet das GreenAttack-Booster-Menü.
-    aliases: [boosters]
-    usage: /booster
-  boostergive:
-    description: Gibt einem Spieler Booster.
-    usage: /boostergive <Spieler> <break|drop|xp> <Anzahl>
-  one-klick:
-    description: Aktiviert One-Klick auf der gehaltenen Axt oder Spitzhacke.
-    usage: /one-klick
-    aliases: [oneclick]
+  veinminer:
+    description: Aktiviert oder deaktiviert VeinMiner auf der gehaltenen Axt oder Spitzhacke.
+    usage: /veinminer
   gamemode:
     description: Ändert den eigenen Spielmodus oder mit Berechtigung den eines Spielers.
     usage: /gamemode <survival|creative|adventure|spectator> [Spieler]
@@ -92,6 +77,10 @@ commands:
     description: Sendet eine private Nachricht an einen Spieler auf diesem Server.
     aliases: [tell, w, whisper]
     usage: /msg <Spieler> <Nachricht>
+  r:
+    description: Sendet direkt eine Nachricht an deinen letzten Gesprächspartner aus /msg.
+    aliases: [reply]
+    usage: /r <Nachricht>
   msglogs:
     description: Zeigt die gespeicherten privaten Nachrichten.
     usage: /msglogs [Seite]
@@ -105,10 +94,13 @@ commands:
   ec:
     description: Öffnet deine eigene Endertruhe.
     usage: /ec
-  claim:
-    description: Sichert deinen aktuellen Chunk und verwaltet vertraute Spieler.
-    aliases: [claims, land]
-    usage: /claim [trust|settings|unclaim|info|help]
+  chunk:
+    description: Sichert deinen aktuellen Chunk, verwaltet vertraute Spieler, Bans, Einstellungen und Chunk-Teleports.
+    aliases: [claim, claims, land]
+    usage: /chunk [claim|unclaim|trust|ban|entban|settings|info|list|tp|help]
+  chunkadmin:
+    description: Administrative Chunk-Verwaltung (unclaim, settings, tp, ban, entban).
+    usage: /chunkadmin <unclaim|settings|tp|ban|entban>
   spawn:
     description: Teleportiert dich oder einen Spieler zum Spawn.
     usage: /spawn [Spieler]
@@ -116,14 +108,10 @@ commands:
   rtp:
     description: Teleportiert dich an einen sicheren Zufallsort in deiner aktuellen Welt.
     usage: /rtp
-    permission: system.rtp
-    permission-message: "Dafür hast du keine Berechtigung."
   market:
     description: Öffnet den dynamischen GreenAttack-Markt mit Kategorien.
     aliases: [markt]
     usage: /markt [reload|reset [Kategorie]]
-    permission: system.market.use
-    permission-message: "Dafür hast du keine Berechtigung."
   setspawn:
     description: Setzt den Standard- oder einen Gruppenspawn.
     usage: /setspawn [Gruppe]
@@ -151,27 +139,25 @@ commands:
   sell:
     description: Öffnet ein Menü zum Verkaufen ausgewählter Items.
     usage: /sell
-    permission: system.sell
-    permission-message: "Dafür hast du keine Berechtigung."
   rank:
     description: Öffnet den konfigurierbaren Rangmarkt.
     aliases: [ränge]
     usage: /rank [reload]
-    permission: system.rank.use
-    permission-message: "Dafür hast du keine Berechtigung."
   kit:
     description: Speichert das Starterkit für neue Spieler.
     usage: /kit set
-    permission: system.kit.admin
-    permission-message: "Dafür hast du keine Berechtigung."
   playtime:
     description: Zeigt die eigene oder mit Admin-Berechtigung die Spielzeit eines Spielers.
     aliases: [pt]
     usage: /playtime [Spieler]
   aktionshaus:
-    description: Öffnet das Aktionshaus und verwaltet Angebote.
-    aliases: [ah]
-    usage: /aktionshaus [suche|verkaufen|meine|abbrechen|admin|reload]
+    description: Öffnet das Auktionshaus und verwaltet Angebote.
+    aliases: [ah, auktionshaus]
+    usage: /ah [sell <Preis>|mine|claim|search <Text>|help]
+  order:
+    description: Öffnet die Orders (Kaufgesuche) und verwaltet Bestellungen.
+    aliases: [orders, bestellung]
+    usage: /order [create <Item|hand> <Menge> <Stückpreis>|mine|claim|search <Text>|help]
   ka:
     description: Verwaltet Kristallkonten.
     usage: /ka <give|set|take> <Spieler> <Anzahl|1k|1m> | /ka reset <Spieler>
@@ -225,12 +211,18 @@ commands:
   clanadmin:
     description: Clan-Verwaltung für Admins.
     usage: /clanadmin <disband|kick|settag|setcolor> ...
-  cc:
-    description: Schreibt eine Nachricht an deinen Clan.
-    usage: /cc <Nachricht>
   customcmd:
     description: Verwaltet die eigenen Befehle aus create-cmd's.
     usage: /customcmd <list|reload|create|delete>
+  pvp:
+    description: Schaltet dein persönliches PvP um.
+    usage: /pvp [an|aus]
+  duel:
+    description: Fordert einen Spieler zu einem 1v1-Duel in der Duel-Arena heraus oder schaut Duellen zu.
+    usage: /duel <Spieler|accept|deny|leave|watch|unwatch>
+  dueladmin:
+    description: Verwaltet benannte Duel-Kits, migriert Kits zwischen YAML und Datenbank und lädt die Duel-Konfiguration neu.
+    usage: /dueladmin <setkit <Kitname>|delkit <Kitname>|migrate <yml-to-db|db-to-yml> [replace]|reload>
 permissions:
   system.admin:
     description: Administrative Vollberechtigung für alle GreenAttack-System-Funktionen.
@@ -245,15 +237,12 @@ permissions:
       system.tp.here: true
       system.tpa.here: true
       system.db.admin: true
-      system.halloween.admin: true
       system.monitoring.admin: true
       system.monitoring.use: true
-      system.booster.use: true
-      system.booster.admin: true
       system.pay.admin: true
       system.eco: true
       system.eco.balance: true
-      system.oneclick.admin: true
+      system.veinminer: true
       system.gamemode.admin: true
       system.fly: true
       system.fly.use: true
@@ -277,6 +266,41 @@ permissions:
       system.clan.admin: true
       system.customcmd.admin: true
       system.anticheat.alerts: true
+      system.pvp: true
+      system.pvp.admin: true
+      system.duel: true
+      system.duel.watch: true
+      system.duel.admin: true
+      system.duel.admin.setkit: true
+      system.duel.admin.delkit: true
+  system.duel:
+    description: Allows challenging and accepting 1v1 duels with /duel.
+    default: true
+  system.duel.watch:
+    description: Allows spectating active 1v1 duels with /duel watch and /duel unwatch.
+    default: true
+  system.duel.admin.setkit:
+    description: Allows saving named duel kits with /dueladmin setkit <name>.
+    default: op
+  system.duel.admin.delkit:
+    description: Allows deleting named duel kits with /dueladmin delkit <name>.
+    default: op
+  system.duel.admin:
+    description: Allows configuring duel kits and reloading duel settings with /dueladmin.
+    default: op
+    children:
+      system.duel: true
+      system.duel.watch: true
+      system.duel.admin.setkit: true
+      system.duel.admin.delkit: true
+  system.pvp:
+    description: Allows toggling personal PvP mode with /pvp.
+    default: true
+  system.pvp.admin:
+    description: Allows toggling PvP mode for other players with /pvp <player>.
+    default: op
+    children:
+      system.pvp: true
   system.anticheat.alerts:
     description: Receives alerts when players break ore blocks without a clear line of sight.
     default: false
@@ -296,7 +320,7 @@ permissions:
       system.code.use: true
       system.code.top: true
   system.clan.use:
-    description: Allows using the clan commands (/clan, /cc).
+    description: Allows using the clan commands (/clan) and @clan chat.
     default: false
   system.clan.create:
     description: Allows creating a clan with /clan create.
@@ -329,22 +353,6 @@ permissions:
     children:
       system.db.use: true
       system.db.add: true
-  system.halloween.user:
-    description: Allows viewing progress and collecting Halloween heads.
-    default: false
-  system.halloween.set:
-    description: Allows setting the Halloween skull template and receiving event heads.
-    default: false
-  system.halloween.reset:
-    description: Allows resetting the Halloween event with /halloween reset.
-    default: false
-  system.halloween.admin:
-    description: Allows all Halloween event actions.
-    default: false
-    children:
-      system.halloween.user: true
-      system.halloween.set: true
-      system.halloween.reset: true
   system.monitoring.use:
     description: Allows using /monitoring.
     default: false
@@ -353,17 +361,9 @@ permissions:
     default: false
     children:
       system.monitoring.use: true
-  system.booster.use:
-    description: Allows opening and using the GreenAttack booster menu.
-    default: false
-  system.booster.admin:
-    description: Allows giving boosters to players.
-    default: false
-    children:
-      system.booster.use: true
-  system.oneclick.admin:
-    description: Allows marking an axe or pickaxe for One-Klick.
-    default: op
+  system.veinminer:
+    description: Allows toggling VeinMiner on the held axe or pickaxe with /veinminer.
+    default: true
   system.fly:
     description: Legacy permission for personal flight; kept for compatibility.
     default: false
@@ -433,6 +433,12 @@ permissions:
   claim.help:
     description: Allows viewing the claim command help.
     default: true
+  claim.tp:
+    description: Allows listing and teleporting to your own claims and clan chunks.
+    default: true
+  claim.ban:
+    description: Allows banning and unbanning players from your own claims.
+    default: true
   claim.admin:
     description: Grants all claim administration permissions.
     default: op
@@ -446,11 +452,14 @@ permissions:
       claim.settings.title: true
       claim.info: true
       claim.help: true
+      claim.tp: true
+      claim.ban: true
       claim.admin.bypass: true
       claim.admin.unclaim: true
       claim.admin.trust: true
       claim.admin.settings.title: true
       claim.admin.unlimited: true
+      claim.admin.ban: true
   claim.admin.bypass:
     description: Allows bypassing protection on other players' claims.
     default: false
@@ -465,6 +474,9 @@ permissions:
     default: false
   claim.admin.unlimited:
     description: Allows creating an unlimited number of claims.
+    default: false
+  claim.admin.ban:
+    description: Allows administratively banning or unbanning players on any claim.
     default: false
   system.claim.use:
     description: Legacy claim permission; use claim.use instead.

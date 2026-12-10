@@ -4,37 +4,97 @@ import de.greenattack.system.GreenAttackSystemPlugin;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.player.PlayerVelocityEvent;
 import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.Vector;
 
 /** Lightweight movement and suspicious ore-mining checks. */
 public final class AntiCheatFeature extends FeatureModule implements Listener {
    private static final String ALERT_PERMISSION = "system.anticheat.alerts";
+   private static final String BYPASS_PERMISSION = "system.anticheat.bypass";
    private static final double DEFAULT_MAX_HORIZONTAL_STEP = 2.5D;
    private static final int DEFAULT_ALERT_THRESHOLD = 3;
-   private static final long DEFAULT_WINDOW_MILLIS = 600_000L;
    private static final double DEFAULT_CLUSTER_DISTANCE = 5.0D;
    private static final double DEFAULT_MAX_TARGET_DISTANCE = 6.0D;
+   private static final long MOVEMENT_GRACE_MILLIS = 2500L;
+   private static final long MOVEMENT_WARNING_COOLDOWN_MILLIS = 5000L;
+   private static final long MOVEMENT_VIOLATION_WINDOW_MILLIS = 2000L;
+   private static final double[][] ORE_SAMPLE_OFFSETS = {
+      {0.5D, 0.5D, 0.5D},
+      {0.5D, 0.99D, 0.5D},
+      {0.5D, 0.01D, 0.5D},
+      {0.99D, 0.5D, 0.5D},
+      {0.01D, 0.5D, 0.5D},
+      {0.5D, 0.5D, 0.99D},
+      {0.5D, 0.5D, 0.01D}
+   };
    private final Map<UUID, Deque<OreSuspicion>> recentOreSuspicions = new HashMap<>();
    private final Map<UUID, Long> lastAlertAt = new HashMap<>();
+   private final Map<UUID, Long> movementGraceUntil = new HashMap<>();
+   private final Map<UUID, Long> lastMoveViolationAt = new HashMap<>();
+   private final Map<UUID, Integer> consecutiveMoveViolations = new HashMap<>();
+   private final Map<UUID, Long> lastMoveWarningAt = new HashMap<>();
 
    public AntiCheatFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "anticheat");
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
+   }
+
+   private boolean isWorldDisabled(Player player) {
+      List<String> disabled = this.config.getStringList("disabled-worlds");
+      if (disabled.isEmpty()) {
+         return false;
+      }
+      String name = player.getWorld().getName();
+      for (String entry : disabled) {
+         if (entry != null && name.equalsIgnoreCase(entry.trim())) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   private void grantMovementGrace(UUID playerId) {
+      this.movementGraceUntil.put(playerId, System.currentTimeMillis() + MOVEMENT_GRACE_MILLIS);
+      this.consecutiveMoveViolations.remove(playerId);
+   }
+
+   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+   public void onDamage(EntityDamageEvent event) {
+      if (this.isEnabled() && event.getEntity() instanceof Player player) {
+         this.grantMovementGrace(player.getUniqueId());
+      }
+   }
+
+   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+   public void onVelocity(PlayerVelocityEvent event) {
+      if (this.isEnabled()) {
+         this.grantMovementGrace(event.getPlayer().getUniqueId());
+      }
+   }
+
+   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+   public void onTeleport(PlayerTeleportEvent event) {
+      if (this.isEnabled()) {
+         this.grantMovementGrace(event.getPlayer().getUniqueId());
+      }
    }
 
    @EventHandler(ignoreCancelled = true)
@@ -45,10 +105,21 @@ public final class AntiCheatFeature extends FeatureModule implements Listener {
       }
 
       Player player = event.getPlayer();
-      if (player.isOp() || player.isFlying() || player.getAllowFlight()
+      if (player.isOp() || this.hasFeaturePermission(player, BYPASS_PERMISSION)
+            || player.isFlying() || player.getAllowFlight()
             || player.getGameMode() == GameMode.CREATIVE
             || player.getGameMode() == GameMode.SPECTATOR
-            || player.isInsideVehicle() || player.isGliding()) {
+            || player.isInsideVehicle() || player.isGliding() || player.isRiptiding()
+            || this.isWorldDisabled(player)) {
+         if (player.isGliding() || player.isRiptiding()) {
+            this.grantMovementGrace(player.getUniqueId());
+         }
+         return;
+      }
+
+      long now = System.currentTimeMillis();
+      Long graceUntil = this.movementGraceUntil.get(player.getUniqueId());
+      if (graceUntil != null && now < graceUntil) {
          return;
       }
 
@@ -64,8 +135,19 @@ public final class AntiCheatFeature extends FeatureModule implements Listener {
       double dz = to.getZ() - from.getZ();
       double maxStep = Math.max(0.5D, this.config.getDouble("movement.max-horizontal-step", DEFAULT_MAX_HORIZONTAL_STEP));
       if (dx * dx + dz * dz > maxStep * maxStep) {
-         player.sendMessage(this.text("messages.movement-warning", "&c[AntiCheat] Ungewöhnlich schnelle Bewegung erkannt."));
-         this.plugin.getLogger().warning("Ungewöhnlich große horizontale Bewegung bei " + player.getName() + ".");
+         UUID id = player.getUniqueId();
+         long prevViolation = this.lastMoveViolationAt.getOrDefault(id, 0L);
+         int count = (now - prevViolation <= MOVEMENT_VIOLATION_WINDOW_MILLIS)
+            ? this.consecutiveMoveViolations.getOrDefault(id, 0) + 1
+            : 1;
+         this.lastMoveViolationAt.put(id, now);
+         this.consecutiveMoveViolations.put(id, count);
+         if (count >= 2 && now - this.lastMoveWarningAt.getOrDefault(id, 0L) >= MOVEMENT_WARNING_COOLDOWN_MILLIS) {
+            this.lastMoveWarningAt.put(id, now);
+            this.consecutiveMoveViolations.put(id, 0);
+            this.send(player, this.config.getString("messages.movement-warning", "&c[AntiCheat] Ungewöhnlich schnelle Bewegung erkannt."));
+            this.plugin.getLogger().warning("Ungewöhnlich große horizontale Bewegung bei " + player.getName() + ".");
+         }
       }
    }
 
@@ -76,34 +158,68 @@ public final class AntiCheatFeature extends FeatureModule implements Listener {
       }
 
       Player player = event.getPlayer();
-      if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR
+      if (player.isOp() || this.hasFeaturePermission(player, BYPASS_PERMISSION)
+            || player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR
+            || this.isWorldDisabled(player)
             || !isTrackedOre(event.getBlock().getType())) {
+         return;
+      }
+      OneClickFeature oneClick = this.plugin.getOneClickFeature();
+      if (oneClick != null && oneClick.isAntiCheatExempt(player.getUniqueId())) {
          return;
       }
 
       Block ore = event.getBlock();
       Location eye = player.getEyeLocation();
+      if (eye.getWorld() == null || !eye.getWorld().equals(ore.getWorld())) {
+         return;
+      }
       double distance = eye.distance(ore.getLocation().add(0.5D, 0.5D, 0.5D));
       double maxTargetDistance = Math.max(1.0D, this.config.getDouble("xray.max-target-distance", DEFAULT_MAX_TARGET_DISTANCE));
       if (distance > maxTargetDistance) {
          return;
       }
 
-      // A normal client can only break the block it is looking at. If another
-      // solid block is hit first, the ore was hidden behind a wall at break time.
-      RayTraceResult ray = player.getWorld().rayTraceBlocks(
-            eye, eye.getDirection(), distance + 0.25D, FluidCollisionMode.NEVER, true);
-      if (ray == null || ray.getHitBlock() == null || sameBlock(ray.getHitBlock(), ore)) {
+      // Check multiple points on the ore block (center and all 6 faces) so legitimate corner/edge mining does not false-positive.
+      if (hasLineOfSightToOre(eye, ore, maxTargetDistance)) {
          return;
       }
 
       recordSuspicion(player, ore);
    }
 
+   private static boolean hasLineOfSightToOre(Location eye, Block ore, double maxTargetDistance) {
+      RayTraceResult lookRay = ore.getWorld().rayTraceBlocks(
+         eye, eye.getDirection(), maxTargetDistance + 0.5D, FluidCollisionMode.NEVER, true);
+      if (lookRay == null || lookRay.getHitBlock() == null || sameBlock(lookRay.getHitBlock(), ore)) {
+         return true;
+      }
+      Vector eyeVec = eye.toVector();
+      for (double[] offset : ORE_SAMPLE_OFFSETS) {
+         Vector target = new Vector(ore.getX() + offset[0], ore.getY() + offset[1], ore.getZ() + offset[2]);
+         Vector dir = target.clone().subtract(eyeVec);
+         double len = dir.length();
+         if (len < 1.0E-4D) {
+            return true;
+         }
+         RayTraceResult ray = ore.getWorld().rayTraceBlocks(
+            eye, dir.normalize(), len + 0.25D, FluidCollisionMode.NEVER, true);
+         if (ray == null || ray.getHitBlock() == null || sameBlock(ray.getHitBlock(), ore)) {
+            return true;
+         }
+      }
+      return false;
+   }
+
    @EventHandler
    public void onQuit(PlayerQuitEvent event) {
-      this.recentOreSuspicions.remove(event.getPlayer().getUniqueId());
-      this.lastAlertAt.remove(event.getPlayer().getUniqueId());
+      UUID id = event.getPlayer().getUniqueId();
+      this.recentOreSuspicions.remove(id);
+      this.lastAlertAt.remove(id);
+      this.movementGraceUntil.remove(id);
+      this.lastMoveViolationAt.remove(id);
+      this.consecutiveMoveViolations.remove(id);
+      this.lastMoveWarningAt.remove(id);
    }
 
    private void recordSuspicion(Player player, Block ore) {
@@ -114,14 +230,17 @@ public final class AntiCheatFeature extends FeatureModule implements Listener {
       Deque<OreSuspicion> points = this.recentOreSuspicions.computeIfAbsent(player.getUniqueId(), ignored -> new ArrayDeque<>());
       points.removeIf(point -> now - point.timestamp > windowMillis);
 
+      UUID worldId = ore.getWorld().getUID();
+      int ox = ore.getX();
+      int oy = ore.getY();
+      int oz = ore.getZ();
       for (OreSuspicion point : points) {
-         if (point.world.equals(ore.getWorld().getUID())
-               && point.location.distanceSquared(ore.getLocation()) <= clusterDistanceSquared) {
+         if (point.world.equals(worldId) && point.distanceSquared(ox, oy, oz) <= clusterDistanceSquared) {
             return; // Several blocks from one vein count as one suspicious find.
          }
       }
 
-      points.addLast(new OreSuspicion(ore.getWorld().getUID(), ore.getLocation().clone(), now));
+      points.addLast(new OreSuspicion(worldId, ox, oy, oz, now));
       int threshold = Math.max(1, this.config.getInt("xray.alert-threshold", DEFAULT_ALERT_THRESHOLD));
       if (points.size() < threshold) {
          return;
@@ -159,15 +278,28 @@ public final class AntiCheatFeature extends FeatureModule implements Listener {
 
    public void reloadFeature() {
       this.reload();
-      this.recentOreSuspicions.clear();
-      this.lastAlertAt.clear();
+      this.clearState();
    }
 
    public void shutdownFeature() {
-      this.recentOreSuspicions.clear();
-      this.lastAlertAt.clear();
+      this.clearState();
    }
 
-   private record OreSuspicion(UUID world, Location location, long timestamp) {
+   private void clearState() {
+      this.recentOreSuspicions.clear();
+      this.lastAlertAt.clear();
+      this.movementGraceUntil.clear();
+      this.lastMoveViolationAt.clear();
+      this.consecutiveMoveViolations.clear();
+      this.lastMoveWarningAt.clear();
+   }
+
+   private record OreSuspicion(UUID world, int x, int y, int z, long timestamp) {
+      double distanceSquared(int ox, int oy, int oz) {
+         double dx = this.x - ox;
+         double dy = this.y - oy;
+         double dz = this.z - oz;
+         return dx * dx + dy * dy + dz * dz;
+      }
    }
 }

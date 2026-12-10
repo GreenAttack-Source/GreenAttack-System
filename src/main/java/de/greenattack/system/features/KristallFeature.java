@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.Command;
@@ -22,15 +24,38 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
    private static final List<String> SET_AMOUNT_SUGGESTIONS = List.of("0", "1", "10", "64", "100", "1000", "1k", "10k", "1m");
    private static final String LEGACY_PERMISSION = "kristallsystem.admin";
    private final File balanceFile = this.featureFile("balances.yml");
-   private final YamlConfiguration balances = YamlConfiguration.loadConfiguration(this.balanceFile);
+   private YamlConfiguration balances = YamlConfiguration.loadConfiguration(this.balanceFile);
+   private final Map<UUID, Long> balanceCache = new ConcurrentHashMap<>();
 
    public KristallFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "kristall");
       this.migrateLegacyBalances();
+      this.rebuildBalanceCache();
    }
 
-   public synchronized long getBalance(UUID playerId) {
-      return Math.max(0L, this.balances.getLong(playerId.toString(), 0L));
+   public synchronized void reloadFeature() {
+      this.reload();
+      this.balances = YamlConfiguration.loadConfiguration(this.balanceFile);
+      this.rebuildBalanceCache();
+   }
+
+   private void rebuildBalanceCache() {
+      this.balanceCache.clear();
+      for (String key : this.balances.getKeys(false)) {
+         try {
+            UUID id = UUID.fromString(key);
+            long amount = Math.max(0L, this.balances.getLong(key, 0L));
+            this.balanceCache.put(id, amount);
+         } catch (IllegalArgumentException ignored) {
+         }
+      }
+   }
+
+   public long getBalance(UUID playerId) {
+      if (playerId == null) {
+         return 0L;
+      }
+      return Math.max(0L, this.balanceCache.getOrDefault(playerId, 0L));
    }
 
    public synchronized void applySyncedBalance(UUID playerId, long amount) throws IOException {
@@ -41,7 +66,8 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
    private synchronized void setBalance(UUID playerId, long amount) throws IOException {
       String key = playerId.toString();
       Object previous = this.balances.get(key);
-      this.balances.set(key, amount);
+      long safeAmount = Math.max(0L, amount);
+      this.balances.set(key, safeAmount);
 
       try {
          File parent = this.balanceFile.getParentFile();
@@ -50,6 +76,7 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
          }
 
          this.balances.save(this.balanceFile);
+         this.balanceCache.put(playerId, safeAmount);
       } catch (IOException exception) {
          this.balances.set(key, previous);
          throw exception;
@@ -182,38 +209,39 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
                return true;
             }
 
-            long previous = this.getBalance(target.getUniqueId());
             long updated;
-            switch (action) {
-               case "give":
-                  try {
-                     updated = Math.addExact(previous, amount);
-                     break;
-                  } catch (ArithmeticException exception) {
-                     this.sendPath(sender, "messages.balance-overflow", "&cDer Kristallkontostand wäre zu hoch.");
-                     return true;
-                  }
-               case "set":
-                  updated = amount;
-                  break;
-               case "take":
-                  if (amount > previous) {
-                     this.send(
-                        sender,
-                        this.formattedText("messages.not-enough", "&cDer Spieler besitzt nur &e%balance% &cKristalle.", "%balance%", Long.toString(previous))
-                     );
-                     return true;
-                  }
-
-                  updated = previous - amount;
-                  break;
-               default:
-                  this.sendPath(sender, "messages.usage", "&7Verwendung: &f/ka <give|set|take> <Spieler> <Anzahl>");
-                  return true;
-            }
-
             try {
-               this.setBalance(target.getUniqueId(), updated);
+               synchronized (this) {
+                  long previous = this.getBalance(target.getUniqueId());
+                  switch (action) {
+                     case "give":
+                        try {
+                           updated = Math.addExact(previous, amount);
+                           break;
+                        } catch (ArithmeticException exception) {
+                           this.sendPath(sender, "messages.balance-overflow", "&cDer Kristallkontostand wäre zu hoch.");
+                           return true;
+                        }
+                     case "set":
+                        updated = amount;
+                        break;
+                     case "take":
+                        if (amount > previous) {
+                           this.send(
+                              sender,
+                              this.formattedText("messages.not-enough", "&cDer Spieler besitzt nur &e%balance% &cKristalle.", "%balance%", Long.toString(previous))
+                           );
+                           return true;
+                        }
+
+                        updated = previous - amount;
+                        break;
+                     default:
+                        this.sendPath(sender, "messages.usage", "&7Verwendung: &f/ka <give|set|take> <Spieler> <Anzahl>");
+                        return true;
+                  }
+                  this.setBalance(target.getUniqueId(), updated);
+               }
             } catch (IOException exception) {
                this.plugin.getLogger().severe("Kristallkontostand für " + target.getName() + " konnte nicht gespeichert werden: " + exception.getMessage());
                this.sendPath(sender, "messages.save-failed", "&cDer Kristallkontostand konnte nicht gespeichert werden.");
@@ -237,8 +265,11 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
    }
 
    private void resetBalance(CommandSender sender, String targetName) {
-      OfflinePlayer target = Bukkit.getOfflinePlayer(targetName);
-      if (!target.hasPlayedBefore() && !target.isOnline()) {
+      OfflinePlayer target = Bukkit.getPlayerExact(targetName);
+      if (target == null) {
+         target = Bukkit.getOfflinePlayerIfCached(targetName);
+      }
+      if (target == null || (!target.hasPlayedBefore() && !target.isOnline())) {
          this.send(sender, this.formattedText("messages.player-not-found", "&cSpieler &e%player% &cwurde nicht gefunden.", "%player%", targetName));
       } else {
          String displayName = target.getName() == null ? targetName : target.getName();
@@ -275,7 +306,7 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
          }
 
          if (args.length == 2) {
-            return this.matching(OfflinePlayerNames.suggest(partial), partial);
+            return this.matching(OfflinePlayerNames.suggest(sender, partial), partial);
          } else {
             if (args.length == 3) {
                String action = args[0].toLowerCase(Locale.ROOT);

@@ -3,7 +3,21 @@ enabled: true
 permissions:
   use: "system.rtp"
 
-# Empty list means /rtp works in any world. The player stays in the current world.
+# Erlaubte Welten für /rtp (der Spieler bleibt immer in seiner aktuellen Welt).
+# - Leere Liste [] = /rtp funktioniert in ALLEN Welten dieses Servers.
+# - Mehrere Welten kannst du als Liste mit "-" oder in eckigen Klammern eintragen
+#   (exakter Welt-Ordnername, Groß-/Kleinschreibung ist egal):
+#
+#   Beispiel 1 (Liste):
+#   allowed-worlds:
+#     - SMP
+#     - SMP_nether
+#     - SMP_the_end
+#
+#   Beispiel 2 (eine Zeile):
+#   allowed-worlds: [world, world_nether, world_the_end]
+#
+# Nach einer Änderung: /greenattack reload
 allowed-worlds: []
 
 search:

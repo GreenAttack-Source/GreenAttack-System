@@ -22,9 +22,10 @@ actionbar:
   # Wird nur bei zusammenhängenden Claims desselben Besitzers angezeigt.
   multiple-claims-format: " &8(&f%count%&7 verbundene Claims&8)"
 
-# Der Titel kann je Claim mit /claim settings title angepasst werden. Untertitel sind zentral festgelegt.
+# Titel wird nur angezeigt, wenn je Claim ein eigener Titel gesetzt wurde (/chunk settings title oder /clan chunk title).
+# Standardmäßig werden nur Untertitel und Actionbar angezeigt.
 defaults:
-  title: "&2Claim von %owner%"
+  title: ""
   subtitle: "&7Dieser Chunk ist geschützt."
   free-zone-subtitle: "&2- Free Zone -"
 
@@ -59,6 +60,7 @@ messages:
   setting-too-long: "&cDer Titel darf höchstens 80 Zeichen lang sein."
   setting-saved: "&aDer Titel wurde gespeichert."
   info: "&aClaim von &e%owner%&a. Vertraut: &f%trusted%"
-  admin-usage: "&7Verwendung: &f/claim admin unclaim"
+  info-clan: "&aClaim von &e%owner%&a. Mitglieder: &f%members%"
+  admin-usage: "&7Verwendung: &f/chunkadmin <unclaim | settings title <Text|reset> | tp <Spieler> <Nr>>"
   admin-unclaimed: "&aClaim administrativ entfernt."
   help: "&a/claim &7Chunk sichern | &a/claim unclaim &7freigeben | &a/claim trust add <Spieler> &7vertrauen | &a/claim trust remove <Spieler> &7entfernen | &a/claim trust list | &a/claim settings title <Text|reset> &7Titel setzen | &a/claim info"

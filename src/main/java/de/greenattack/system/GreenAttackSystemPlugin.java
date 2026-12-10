@@ -1,12 +1,12 @@
 package de.greenattack.system;
 
+import com.destroystokyo.paper.profile.PlayerProfile;
 import com.sun.management.OperatingSystemMXBean;
 import de.greenattack.system.economy.EconomyService;
 import de.greenattack.system.economy.GreenAttackEconomyService;
 import de.greenattack.system.features.AktionshausFeature;
 import de.greenattack.system.features.AntiCheatFeature;
 import de.greenattack.system.features.AdminFeature;
-import de.greenattack.system.features.BoosterFeature;
 import de.greenattack.system.features.ClanFeature;
 import de.greenattack.system.features.ClaimFeature;
 import de.greenattack.system.features.CodeFeature;
@@ -14,7 +14,7 @@ import de.greenattack.system.features.ECFeature;
 import de.greenattack.system.features.EconomyFeature;
 import de.greenattack.system.features.FlyFeature;
 import de.greenattack.system.features.GamemodeFeature;
-import de.greenattack.system.features.HalloweenFeature;
+import de.greenattack.system.features.CustomCommandsFeature;
 import de.greenattack.system.features.HauptWorldCommand;
 import de.greenattack.system.features.HomeFeature;
 import de.greenattack.system.features.ISignFeature;
@@ -26,30 +26,40 @@ import de.greenattack.system.features.MonitoringFeature;
 import de.greenattack.system.features.MsgFeature;
 import de.greenattack.system.features.MySqlPlayerBridgeFeature;
 import de.greenattack.system.features.NewsFeature;
+import de.greenattack.system.features.OfflineTabCompleteBridge;
 import de.greenattack.system.features.OneClickFeature;
+import de.greenattack.system.features.DuelFeature;
 import de.greenattack.system.features.PayFeature;
+import de.greenattack.system.features.PvpFeature;
 import de.greenattack.system.features.InventoryFeature;
 import de.greenattack.system.features.PlaytimeFeature;
 import de.greenattack.system.features.RankFeature;
-
+import de.greenattack.system.features.RealTimeFeature;
 import de.greenattack.system.features.RtpFeature;
 import de.greenattack.system.features.SellFeature;
 import de.greenattack.system.features.SpawnFeature;
 import de.greenattack.system.features.TeleportFeature;
-import java.lang.management.ManagementFactory;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
+import io.papermc.paper.event.player.PlayerServerFullCheckEvent;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.ChatColor;
 import org.bukkit.GameRule;
+import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
+import org.bukkit.World.Environment;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -60,9 +70,9 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerLoginEvent;
+import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.event.player.PlayerLoginEvent.Result;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.server.PluginEnableEvent;
 import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.permissions.Permission;
@@ -71,11 +81,11 @@ import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class GreenAttackSystemPlugin extends JavaPlugin implements Listener {
-   private static final int FEATURE_FOLDER_LAYOUT_VERSION = 1;
+   private static final int FEATURE_FOLDER_LAYOUT_VERSION = 3;
    private static final Set<String> CURRENT_FEATURE_FOLDERS = Set.of(
-      "admin", "aktionshaus", "anticheat", "booster", "claims", "clans", "codes", "create-cmds", "db", "economy", "enderchest",
-      "fly", "gamemode", "halloween", "home", "inventory", "invsee-bridge", "isign", "kit", "kristall", "market",
-      "monitoring", "msg", "mysqlplayerbridge", "news", "one-klick", "playtime", "rank", "rtp", "sell", "spawn", "teleportsystem"
+      "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "create-cmds", "db", "duel", "economy", "enderchest",
+      "fly", "gamemode", "home", "inventory", "isign", "kit", "kristall", "market",
+      "monitoring", "msg", "mysqlplayerbridge", "news", "playtime", "pvp", "rank", "realtime", "rtp", "sell", "spawn", "teleportsystem", "veinminer"
    );
    private static final String DEFAULT_BYPASS_PERMISSION = "system.playerlimitbreak";
    private static final String ADMIN_BYPASS_PERMISSION = "system.playerlimitbreak.admin";
@@ -84,7 +94,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private ISignFeature isignFeature;
    private NewsFeature newsFeature;
    private ItemDatabaseFeature itemDatabaseFeature;
-   private HalloweenFeature halloweenFeature;
+   private CustomCommandsFeature customCommandsFeature;
    private HomeFeature homeFeature;
    private PlaytimeFeature playtimeFeature;
    private OneClickFeature oneClickFeature;
@@ -102,13 +112,21 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private SellFeature sellFeature;
    private MonitoringFeature monitoringFeature;
    private MySqlPlayerBridgeFeature mySqlPlayerBridgeFeature;
-   private BoosterFeature boosterFeature;
    private AktionshausFeature aktionshausFeature;
    private KristallFeature kristallFeature;
    private RankFeature rankFeature;
    private KitFeature kitFeature;
    private CodeFeature codeFeature;
    private ClanFeature clanFeature;
+   private PvpFeature pvpFeature;
+   private DuelFeature duelFeature;
+   private RealTimeFeature realTimeFeature;
+   private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
+   private final Map<String, Command> savedFeatureCommands = new ConcurrentHashMap<>();
+   private final Map<String, Command> displacedCommands = new ConcurrentHashMap<>();
+   private final Set<String> disabledFeaturePermissions = ConcurrentHashMap.newKeySet();
+   private volatile Method placeholderSetMethod;
+   private volatile boolean placeholderMethodChecked;
    private AdminFeature adminFeature;
    private AntiCheatFeature antiCheatFeature;
    private TeleportFeature teleportFeature;
@@ -117,8 +135,10 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private EconomyService economyService;
    private Object vaultEconomyProvider;
    private boolean placeholderApiWarningLogged;
+   private final Map<UUID, Long> endBlockedNoticeCooldown = new ConcurrentHashMap<>();
 
    public void onEnable() {
+      this.preloadPluginClasses();
       this.migrateLegacyDataFolder();
       this.saveDefaultConfig();
       this.migrateFeatureFolderLayout();
@@ -144,14 +164,14 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.applyConfiguredSlotLimit();
       this.getServer().getPluginManager().registerEvents(this, this);
       this.getServer().getPluginManager().registerEvents(new RespawnBugFix(), this);
+      this.getServer().getMessenger().registerOutgoingPluginChannel(this, "BungeeCord");
       this.applyAdvancementAnnouncementRule();
       this.adminFeature = new AdminFeature(this);
-      this.getCommand("greenattack").setExecutor(this.adminFeature);
-      this.getCommand("greenattack").setTabCompleter(this.adminFeature);
-      this.getCommand("slots").setExecutor(this.adminFeature);
-      this.getCommand("slots").setTabCompleter(this.adminFeature);
+      this.registerFeatureCommand("greenattack", this.adminFeature, this.adminFeature);
+      this.registerFeatureCommand("slots", this.adminFeature, this.adminFeature);
       try {
-         this.getCommand("haupt-world").setExecutor(new HauptWorldCommand(this));
+         HauptWorldCommand hauptWorld = new HauptWorldCommand(this);
+         this.registerFeatureCommand("haupt-world", hauptWorld, hauptWorld);
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"HauptWorldCommand\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
@@ -171,19 +191,14 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"ItemDatabaseFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
       try {
-         this.halloweenFeature = new HalloweenFeature(this);
+         this.customCommandsFeature = new CustomCommandsFeature(this);
       } catch (Throwable throwable) {
-         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"HalloweenFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"CustomCommandsFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
       try {
          this.monitoringFeature = new MonitoringFeature(this);
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"MonitoringFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
-      }
-      try {
-         this.boosterFeature = new BoosterFeature(this);
-      } catch (Throwable throwable) {
-         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"BoosterFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
       try {
          this.aktionshausFeature = new AktionshausFeature(this);
@@ -305,18 +320,30 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"ClanFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
-      this.getCommand("isign").setExecutor(this.isignFeature);
-      this.getCommand("news").setExecutor(this.newsFeature);
-      this.getCommand("news").setTabCompleter(this.newsFeature);
-      this.getCommand("newsconfig").setExecutor(this.newsFeature);
-      this.getCommand("newsconfig").setTabCompleter(this.newsFeature);
+      try {
+         this.pvpFeature = new PvpFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"PvpFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.duelFeature = new DuelFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"DuelFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.realTimeFeature = new RealTimeFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"RealTimeFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
+      this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
+      this.registerFeatureCommand("newsconfig", this.newsFeature, this.newsFeature);
       this.registerFeatureCommand("db", this.itemDatabaseFeature, this.itemDatabaseFeature);
-      this.registerFeatureCommand("halloween", this.halloweenFeature, this.halloweenFeature);
+      this.registerFeatureCommand("customcmd", this.customCommandsFeature, this.customCommandsFeature);
       this.registerFeatureCommand("monitoring", this.monitoringFeature, this.monitoringFeature);
       this.registerFeatureCommand("performance", this.monitoringFeature, this.monitoringFeature);
-      this.registerFeatureCommand("booster", this.boosterFeature, this.boosterFeature);
-      this.registerFeatureCommand("boostergive", this.boosterFeature, this.boosterFeature);
       this.registerFeatureCommand("aktionshaus", this.aktionshausFeature, this.aktionshausFeature);
+      this.registerFeatureCommand("order", this.aktionshausFeature, this.aktionshausFeature);
       this.registerFeatureCommand("ka", this.kristallFeature, this.kristallFeature);
       this.registerFeatureCommand("kristall", this.kristallFeature, this.kristallFeature);
       this.registerFeatureCommand("kristalle", this.kristallFeature, this.kristallFeature);
@@ -328,7 +355,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("renamehome", this.homeFeature, this.homeFeature);
       this.registerFeatureCommand("homeadmin", this.homeFeature, this.homeFeature);
       this.registerFeatureCommand("playtime", this.playtimeFeature, this.playtimeFeature);
-      this.registerFeatureCommand("one-klick", this.oneClickFeature, null);
+      this.registerFeatureCommand("veinminer", this.oneClickFeature, null);
       this.registerFeatureCommand("pay", this.payFeature, this.payFeature);
       this.registerFeatureCommand("payinfo", this.payFeature, this.payFeature);
       this.registerFeatureCommand("eco", this.economyFeature, this.economyFeature);
@@ -336,27 +363,25 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("balancetop", this.economyFeature, this.economyFeature);
       this.registerFeatureCommand("sell", this.sellFeature, this.sellFeature);
       this.registerFeatureCommand("gamemode", this.gamemodeFeature, this.gamemodeFeature);
-      this.claimGamemodeCommandLabels();
       this.registerFeatureCommand("fly", this.flyFeature, this.flyFeature);
-      this.claimFlyCommandLabel();
       this.registerFeatureCommand("msg", this.msgFeature, this.msgFeature);
+      this.registerFeatureCommand("r", this.msgFeature, this.msgFeature);
       this.registerFeatureCommand("msglogs", this.msgFeature, null);
-      this.claimMsgCommandLabels();
       this.registerFeatureCommand("ec", this.ecFeature, this.ecFeature);
-      this.registerFeatureCommand("claim", this.claimFeature, this.claimFeature);
+      this.registerFeatureCommand("chunk", this.claimFeature, this.claimFeature);
+      this.registerFeatureCommand("chunkadmin", this.claimFeature, this.claimFeature);
 
       for (String commandName : List.of("invsee", "ecsee")) {
          this.registerFeatureCommand(commandName, this.inventoryFeature, this.inventoryFeature);
       }
 
-      this.claimInventoryCommandLabels();
       this.registerFeatureCommand("spawn", this.spawnFeature, this.spawnFeature);
       this.registerFeatureCommand("setspawn", this.spawnFeature, this.spawnFeature);
-      this.claimSpawnCommandLabels();
       this.registerFeatureCommand("rtp", this.rtpFeature, this.rtpFeature);
+      this.registerFeatureCommand("pvp", this.pvpFeature, this.pvpFeature);
+      this.registerFeatureCommand("duel", this.duelFeature, this.duelFeature);
+      this.registerFeatureCommand("dueladmin", this.duelFeature, this.duelFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
-      this.claimRtpCommandLabel();
-      this.claimEconomyCommandLabels();
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpacancel", this.teleportFeature, this.teleportFeature);
@@ -368,7 +393,6 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.adminFeature.registerDelegatedCommand("newsconfig", this.newsFeature, this.newsFeature);
       this.adminFeature.registerDelegatedCommand("monitoring", this.monitoringFeature, this.monitoringFeature);
       this.adminFeature.registerDelegatedCommand("performance", this.monitoringFeature, this.monitoringFeature);
-      this.adminFeature.registerDelegatedCommand("boostergive", this.boosterFeature, this.boosterFeature);
       this.adminFeature.registerDelegatedCommand("kit", this.kitFeature, this.kitFeature);
       this.adminFeature.registerDelegatedCommand("homeadmin", this.homeFeature, this.homeFeature);
       this.adminFeature.registerDelegatedCommand("msglogs", this.msgFeature, null);
@@ -379,11 +403,30 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.adminFeature.registerDelegatedCommand("codereset", this.codeFeature, this.codeFeature);
       this.adminFeature.registerDelegatedCommand("codetop", this.codeFeature, this.codeFeature);
       this.adminFeature.registerDelegatedCommand("clanadmin", this.clanFeature, this.clanFeature);
-      this.refreshOnlineCommandTrees();
-      this.registerKristallPlaceholderExpansion();
-      this.registerEconomyPlaceholderExpansion();
-      this.inheritSystemPermissions();
+      this.adminFeature.registerDelegatedCommand("chunkadmin", this.claimFeature, this.claimFeature);
+      new OfflineTabCompleteBridge(this);
+      this.syncEnabledFeatures();
+      this.syncPlaceholderExpansions();
       this.getLogger().info("GreenAttack System ist aktiv. Bypass-Permission: " + this.bypassPermission);
+   }
+
+   private void preloadPluginClasses() {
+      try (java.util.jar.JarFile jar = new java.util.jar.JarFile(this.getFile())) {
+         java.util.Enumeration<java.util.jar.JarEntry> entries = jar.entries();
+         ClassLoader loader = this.getClassLoader();
+         while (entries.hasMoreElements()) {
+            String name = entries.nextElement().getName();
+            if (name.startsWith("de/greenattack/system/") && name.endsWith(".class")
+               && !name.contains("PlaceholderExpansion") && !name.contains("VaultEconomyProvider")) {
+               String className = name.substring(0, name.length() - 6).replace('/', '.');
+               try {
+                  Class.forName(className, false, loader);
+               } catch (Throwable ignored) {
+               }
+            }
+         }
+      } catch (Throwable ignored) {
+      }
    }
 
    private void migrateLegacyDataFolder() {
@@ -407,13 +450,14 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    }
 
    private void migrateFeatureFolderLayout() {
+      Path features = this.getDataFolder().toPath().resolve("features");
+      this.migrateClaimsFolderToChunks(features);
       String versionPath = "internal.feature-folder-layout-version";
       if (this.getConfig().contains(versionPath, true)
          && this.getConfig().getInt(versionPath, 0) >= FEATURE_FOLDER_LAYOUT_VERSION) {
          return;
       }
 
-      Path features = this.getDataFolder().toPath().resolve("features");
       boolean success = true;
       if (Files.isDirectory(features)) {
          try (var children = Files.list(features)) {
@@ -440,6 +484,28 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          this.getConfig().set(versionPath, FEATURE_FOLDER_LAYOUT_VERSION);
          this.saveConfig();
          this.getLogger().info("Feature-Ordner wurden aktualisiert. Vorhandene Einstellungen in aktiven Features bleiben erhalten.");
+      }
+   }
+
+   private void migrateClaimsFolderToChunks(Path features) {
+      if (!Files.isDirectory(features)) {
+         return;
+      }
+      Path oldClaimsDir = features.resolve("claims");
+      Path newChunksDir = features.resolve("chunks");
+      try {
+         if (Files.isDirectory(oldClaimsDir) && !Files.exists(newChunksDir)) {
+            Files.move(oldClaimsDir, newChunksDir);
+            this.getLogger().info("Feature-Ordner features/claims wurde automatisch nach features/chunks verschoben.");
+         }
+         Path oldClaimsFile = newChunksDir.resolve("claims.yml");
+         Path newChunksFile = newChunksDir.resolve("chunks.yml");
+         if (Files.isRegularFile(oldClaimsFile) && !Files.exists(newChunksFile)) {
+            Files.move(oldClaimsFile, newChunksFile);
+            this.getLogger().info("Datei features/chunks/claims.yml wurde automatisch nach features/chunks/chunks.yml verschoben.");
+         }
+      } catch (IOException exception) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature-Ordner features/claims konnte nicht nach features/chunks verschoben werden.", exception);
       }
    }
 
@@ -470,6 +536,58 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       return this.msgFeature;
    }
 
+   public MySqlPlayerBridgeFeature getMySqlPlayerBridgeFeature() {
+      return this.mySqlPlayerBridgeFeature;
+   }
+
+   public PvpFeature getPvpFeature() {
+      return this.pvpFeature;
+   }
+
+   public DuelFeature getDuelFeature() {
+      return this.duelFeature;
+   }
+
+   public RealTimeFeature getRealTimeFeature() {
+      return this.realTimeFeature;
+   }
+
+   public String getHomeDatabaseServerId() {
+      return this.homeFeature == null ? "" : this.homeFeature.getDatabaseServerId();
+   }
+
+   public ClanFeature getClanFeature() {
+      return this.clanFeature;
+   }
+
+   public ClaimFeature getClaimFeature() {
+      return this.claimFeature;
+   }
+
+   public InventoryFeature getInventoryFeature() {
+      return this.inventoryFeature;
+   }
+
+   public OneClickFeature getOneClickFeature() {
+      return this.oneClickFeature;
+   }
+
+   public boolean isPlayerInClan(UUID playerId, String clanKey) {
+      return this.clanFeature != null && this.clanFeature.isPlayerInClan(playerId, clanKey);
+   }
+
+   public String getFormattedClanTag(String clanKey) {
+      return this.clanFeature == null ? "" : this.clanFeature.formattedClanTag(clanKey);
+   }
+
+   public boolean hasClanPermission(UUID playerId, String clanKey, String permissionKey) {
+      return this.clanFeature != null && this.clanFeature.hasClanPermission(playerId, clanKey, permissionKey);
+   }
+
+   public List<String> getClanMemberNames(String clanKey) {
+      return this.clanFeature == null ? List.of() : this.clanFeature.getClanMemberNames(clanKey);
+   }
+
    private void ensureGlobalPrefix() {
       String current = this.getConfig().getString("messages.prefix");
       if (current == null
@@ -486,39 +604,56 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       if (this.rtpFeature != null) {
          this.rtpFeature.shutdownFeature();
       }
-
       if (this.playtimeFeature != null) {
          this.playtimeFeature.shutdownFeature();
       }
-
       if (this.msgFeature != null) {
          this.msgFeature.shutdownFeature();
       }
-
       if (this.homeFeature != null) {
          this.homeFeature.shutdownFeature();
       }
-
       if (this.mySqlPlayerBridgeFeature != null) {
          this.mySqlPlayerBridgeFeature.shutdownFeature();
       }
-
       if (this.inventoryFeature != null) {
          this.inventoryFeature.shutdownFeature();
       }
-
       if (this.sellFeature != null) {
          this.sellFeature.shutdownFeature();
       }
-
       if (this.antiCheatFeature != null) {
          this.antiCheatFeature.shutdownFeature();
       }
-
       if (this.teleportFeature != null) {
          this.teleportFeature.shutdownFeature();
       }
+      if (this.clanFeature != null) {
+         this.clanFeature.shutdownFeature();
+      }
+      if (this.codeFeature != null) {
+         this.codeFeature.shutdownFeature();
+      }
+      if (this.customCommandsFeature != null) {
+         this.customCommandsFeature.shutdownFeature();
+      }
+      if (this.aktionshausFeature != null) {
+         this.aktionshausFeature.shutdownFeature();
+      }
+      if (this.monitoringFeature != null) {
+         this.monitoringFeature.shutdownFeature();
+      }
+      if (this.pvpFeature != null) {
+         this.pvpFeature.shutdownFeature();
+      }
+      if (this.duelFeature != null) {
+         this.duelFeature.shutdownFeature();
+      }
+      if (this.realTimeFeature != null) {
+         this.realTimeFeature.shutdownFeature();
+      }
 
+      this.getServer().getMessenger().unregisterOutgoingPluginChannel(this, "BungeeCord");
       this.shutdownEconomy();
       this.unregisterKristallPlaceholderExpansion();
       this.unregisterEconomyPlaceholderExpansion();
@@ -527,6 +662,15 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    @EventHandler(priority = EventPriority.MONITOR)
    public void onPluginEnable(PluginEnableEvent event) {
       this.inheritSystemPermissions();
+   }
+
+   private boolean isPlayerLimitBypassPermission(String permission) {
+      if (permission == null) {
+         return false;
+      }
+      return permission.equalsIgnoreCase(DEFAULT_BYPASS_PERMISSION)
+         || permission.equalsIgnoreCase(ADMIN_BYPASS_PERMISSION)
+         || permission.equalsIgnoreCase(this.bypassPermission);
    }
 
    private void inheritSystemPermissions() {
@@ -539,6 +683,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
             String name = permission.getName().toLowerCase(Locale.ROOT);
             if (name.startsWith("system.")
                && permission != adminPermission
+               && !this.isPlayerLimitBypassPermission(name)
+               && !this.disabledFeaturePermissions.contains(name)
                && !Boolean.TRUE.equals(adminPermission.getChildren().get(name))) {
                permission.addParent(adminPermission, true);
             }
@@ -550,16 +696,21 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       if (permission == null || permission.isBlank()) {
          return false;
       }
+      String lower = permission.toLowerCase(Locale.ROOT);
+      if (this.disabledFeaturePermissions.contains(lower)) {
+         return false;
+      }
+      if (sender.isPermissionSet(permission)) {
+         return sender.hasPermission(permission);
+      }
       if (sender.hasPermission(permission)) {
          return true;
       }
-      if (permission.toLowerCase(Locale.ROOT).startsWith("system.") && !permission.equalsIgnoreCase("system.admin") && sender.hasPermission("system.admin")) {
+      boolean isLimitBypass = this.isPlayerLimitBypassPermission(lower);
+      if (!isLimitBypass && lower.startsWith("system.") && !lower.equals("system.admin") && sender.hasPermission("system.admin")) {
          return true;
       }
-      // Server-Operatoren duerfen jedes system.*-Recht nutzen, auch wenn die Berechtigungs-Plugin-Konfiguration
-      // (noch) nicht geladen oder fehlerhaft ist. Das verhindert, dass ein falsch gesetztes LuckPerms-Recht
-      // Admins komplett aussperrt.
-      if (sender instanceof Player player && player.isOp()) {
+      if (!isLimitBypass && lower.startsWith("system.") && sender instanceof Player player && player.isOp()) {
          return true;
       }
       if (sender instanceof Player diagnosticPlayer && this.getConfig().getBoolean("debug.log-permission-denials", false)) {
@@ -643,441 +794,431 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    }
 
    private void ensureChatConfigDefaults() {
+      boolean changed = false;
       if (!this.getConfig().contains("chat.advancement-announcements")) {
          this.getConfig().set("chat.advancement-announcements", false);
+         changed = true;
+      }
+      if (!this.getConfig().contains("chat.suppress-death-messages")) {
+         this.getConfig().set("chat.suppress-death-messages", true);
+         changed = true;
+      }
+      if (!this.getConfig().contains("end")) {
+         this.getConfig().set("end", true);
+         changed = true;
+      }
+      if (!this.getConfig().contains("messages.end-disabled")) {
+         this.getConfig().set("messages.end-disabled", "&cDas End ist derzeit geschlossen.");
+         changed = true;
+      }
+      if (changed) {
          this.saveConfig();
+      }
+   }
+
+   @SuppressWarnings({"unchecked", "deprecation", "removal"})
+   private void setAdvancementGameRule(World world, boolean announce) {
+      try {
+         Class<?> rulesClass = Class.forName("org.bukkit.GameRules");
+         Object rule = rulesClass.getField("SHOW_ADVANCEMENT_MESSAGES").get(null);
+         if (rule instanceof GameRule<?> gr) {
+            world.setGameRule((GameRule<Boolean>) gr, announce);
+            return;
+         }
+      } catch (Throwable ignored) {
+      }
+      try {
+         GameRule<?> byName = GameRule.getByName("show_advancement_messages");
+         if (byName == null) {
+            byName = GameRule.getByName("announceAdvancements");
+         }
+         if (byName != null) {
+            world.setGameRule((GameRule<Boolean>) byName, announce);
+            return;
+         }
+      } catch (Throwable ignored) {
+      }
+      try {
+         world.setGameRule(GameRule.ANNOUNCE_ADVANCEMENTS, announce);
+      } catch (Throwable throwable) {
+         this.getLogger().warning("Konnte Advancement-GameRule in Welt '" + world.getName() + "' nicht setzen: " + throwable.getMessage());
       }
    }
 
    private void applyAdvancementAnnouncementRule() {
       boolean announce = this.getConfig().getBoolean("chat.advancement-announcements", false);
       for (World world : this.getServer().getWorlds()) {
-         world.setGameRule(GameRule.ANNOUNCE_ADVANCEMENTS, announce);
+         this.setAdvancementGameRule(world, announce);
       }
    }
 
    @EventHandler
    public void onWorldLoad(WorldLoadEvent event) {
-      event.getWorld().setGameRule(GameRule.ANNOUNCE_ADVANCEMENTS, this.getConfig().getBoolean("chat.advancement-announcements", false));
+      this.setAdvancementGameRule(event.getWorld(), this.getConfig().getBoolean("chat.advancement-announcements", false));
    }
 
    private void registerFeatureCommand(String name, CommandExecutor executor, TabCompleter completer) {
-      this.getCommand(name).setExecutor(executor);
+      if (executor == null) {
+         return;
+      }
+      PluginCommand cmd = this.getCommand(name);
+      if (cmd == null) {
+         this.getLogger().warning("Befehl /" + name + " fehlt in der plugin.yml.");
+         return;
+      }
+      cmd.setExecutor(executor);
       if (completer != null) {
-         this.getCommand(name).setTabCompleter(completer);
-      }
-   }
-
-   private void claimEconomyCommandLabels() {
-      try {
-         Object commandMap = this.getServer().getClass().getMethod("getCommandMap").invoke(this.getServer());
-         Field knownCommandsField = null;
-
-         for (Class<?> type = commandMap.getClass(); type != null && knownCommandsField == null; type = type.getSuperclass()) {
-            try {
-               knownCommandsField = type.getDeclaredField("knownCommands");
-            } catch (NoSuchFieldException var10) {
-            }
-         }
-
-         if (knownCommandsField == null) {
-            throw new NoSuchFieldException("knownCommands");
-         }
-
-         knownCommandsField.setAccessible(true);
-         Object knownCommandsObject = knownCommandsField.get(commandMap);
-         if (!(knownCommandsObject instanceof Map<?, ?>)) {
-            throw new IllegalStateException("CommandMap besitzt keine Known-Commands-Map.");
-         }
-
-         @SuppressWarnings("unchecked")
-         Map<String, Command> knownCommands = (Map<String, Command>)knownCommandsObject;
-
-         for (String commandName : List.of("pay", "eco", "balance", "balancetop")) {
-            PluginCommand command = this.getCommand(commandName);
-            if (command != null) {
-               knownCommands.put(commandName.toLowerCase(Locale.ROOT), command);
-
-               for (String alias : command.getAliases()) {
-                  knownCommands.put(alias.toLowerCase(Locale.ROOT), command);
-               }
-            }
-         }
-      } catch (ReflectiveOperationException | RuntimeException exception) {
-         this.getLogger()
-            .warning(
-               "GreenAttack konnte die Economy-Befehle nicht vor gleichnamigen Befehlen priorisieren. Nutze vorübergehend /greenattack-system:pay: "
-                  + exception.getMessage()
-            );
-      }
-   }
-
-   private void claimInventoryCommandLabels() {
-      try {
-         Object commandMap = this.getServer().getClass().getMethod("getCommandMap").invoke(this.getServer());
-         Field knownCommandsField = null;
-
-         for (Class<?> type = commandMap.getClass(); type != null && knownCommandsField == null; type = type.getSuperclass()) {
-            try {
-               knownCommandsField = type.getDeclaredField("knownCommands");
-            } catch (NoSuchFieldException var10) {
-            }
-         }
-
-         if (knownCommandsField == null) {
-            throw new NoSuchFieldException("knownCommands");
-         }
-
-         knownCommandsField.setAccessible(true);
-         Object knownCommandsObject = knownCommandsField.get(commandMap);
-         if (!(knownCommandsObject instanceof Map<?, ?>)) {
-            throw new IllegalStateException("CommandMap besitzt keine Known-Commands-Map.");
-         }
-
-         @SuppressWarnings("unchecked")
-         Map<String, Command> knownCommands = (Map<String, Command>)knownCommandsObject;
-
-         for (String commandName : List.of("invsee", "ec", "ecsee")) {
-            PluginCommand command = this.getCommand(commandName);
-            if (command != null) {
-               knownCommands.put(commandName.toLowerCase(Locale.ROOT), command);
-
-               for (String alias : command.getAliases()) {
-                  knownCommands.put(alias.toLowerCase(Locale.ROOT), command);
-               }
-            }
-         }
-      } catch (ReflectiveOperationException | RuntimeException exception) {
-         this.getLogger()
-            .warning("GreenAttack konnte /invsee, /ec und /ecsee nicht vor gleichnamigen EssentialsX-Befehlen priorisieren: " + exception.getMessage());
+         cmd.setTabCompleter(completer);
       }
    }
 
    private void refreshOnlineCommandTrees() {
+      try {
+         this.getServer().getClass().getMethod("syncCommands").invoke(this.getServer());
+      } catch (Throwable ignored) {
+      }
       for (Player player : this.getServer().getOnlinePlayers()) {
          player.updateCommands();
       }
    }
 
-   private void claimGamemodeCommandLabels() {
-      try {
-         Object commandMap = this.getServer().getClass().getMethod("getCommandMap").invoke(this.getServer());
-         Field knownCommandsField = null;
+   private List<String> homePermissionsList() {
+      List<String> perms = new ArrayList<>(103);
+      perms.add("system.home");
+      perms.add("system.home.set");
+      perms.add("system.home.admin");
+      for (int i = 1; i <= 100; i++) {
+         perms.add("system.home." + i);
+      }
+      return perms;
+   }
 
-         for (Class<?> type = commandMap.getClass(); type != null && knownCommandsField == null; type = type.getSuperclass()) {
-            try {
-               knownCommandsField = type.getDeclaredField("knownCommands");
-            } catch (NoSuchFieldException var8) {
+   private void syncEnabledFeatures() {
+      List<FeatureBinding> bindings = List.of(
+         new FeatureBinding(this.isignFeature, List.of("isign"), List.of("system.isign", "system.isign.admin", "system.isgn.admin")),
+         new FeatureBinding(this.newsFeature, List.of("news", "newsconfig"), List.of("system.news.view", "system.news.config")),
+         new FeatureBinding(this.itemDatabaseFeature, List.of("db"), List.of("system.db.use", "system.db.add", "system.db.admin")),
+         new FeatureBinding(this.customCommandsFeature, List.of("customcmd"), List.of("system.customcmd.admin")),
+         new FeatureBinding(this.monitoringFeature, List.of("monitoring", "performance"), List.of("system.monitoring.use", "system.monitoring.admin")),
+         new FeatureBinding(this.aktionshausFeature, List.of("aktionshaus", "order"), List.of("system.aktionshaus.use", "system.aktionshaus.admin")),
+         new FeatureBinding(this.kristallFeature, List.of("ka", "kristall", "kristalle"), List.of("system.kristall.admin", "kristallsystem.admin")),
+         new FeatureBinding(this.rankFeature, List.of("rank"), List.of("system.rank", "system.rank.use")),
+         new FeatureBinding(this.kitFeature, List.of("kit"), List.of("system.kit.admin")),
+         new FeatureBinding(this.homeFeature, List.of("home", "sethome", "delhome", "renamehome", "homeadmin"), this.homePermissionsList()),
+         new FeatureBinding(this.playtimeFeature, List.of("playtime"), List.of("system.playtime.use", "system.playtime.admin")),
+         new FeatureBinding(this.oneClickFeature, List.of("veinminer"), List.of("system.veinminer")),
+         new FeatureBinding(this.payFeature, List.of("pay", "payinfo"), List.of("system.pay", "system.pay.admin")),
+         new FeatureBinding(this.economyFeature, List.of("eco", "balance", "balancetop"), List.of("system.eco", "system.eco.balance")),
+         new FeatureBinding(this.sellFeature, List.of("sell"), List.of("system.sell")),
+         new FeatureBinding(this.gamemodeFeature, List.of("gamemode"), List.of("system.gamemode", "system.gamemode.survival", "system.gamemode.creative", "system.gamemode.adventure", "system.gamemode.spectator", "system.gamemode.other", "system.gamemode.admin")),
+         new FeatureBinding(this.flyFeature, List.of("fly"), List.of("system.fly", "system.fly.use", "system.fly.other", "system.fly.admin")),
+         new FeatureBinding(this.msgFeature, List.of("msg", "r", "msglogs"), List.of("system.msg.use", "system.msg.see")),
+         new FeatureBinding(this.ecFeature, List.of("ec"), List.of("system.ec")),
+         new FeatureBinding(this.inventoryFeature, List.of("invsee", "ecsee"), List.of("system.invsee", "system.invsee.modify", "system.ecsee", "system.ecsee.modify")),
+         new FeatureBinding(this.claimFeature, List.of("chunk", "chunkadmin"), List.of("claim.use", "claim.claims.1", "claim.unclaim", "claim.trust.add", "claim.trust.remove", "claim.trust.list", "claim.settings.title", "claim.info", "claim.help", "claim.tp", "claim.ban", "claim.claims.unlimited", "claim.admin", "claim.admin.bypass", "claim.admin.unclaim", "claim.admin.trust", "claim.admin.settings.title", "claim.admin.unlimited", "claim.admin.ban", "system.claim.use", "system.claim.unlimited", "system.claim.admin")),
+         new FeatureBinding(this.spawnFeature, List.of("spawn", "setspawn"), List.of("system.spawn", "system.spawn.others", "system.spawn.set", "system.spawn.set.group", "system.spawn.group.*", "system.spawn.admin")),
+         new FeatureBinding(this.rtpFeature, List.of("rtp"), List.of("system.rtp")),
+         new FeatureBinding(this.marketFeature, List.of("market"), List.of("system.market.use", "system.market.admin")),
+         new FeatureBinding(this.teleportFeature, List.of("tpa", "tpaaccept", "tpacancel", "tpaauto", "tpalookup", "tpahere", "tphere", "tp"), List.of("system.tpa", "system.tpa.auto", "system.tpa.here", "system.tpa.admin", "system.tp", "system.tp.here")),
+         new FeatureBinding(this.codeFeature, List.of("code", "codecreate", "codeconfig", "codereset", "codedelete", "codetop"), List.of("system.code.use", "system.code.top", "system.code.admin")),
+         new FeatureBinding(this.clanFeature, List.of("clan", "clanadmin"), List.of("system.clan.use", "system.clan.create", "system.clan.color", "system.clan.admin", "clan.delete.confirm.bypass")),
+         new FeatureBinding(this.pvpFeature, List.of("pvp"), List.of("system.pvp", "system.pvp.admin")),
+         new FeatureBinding(this.duelFeature, List.of("duel", "dueladmin"), List.of("system.duel", "system.duel.watch", "system.duel.admin", "system.duel.admin.setkit", "system.duel.admin.delkit")),
+         new FeatureBinding(this.realTimeFeature, List.of(), List.of()),
+         new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
+         new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
+      );
+
+      Map<String, Command> knownCommands = this.getKnownCommandsMap();
+      PluginManager pluginManager = this.getServer().getPluginManager();
+      Permission adminPermission = pluginManager.getPermission("system.admin");
+      Set<String> newDisabledPerms = new HashSet<>();
+
+      for (FeatureBinding binding : bindings) {
+         boolean enabled = binding.feature != null && binding.feature.isEnabled();
+         for (String commandName : binding.commands) {
+            String key = commandName.toLowerCase(Locale.ROOT);
+            PluginCommand pluginCommand = this.getCommand(key);
+            if (pluginCommand != null) {
+               this.savedFeatureCommands.putIfAbsent(key, pluginCommand);
+            }
+            Command cmd = this.savedFeatureCommands.get(key);
+            if (knownCommands != null && cmd != null) {
+               List<String> labels = new ArrayList<>();
+               labels.add(key);
+               for (String alias : cmd.getAliases()) {
+                  labels.add(alias.toLowerCase(Locale.ROOT));
+               }
+               if (enabled) {
+                  for (String lbl : labels) {
+                     Command current = knownCommands.get(lbl);
+                     if (current != null && current != cmd && !(current instanceof PluginCommand pc && pc.getPlugin() == this)) {
+                        this.displacedCommands.putIfAbsent(lbl, current);
+                     }
+                     knownCommands.put(lbl, cmd);
+                     knownCommands.put("greenattack-system:" + lbl, cmd);
+                  }
+               } else {
+                  for (String lbl : labels) {
+                     knownCommands.remove("greenattack-system:" + lbl, cmd);
+                     if (knownCommands.remove(lbl, cmd)) {
+                        Command displaced = this.displacedCommands.get(lbl);
+                        if (displaced != null) {
+                           knownCommands.put(lbl, displaced);
+                        } else {
+                           Command fallback = knownCommands.get("minecraft:" + lbl);
+                           if (fallback != null) {
+                              knownCommands.put(lbl, fallback);
+                           }
+                        }
+                     }
+                  }
+               }
             }
          }
 
-         if (knownCommandsField == null) {
-            throw new NoSuchFieldException("knownCommands");
+         for (String permName : binding.permissions) {
+            String permKey = permName.toLowerCase(Locale.ROOT);
+            Permission existing = pluginManager.getPermission(permName);
+            if (existing != null) {
+               this.savedFeaturePermissions.putIfAbsent(permKey, existing);
+            }
+            if (enabled) {
+               Permission saved = this.savedFeaturePermissions.get(permKey);
+               if (saved == null && pluginManager.getPermission(permName) == null) {
+                  saved = new Permission(permName);
+                  this.savedFeaturePermissions.put(permKey, saved);
+               }
+               if (saved != null && pluginManager.getPermission(permName) == null) {
+                  try {
+                     pluginManager.addPermission(saved);
+                  } catch (IllegalArgumentException ignored) {
+                  }
+               }
+               this.offerPermissionToLuckPerms(permName);
+            } else {
+               newDisabledPerms.add(permKey);
+               if (existing != null) {
+                  pluginManager.removePermission(existing);
+               }
+               if (adminPermission != null) {
+                  adminPermission.getChildren().remove(permName);
+                  adminPermission.getChildren().remove(permKey);
+               }
+            }
          }
+      }
 
-         knownCommandsField.setAccessible(true);
-         Object knownCommandsObject = knownCommandsField.get(commandMap);
-         if (!(knownCommandsObject instanceof Map<?, ?>)) {
-            throw new IllegalStateException("CommandMap besitzt keine Known-Commands-Map.");
+      this.disabledFeaturePermissions.clear();
+      this.disabledFeaturePermissions.addAll(newDisabledPerms);
+
+      if (adminPermission != null) {
+         adminPermission.recalculatePermissibles();
+      }
+      this.inheritSystemPermissions();
+      this.refreshOnlineCommandTrees();
+      if (this.isEnabled()) {
+         final List<String> enabledPerms = new ArrayList<>();
+         for (FeatureBinding binding : bindings) {
+            if (binding.feature != null && binding.feature.isEnabled()) {
+               enabledPerms.addAll(binding.permissions);
+            }
          }
+         this.getServer().getScheduler().runTaskLater(this, () -> {
+            for (String perm : enabledPerms) {
+               this.offerPermissionToLuckPerms(perm);
+            }
+         }, 20L);
+      }
+   }
 
-         @SuppressWarnings("unchecked")
-         Map<String, Command> knownCommands = (Map<String, Command>)knownCommandsObject;
-
-         PluginCommand command = this.getCommand("gamemode");
-         if (command == null) {
+   private void offerPermissionToLuckPerms(String permission) {
+      if (permission == null || permission.isBlank()) {
+         return;
+      }
+      try {
+         org.bukkit.plugin.Plugin lp = this.getServer().getPluginManager().getPlugin("LuckPerms");
+         if (lp == null || !lp.isEnabled()) {
             return;
          }
-
-         knownCommands.put("gamemode", command);
-
-         for (String alias : command.getAliases()) {
-            knownCommands.put(alias.toLowerCase(Locale.ROOT), command);
-         }
-      } catch (ReflectiveOperationException | RuntimeException exception) {
-         this.getLogger()
-            .warning(
-               "GreenAttack konnte die Gamemode-Befehle nicht vor gleichnamigen Befehlen priorisieren. Nutze vorübergehend /greenattack-system:gamemode: "
-                  + exception.getMessage()
-            );
-      }
-   }
-
-   private void claimFlyCommandLabel() {
-      try {
-         Object commandMap = this.getServer().getClass().getMethod("getCommandMap").invoke(this.getServer());
-         Field knownCommandsField = null;
-
-         for (Class<?> type = commandMap.getClass(); type != null && knownCommandsField == null; type = type.getSuperclass()) {
-            try {
-               knownCommandsField = type.getDeclaredField("knownCommands");
-            } catch (NoSuchFieldException var6) {
+         Object lpInternal = null;
+         // Path 1: LuckPermsProvider.get() -> field "plugin"
+         try {
+            Object api = net.luckperms.api.LuckPermsProvider.get();
+            if (api != null) {
+               for (Class<?> c = api.getClass(); c != null && lpInternal == null; c = c.getSuperclass()) {
+                  try {
+                     java.lang.reflect.Field f = c.getDeclaredField("plugin");
+                     f.setAccessible(true);
+                     lpInternal = f.get(api);
+                  } catch (NoSuchFieldException ignored) {
+                  }
+               }
             }
+         } catch (Throwable ignored) {
          }
-
-         if (knownCommandsField == null) {
-            throw new NoSuchFieldException("knownCommands");
-         }
-
-         knownCommandsField.setAccessible(true);
-         Object knownCommandsObject = knownCommandsField.get(commandMap);
-         if (!(knownCommandsObject instanceof Map<?, ?>)) {
-            throw new IllegalStateException("CommandMap besitzt keine Known-Commands-Map.");
-         }
-
-         @SuppressWarnings("unchecked")
-         Map<String, Command> knownCommands = (Map<String, Command>)knownCommandsObject;
-
-         PluginCommand command = this.getCommand("fly");
-         if (command != null) {
-            knownCommands.put("fly", command);
-         }
-      } catch (ReflectiveOperationException | RuntimeException exception) {
-         this.getLogger()
-            .warning(
-               "GreenAttack konnte /fly nicht vor dem gleichnamigen Befehl priorisieren. Nutze vorübergehend /greenattack-system:fly: " + exception.getMessage()
-            );
-      }
-   }
-
-   private void claimMsgCommandLabels() {
-      try {
-         Object commandMap = this.getServer().getClass().getMethod("getCommandMap").invoke(this.getServer());
-         Field knownCommandsField = null;
-         for (Class<?> type = commandMap.getClass(); type != null && knownCommandsField == null; type = type.getSuperclass()) {
-            try {
-               knownCommandsField = type.getDeclaredField("knownCommands");
-            } catch (NoSuchFieldException ignored) {
-            }
-         }
-         if (knownCommandsField == null) {
-            throw new NoSuchFieldException("knownCommands");
-         }
-         knownCommandsField.setAccessible(true);
-         Object knownCommandsObject = knownCommandsField.get(commandMap);
-         if (!(knownCommandsObject instanceof Map<?, ?>)) {
-            throw new IllegalStateException("CommandMap besitzt keine Known-Commands-Map.");
-         }
-         @SuppressWarnings("unchecked")
-         Map<String, Command> knownCommands = (Map<String, Command>)knownCommandsObject;
-         for (String commandName : List.of("msg", "msglogs")) {
-            PluginCommand command = this.getCommand(commandName);
-            if (command != null) {
-               knownCommands.put(commandName.toLowerCase(Locale.ROOT), command);
-               for (String alias : command.getAliases()) {
-                  knownCommands.put(alias.toLowerCase(Locale.ROOT), command);
+         // Path 2: LPBukkitBootstrap -> field "plugin" or method getPlugin()
+         if (lpInternal == null) {
+            for (Class<?> c = lp.getClass(); c != null && lpInternal == null; c = c.getSuperclass()) {
+               try {
+                  java.lang.reflect.Field f = c.getDeclaredField("plugin");
+                  f.setAccessible(true);
+                  lpInternal = f.get(lp);
+               } catch (NoSuchFieldException ignored) {
                }
             }
          }
-      } catch (ReflectiveOperationException | RuntimeException exception) {
-         this.getLogger().warning("GreenAttack konnte /msg und /msglogs nicht vor gleichnamigen Befehlen priorisieren: " + exception.getMessage());
+         if (lpInternal != null) {
+            Object registry = lpInternal.getClass().getMethod("getPermissionRegistry").invoke(lpInternal);
+            if (registry != null) {
+               registry.getClass().getMethod("offer", String.class).invoke(registry, permission);
+            }
+         }
+      } catch (Throwable ignored) {
       }
    }
 
-   private void claimSpawnCommandLabels() {
+   private Map<String, Command> getKnownCommandsMap() {
       try {
-         Object commandMap = this.getServer().getClass().getMethod("getCommandMap").invoke(this.getServer());
-         Field knownCommandsField = null;
-
-         for (Class<?> type = commandMap.getClass(); type != null && knownCommandsField == null; type = type.getSuperclass()) {
-            try {
-               knownCommandsField = type.getDeclaredField("knownCommands");
-            } catch (NoSuchFieldException var10) {
-            }
-         }
-
-         if (knownCommandsField == null) {
-            throw new NoSuchFieldException("knownCommands");
-         }
-
-         knownCommandsField.setAccessible(true);
-         Object knownCommandsObject = knownCommandsField.get(commandMap);
-         if (!(knownCommandsObject instanceof Map<?, ?>)) {
-            throw new IllegalStateException("CommandMap besitzt keine Known-Commands-Map.");
-         }
-
-         @SuppressWarnings("unchecked")
-         Map<String, Command> knownCommands = (Map<String, Command>)knownCommandsObject;
-
-         for (String name : List.of("spawn", "setspawn")) {
-            PluginCommand command = this.getCommand(name);
-            if (command != null) {
-               knownCommands.put(name, command);
-
-               for (String alias : command.getAliases()) {
-                  knownCommands.put(alias.toLowerCase(Locale.ROOT), command);
-               }
-            }
-         }
-      } catch (ReflectiveOperationException | RuntimeException exception) {
-         this.getLogger().warning("GreenAttack konnte die Spawn-Befehle nicht vor EssentialsX Spawn priorisieren: " + exception.getMessage());
+         return this.getServer().getCommandMap().getKnownCommands();
+      } catch (Throwable exception) {
+         return null;
       }
    }
 
-   private void claimRtpCommandLabel() {
-      try {
-         Object commandMap = this.getServer().getClass().getMethod("getCommandMap").invoke(this.getServer());
-         Field knownCommandsField = null;
-
-         for (Class<?> type = commandMap.getClass(); type != null && knownCommandsField == null; type = type.getSuperclass()) {
-            try {
-               knownCommandsField = type.getDeclaredField("knownCommands");
-            } catch (NoSuchFieldException var6) {
-            }
-         }
-
-         if (knownCommandsField == null) {
-            throw new NoSuchFieldException("knownCommands");
-         }
-
-         knownCommandsField.setAccessible(true);
-         Object knownCommandsObject = knownCommandsField.get(commandMap);
-         if (!(knownCommandsObject instanceof Map<?, ?>)) {
-            throw new IllegalStateException("CommandMap besitzt keine Known-Commands-Map.");
-         }
-
-         @SuppressWarnings("unchecked")
-         Map<String, Command> knownCommands = (Map<String, Command>)knownCommandsObject;
-
-         PluginCommand command = this.getCommand("rtp");
-         if (command != null) {
-            knownCommands.put("rtp", command);
-         }
-      } catch (ReflectiveOperationException | RuntimeException exception) {
-         this.getLogger()
-            .warning(
-               "GreenAttack konnte /rtp nicht vor gleichnamigen Befehlen priorisieren. Nutze vorübergehend /greenattack-system:rtp: " + exception.getMessage()
-            );
-      }
+   private record FeatureBinding(de.greenattack.system.features.FeatureModule feature, List<String> commands, List<String> permissions) {
    }
 
    public void reloadFromAdmin(CommandSender sender) {
-      this.reloadConfig();
-      this.ensureChatConfigDefaults();
-      this.setupEconomy();
-      this.applyPermissionSetting();
-      this.applyConfiguredSlotLimit();
-      this.applyAdvancementAnnouncementRule();
-      this.reloadFeatures();
-      this.sendConfiguredMessage(sender, "messages.reload-success", "&aKonfiguration wurde neu geladen.");
-      this.getLogger().info(sender.getName() + " hat die Konfiguration neu geladen.");
+      List<String> failed = new ArrayList<>();
+      java.io.File rootConfigFile = new java.io.File(this.getDataFolder(), "config.yml");
+      if (rootConfigFile.isFile()) {
+         org.bukkit.configuration.file.YamlConfiguration probe = new org.bukkit.configuration.file.YamlConfiguration();
+         try {
+            probe.load(rootConfigFile);
+            this.reloadConfig();
+         } catch (Exception ex) {
+            failed.add("config.yml");
+            this.getLogger().severe("Hauptkonfiguration config.yml ist ungültig und wurde beim Reload übersprungen: " + ex.getMessage());
+         }
+      } else {
+         this.reloadConfig();
+      }
+      this.reloadSafely("Haupt-Config", () -> {
+         this.ensureGlobalPrefix();
+         this.ensureChatConfigDefaults();
+         this.ensureEconomyConfigDefaults();
+         this.applyPermissionSetting();
+         this.applyConfiguredSlotLimit();
+         this.applyAdvancementAnnouncementRule();
+      }, failed);
+      this.reloadSafely("Economy", this::setupEconomy, failed);
+      int reloadedCount = this.reloadFeatures(failed);
+      if (!this.isEndEnabled()) {
+         World overworld = this.getServer().getWorlds().stream()
+            .filter(w -> w.getEnvironment() == Environment.NORMAL)
+            .findFirst()
+            .orElse(null);
+         if (overworld != null) {
+            for (Player online : this.getServer().getOnlinePlayers()) {
+               if (!this.canEnterEnd(online) && online.getWorld().getEnvironment() == Environment.THE_END) {
+                  online.teleport(overworld.getSpawnLocation());
+                  this.sendEndBlockedMessage(online);
+               }
+            }
+         }
+      }
+      if (failed.isEmpty()) {
+         this.sendConfiguredMessage(sender, "messages.reload-success", "&aKonfiguration wurde neu geladen.");
+         this.getLogger().info(sender.getName() + " hat die Konfiguration und " + reloadedCount + " Features erfolgreich neu geladen.");
+      } else {
+         String list = String.join(", ", failed);
+         this.sendPrefixedMessage(sender, "&eReload abgeschlossen (" + reloadedCount + " Features), aber fehlerhaft: &c" + list + " &7(siehe Konsole).");
+         this.getLogger().warning(sender.getName() + " hat einen Reload ausgeführt; fehlerhafte Module: " + list);
+      }
    }
 
-   private void reloadFeatures() {
-      if (this.adminFeature != null) {
-         this.adminFeature.reload();
+   private void reloadSafely(String name, Runnable action, List<String> failed) {
+      try {
+         action.run();
+      } catch (Throwable throwable) {
+         failed.add(name);
+         this.getLogger().log(java.util.logging.Level.SEVERE, "Fehler beim Reload von '" + name + "':", throwable);
       }
+   }
 
-      if (this.isignFeature != null) {
-         this.isignFeature.reload();
+   private int reloadModule(de.greenattack.system.features.FeatureModule module, Runnable reloadAction, List<String> failed) {
+      if (module == null) {
+         return 0;
       }
-
-      if (this.newsFeature != null) {
-         this.newsFeature.reload();
+      String name = module.getFeatureName();
+      try {
+         reloadAction.run();
+         if (module.getLastReloadError() != null) {
+            failed.add(name + " (YAML)");
+         }
+         return 1;
+      } catch (Throwable throwable) {
+         failed.add(name);
+         this.getLogger().log(java.util.logging.Level.SEVERE, "Fehler beim Reload von Feature '" + name + "':", throwable);
+         return 0;
       }
+   }
 
-      if (this.itemDatabaseFeature != null) {
-         this.itemDatabaseFeature.reload();
-      }
+   private int reloadFeatures(List<String> failed) {
+      int count = 0;
+      count += this.reloadModule(this.adminFeature, () -> this.adminFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.isignFeature, () -> this.isignFeature.reload(), failed);
+      count += this.reloadModule(this.newsFeature, () -> this.newsFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.itemDatabaseFeature, () -> this.itemDatabaseFeature.reload(), failed);
+      count += this.reloadModule(this.customCommandsFeature, () -> this.customCommandsFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.monitoringFeature, () -> this.monitoringFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.aktionshausFeature, () -> this.aktionshausFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.kristallFeature, () -> this.kristallFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.rankFeature, () -> this.rankFeature.reload(), failed);
+      count += this.reloadModule(this.homeFeature, () -> this.homeFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.playtimeFeature, () -> this.playtimeFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.oneClickFeature, () -> this.oneClickFeature.reload(), failed);
+      count += this.reloadModule(this.payFeature, () -> this.payFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.economyFeature, () -> this.economyFeature.reload(), failed);
+      count += this.reloadModule(this.gamemodeFeature, () -> this.gamemodeFeature.reload(), failed);
+      count += this.reloadModule(this.flyFeature, () -> this.flyFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.msgFeature, () -> this.msgFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.ecFeature, () -> this.ecFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.inventoryFeature, () -> this.inventoryFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.claimFeature, () -> this.claimFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.spawnFeature, () -> this.spawnFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.rtpFeature, () -> this.rtpFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.marketFeature, () -> this.marketFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.mySqlPlayerBridgeFeature, () -> this.mySqlPlayerBridgeFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.teleportFeature, () -> this.teleportFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.antiCheatFeature, () -> this.antiCheatFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.sellFeature, () -> this.sellFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.kitFeature, () -> this.kitFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.codeFeature, () -> this.codeFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.clanFeature, () -> this.clanFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.pvpFeature, () -> this.pvpFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.duelFeature, () -> this.duelFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.realTimeFeature, () -> this.realTimeFeature.reloadFeature(), failed);
 
-      if (this.halloweenFeature != null) {
-         this.halloweenFeature.reload();
-      }
+      this.reloadSafely("Feature-Commands", this::syncEnabledFeatures, failed);
+      this.reloadSafely("Placeholders", this::syncPlaceholderExpansions, failed);
+      return count;
+   }
 
-      if (this.monitoringFeature != null) {
-         this.monitoringFeature.reload();
-      }
-
-      if (this.boosterFeature != null) {
-         this.boosterFeature.reload();
-      }
-
-      if (this.aktionshausFeature != null) {
-         this.aktionshausFeature.reloadFeature();
-      }
-
-      if (this.kristallFeature != null) {
-         this.kristallFeature.reload();
-      }
-
-      if (this.rankFeature != null) {
-         this.rankFeature.reload();
-      }
-
-      if (this.homeFeature != null) {
-         this.homeFeature.reloadFeature();
-      }
-
-      if (this.playtimeFeature != null) {
-         this.playtimeFeature.reloadFeature();
-      }
-
-      if (this.oneClickFeature != null) {
-         this.oneClickFeature.reload();
-      }
-
-      if (this.payFeature != null) {
-         this.payFeature.reload();
-      }
-
-      if (this.economyFeature != null) {
-         this.economyFeature.reload();
-      }
-
-      if (this.gamemodeFeature != null) {
-         this.gamemodeFeature.reload();
-      }
-
-      if (this.flyFeature != null) {
-         this.flyFeature.reload();
-      }
-
-      if (this.msgFeature != null) {
-         this.msgFeature.reloadFeature();
-      }
-
-      if (this.ecFeature != null) {
-         this.ecFeature.reloadFeature();
-      }
-
-      if (this.inventoryFeature != null) {
-         this.inventoryFeature.reloadFeature();
-      }
-
-      if (this.claimFeature != null) {
-         this.claimFeature.reload();
-      }
-
-      if (this.spawnFeature != null) {
-         this.spawnFeature.reloadFeature();
-      }
-
-      if (this.rtpFeature != null) {
-         this.rtpFeature.reload();
-      }
-
-      if (this.marketFeature != null) {
-         this.marketFeature.reloadFeature();
-      }
-
-      if (this.mySqlPlayerBridgeFeature != null) {
-         this.mySqlPlayerBridgeFeature.reloadFeature();
-      }
-
-      if (this.teleportFeature != null) {
-         this.teleportFeature.reloadFeature();
-      }
-
-      if (this.antiCheatFeature != null) {
-         this.antiCheatFeature.reloadFeature();
-      }
-
-      this.inheritSystemPermissions();
-      if (this.getConfig().getBoolean("placeholderapi.enabled", true)) {
+   private void syncPlaceholderExpansions() {
+      boolean papiEnabled = this.getConfig().getBoolean("placeholderapi.enabled", true);
+      if (papiEnabled && this.kristallFeature != null && this.kristallFeature.isEnabled()) {
          this.registerKristallPlaceholderExpansion();
-         this.registerEconomyPlaceholderExpansion();
       } else {
          this.unregisterKristallPlaceholderExpansion();
+      }
+
+      boolean ecoActive = this.getConfig().getBoolean("economy.enabled", true)
+         && (this.economyFeature == null || this.economyFeature.isEnabled());
+      if (papiEnabled && ecoActive) {
+         this.registerEconomyPlaceholderExpansion();
+      } else {
          this.unregisterEconomyPlaceholderExpansion();
       }
    }
@@ -1190,7 +1331,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
    private void sendPrefixedMessage(CommandSender sender, String message) {
       String prefix = this.getConfig().getString("messages.prefix", "&2GreenAttack-Plugin &8» &7");
-      String output = prefix + message;
+      String raw = message == null ? "" : message;
+      String output = raw.contains("{plugin_prefix}") ? raw.replace("{plugin_prefix}", prefix) : prefix + raw;
       if (sender instanceof Player player) {
          output = this.applyPlaceholders(player, output);
       }
@@ -1199,13 +1341,23 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    }
 
    private void setupEconomy() {
-      this.shutdownEconomy();
-      this.economyService = null;
       if (!this.getConfig().getBoolean("economy.enabled", true)) {
+         this.shutdownEconomy();
+         this.economyService = null;
          this.getLogger().info("GreenAttack-Economy ist in der Hauptkonfiguration deaktiviert.");
+         return;
+      }
+
+      GreenAttackEconomyService greenAttackEconomy;
+      if (this.economyService instanceof GreenAttackEconomyService existing) {
+         existing.reloadInPlace();
+         greenAttackEconomy = existing;
       } else {
-         GreenAttackEconomyService greenAttackEconomy = new GreenAttackEconomyService(this);
+         greenAttackEconomy = new GreenAttackEconomyService(this);
          this.economyService = greenAttackEconomy;
+      }
+
+      if (this.vaultEconomyProvider == null) {
          if (!this.getServer().getPluginManager().isPluginEnabled("Vault")) {
             this.getLogger().info("GreenAttack-Economy läuft lokal. Vault wurde nicht gefunden; andere Plugins können sie nicht über Vault nutzen.");
          } else {
@@ -1224,6 +1376,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    }
 
    private void shutdownEconomy() {
+      if (this.economyService instanceof GreenAttackEconomyService greenAttackEconomy) {
+         greenAttackEconomy.flushOnShutdown();
+      }
       if (this.vaultEconomyProvider != null) {
          try {
             Method unregister = this.vaultEconomyProvider.getClass().getMethod("unregister");
@@ -1240,29 +1395,111 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       return this.economyService;
    }
 
-   public boolean isFlyBoosterActive() {
-      return this.boosterFeature != null && this.boosterFeature.isFlyBoosterActive();
+   public MarketFeature getMarketFeature() {
+      return this.marketFeature;
+   }
+
+   public boolean isEndEnabled() {
+      return this.getConfig().getBoolean("end", true);
+   }
+
+   private boolean canEnterEnd(Player player) {
+      return this.isEndEnabled() || player.isOp();
+   }
+
+   private void sendEndBlockedMessage(Player player) {
+      long now = System.currentTimeMillis();
+      Long last = this.endBlockedNoticeCooldown.get(player.getUniqueId());
+      if (last != null && now - last < 1500L) {
+         return;
+      }
+      this.endBlockedNoticeCooldown.put(player.getUniqueId(), now);
+      this.sendConfiguredMessage(player, "messages.end-disabled", "&cDas End ist derzeit geschlossen.");
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onPlayerPortal(PlayerPortalEvent event) {
+      Player player = event.getPlayer();
+      if (this.canEnterEnd(player)) {
+         return;
+      }
+      boolean fromEnd = event.getFrom() != null && event.getFrom().getWorld() != null && event.getFrom().getWorld().getEnvironment() == Environment.THE_END;
+      boolean toEnd = (event.getTo() != null && event.getTo().getWorld() != null && event.getTo().getWorld().getEnvironment() == Environment.THE_END)
+         || (!fromEnd && event.getCause() == PlayerTeleportEvent.TeleportCause.END_PORTAL);
+      if (toEnd) {
+         event.setCancelled(true);
+         this.sendEndBlockedMessage(player);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onPlayerTeleportToEnd(PlayerTeleportEvent event) {
+      Player player = event.getPlayer();
+      if (this.canEnterEnd(player)) {
+         return;
+      }
+      if (event.getTo() != null && event.getTo().getWorld() != null && event.getTo().getWorld().getEnvironment() == Environment.THE_END) {
+         event.setCancelled(true);
+         this.sendEndBlockedMessage(player);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.MONITOR)
+   public void enforceEndAccessOnJoin(PlayerJoinEvent event) {
+      Player player = event.getPlayer();
+      if (!this.canEnterEnd(player) && player.getWorld().getEnvironment() == Environment.THE_END) {
+         this.getServer().getScheduler().runTask(this, () -> {
+            if (!player.isOnline() || this.canEnterEnd(player) || player.getWorld().getEnvironment() != Environment.THE_END) {
+               return;
+            }
+            World overworld = this.getServer().getWorlds().stream()
+               .filter(w -> w.getEnvironment() == Environment.NORMAL)
+               .findFirst()
+               .orElse(null);
+            if (overworld != null) {
+               Location spawn = overworld.getSpawnLocation();
+               player.teleport(spawn);
+               this.sendEndBlockedMessage(player);
+            }
+         });
+      }
+   }
+
+   @EventHandler
+   public void clearEndNoticeCooldownOnQuit(PlayerQuitEvent event) {
+      this.endBlockedNoticeCooldown.remove(event.getPlayer().getUniqueId());
    }
 
    public String applyPlaceholders(OfflinePlayer player, String text) {
-      if (text != null
-         && player != null
+      if (text == null) {
+         return "";
+      }
+      String resolved = text.replace("{plugin_prefix}", this.getConfig().getString("messages.prefix", "&2GreenAttack-Plugin &8» &7"));
+      if (player != null
          && this.getConfig().getBoolean("placeholderapi.enabled", true)
          && this.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
          try {
-            Class<?> placeholderApi = Class.forName("me.clip.placeholderapi.PlaceholderAPI", true, GreenAttackSystemPlugin.class.getClassLoader());
-            Method method = placeholderApi.getMethod("setPlaceholders", OfflinePlayer.class, String.class);
-            return (String)method.invoke(null, player, text);
+            Method method = this.placeholderSetMethod;
+            if (method == null && !this.placeholderMethodChecked) {
+               this.placeholderMethodChecked = true;
+               Class<?> placeholderApi = Class.forName("me.clip.placeholderapi.PlaceholderAPI", true, GreenAttackSystemPlugin.class.getClassLoader());
+               method = placeholderApi.getMethod("setPlaceholders", OfflinePlayer.class, String.class);
+               this.placeholderSetMethod = method;
+            }
+            if (method != null) {
+               return (String)method.invoke(null, player, resolved);
+            }
+            return resolved;
          } catch (ReflectiveOperationException | LinkageError | RuntimeException exception) {
             if (!this.placeholderApiWarningLogged) {
                this.placeholderApiWarningLogged = true;
                this.getLogger().warning("PlaceholderAPI konnte einen Text nicht auswerten: " + exception.getMessage());
             }
 
-            return text;
+            return resolved;
          }
       } else {
-         return text == null ? "" : text;
+         return resolved;
       }
    }
 
@@ -1280,33 +1517,66 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
    }
 
-   @EventHandler(priority = EventPriority.HIGHEST)
-   public void onPlayerLogin(PlayerLoginEvent event) {
-      if (event.getResult() == Result.KICK_FULL) {
-         if (this.hasSystemPermission(event.getPlayer(), "system.playerlimitbreak.admin")) {
-            event.allow();
-            this.getLogger().info(() -> "Admin-Playerlimit-Bypass für " + event.getPlayer().getName() + " erlaubt.");
-         } else if (this.hasSystemPermission(event.getPlayer(), this.bypassPermission)) {
-            GreenAttackSystemPlugin.LoadStatus status = this.inspectLoad();
-            if (status.allowed()) {
-               event.allow();
-               this.getLogger().info(() -> "Playerlimit-Bypass für " + event.getPlayer().getName() + " erlaubt (" + status.summary() + ").");
-            } else {
-               String prefix = this.getConfig().getString("messages.prefix", "&2GreenAttack-Plugin &8» &7");
-               String message = prefix
-                  + this.getConfig().getString("messages.overloaded", "&cDer Server ist derzeit stark ausgelastet. Bitte versuche es später erneut.");
-               message = ChatColor.translateAlternateColorCodes('&', message);
-               event.disallow(Result.KICK_OTHER, message);
-               this.getLogger()
-                  .warning(() -> "Playerlimit-Bypass für " + event.getPlayer().getName() + " wegen hoher Auslastung abgelehnt (" + status.summary() + ").");
+   private boolean hasOfflineBypassPermission(UUID uuid, String permission) {
+      if (uuid == null || permission == null || permission.isBlank()) {
+         return false;
+      }
+      if (this.getServer().getPluginManager().isPluginEnabled("LuckPerms")) {
+         try {
+            Class<?> provider = Class.forName("net.luckperms.api.LuckPermsProvider");
+            Object lp = provider.getMethod("get").invoke(null);
+            Object userManager = lp.getClass().getMethod("getUserManager").invoke(lp);
+            Object user = userManager.getClass().getMethod("getUser", UUID.class).invoke(userManager, uuid);
+            if (user != null) {
+               Object cachedData = user.getClass().getMethod("getCachedData").invoke(user);
+               Object permData = cachedData.getClass().getMethod("getPermissionData").invoke(cachedData);
+               Object tristate = permData.getClass().getMethod("checkPermission", String.class).invoke(permData, permission);
+               return Boolean.TRUE.equals(tristate.getClass().getMethod("asBoolean").invoke(tristate));
             }
+         } catch (Throwable ignored) {
+         }
+      }
+      if (permission.equalsIgnoreCase(ADMIN_BYPASS_PERMISSION)) {
+         return this.getServer().getOfflinePlayer(uuid).isOp();
+      }
+      return false;
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST)
+   public void onServerFullCheck(PlayerServerFullCheckEvent event) {
+      if (event.isAllowed()) {
+         return;
+      }
+      PlayerProfile profile = event.getPlayerProfile();
+      UUID uuid = profile.getId();
+      String playerName = profile.getName() == null ? String.valueOf(uuid) : profile.getName();
+      if (this.hasOfflineBypassPermission(uuid, ADMIN_BYPASS_PERMISSION)) {
+         event.allow(true);
+         this.getLogger().info(() -> "Admin-Playerlimit-Bypass für " + playerName + " erlaubt.");
+      } else if (this.hasOfflineBypassPermission(uuid, this.bypassPermission)) {
+         GreenAttackSystemPlugin.LoadStatus status = this.inspectLoad();
+         if (status.allowed()) {
+            event.allow(true);
+            this.getLogger().info(() -> "Playerlimit-Bypass für " + playerName + " erlaubt (" + status.summary() + ").");
+         } else {
+            String prefix = this.getConfig().getString("messages.prefix", "&2GreenAttack-Plugin &8» &7");
+            String message = prefix
+               + this.getConfig().getString("messages.overloaded", "&cDer Server ist derzeit stark ausgelastet. Bitte versuche es später erneut.");
+            event.deny(LegacyComponentSerializer.legacyAmpersand().deserialize(message));
+            this.getLogger()
+               .warning(() -> "Playerlimit-Bypass für " + playerName + " wegen hoher Auslastung abgelehnt (" + status.summary() + ").");
          }
       }
    }
 
    @EventHandler(priority = EventPriority.MONITOR)
    public void refreshCommandsAfterPlayerJoin(PlayerJoinEvent event) {
-      this.getServer().getScheduler().runTask(this, event.getPlayer()::updateCommands);
+      Player player = event.getPlayer();
+      this.getServer().getScheduler().runTask(this, () -> {
+         if (player.isOnline()) {
+            player.updateCommands();
+         }
+      });
    }
 
    @EventHandler(priority = EventPriority.HIGHEST)
@@ -1323,11 +1593,20 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
    }
 
+   @EventHandler(priority = EventPriority.HIGHEST)
+   public void suppressDeathMessage(org.bukkit.event.entity.PlayerDeathEvent event) {
+      if (this.getConfig().getBoolean("chat.suppress-death-messages", true)) {
+         event.deathMessage(null);
+         event.setDeathMessage(null);
+      }
+   }
+
    private GreenAttackSystemPlugin.LoadStatus inspectLoad() {
       double maxCpu = this.getConfig().getDouble("limits.max-cpu-percent", 85.0) / 100.0;
       double maxJvmMemory = this.getConfig().getDouble("limits.max-jvm-memory-percent", 90.0) / 100.0;
       double maxSystemMemory = this.getConfig().getDouble("limits.max-system-memory-percent", 92.0) / 100.0;
-      double cpu = this.operatingSystem == null ? -1.0 : this.operatingSystem.getCpuLoad();
+      double rawCpu = this.operatingSystem == null ? -1.0 : this.operatingSystem.getCpuLoad();
+      double cpu = Double.isFinite(rawCpu) && rawCpu >= 0.0 ? rawCpu : -1.0;
       Runtime runtime = Runtime.getRuntime();
       double jvmMemory = (double)(runtime.totalMemory() - runtime.freeMemory()) / runtime.maxMemory();
       double systemMemory = -1.0;

@@ -1,6 +1,6 @@
 # GreenAttack-System
 
-**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC, Bukkit und Spigot** (nicht für Velocity, Forge, Fabric oder Bedrock). Es bündelt **31 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System und Clans über Economy, den 10-Kategorien-SMP-Markt, Aktionshaus, Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
+**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC, Bukkit und Spigot** (nicht für Velocity, Forge, Fabric oder Bedrock). Es bündelt **32 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), Echtzeit & Echtwetter (`features/realtime/`) und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
 - **Kompatibilität**: PaperMC / Bukkit / Spigot **1.21.11 bis 26.3** (gebaut mit Paper-API `1.21.11` und **Java 21**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
@@ -12,16 +12,17 @@
 ## Inhaltsverzeichnis
 
 1. [Installation & Grundkonfiguration (`config.yml`)](#installation--grundkonfiguration-configyml)
-2. [Alle 31 Feature-Module im Überblick](#alle-31-feature-module-im-überblick)
+2. [Alle 32 Feature-Module im Überblick](#alle-32-feature-module-im-überblick)
    - [Chunk-Claims & Gebietsschutz](#1-chunk-claims--gebietsschutz-featureschunks)
    - [Persönliches `/pvp`-System & `%pvp%` für TAB](#2-persönliches-pvp-system--pvp-für-tab-featurespvp)
    - [1v1-Duel-System & flache Duel-Arena-Welt](#3-1v1-duel-system--flache-duel-arena-welt-featuresduel)
-   - [Clan-System & Clan-Settings-GUI](#4-clan-system--clan-settings-gui-featuresclans)
-   - [Economy, 10-Kategorien-SMP-Markt, Verkaufsmenü, Aktionshaus, Kristalle & Ränge](#5-economy-10-kategorien-smp-markt-verkaufsmenü-aktionshaus-kristalle--ränge)
-   - [Teleport, Homes, Spawn & Random-Teleport (RTP)](#6-teleport-homes-spawn--random-teleport-rtp)
-   - [Spieler- & Komfort-Funktionen](#7-spieler--komfort-funktionen)
-   - [Administration, Moderation, Performance & eigene Befehle](#8-administration-moderation-performance--eigene-befehle)
-   - [MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)](#9-mysql-player-bridge--datenbank-ausfallsicherheit-resilientjdbc)
+   - [Echtzeit, Echtwetter & natives Bett-Menü](#4-echtzeit-echtwetter--natives-bett-menü-featuresrealtime)
+   - [Clan-System & Clan-Settings-GUI](#5-clan-system--clan-settings-gui-featuresclans)
+   - [Economy, 8-Kategorien-SMP-Markt, Verkaufsmenü, Auktionshaus & Orders, Kristalle & Ränge](#6-economy-8-kategorien-smp-markt-verkaufsmenü-aktionshaus--orders-kristalle--ränge)
+   - [Teleport, Homes, Spawn & Random-Teleport (RTP)](#7-teleport-homes-spawn--random-teleport-rtp)
+   - [Spieler- & Komfort-Funktionen](#8-spieler--komfort-funktionen)
+   - [Administration, Moderation, Performance & eigene Befehle](#9-administration-moderation-performance--eigene-befehle)
+   - [MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)](#10-mysql-player-bridge--datenbank-ausfallsicherheit-resilientjdbc)
 3. [Vollständige Befehls- & Berechtigungsübersicht](#vollständige-befehls--berechtigungsübersicht)
 4. [Platzhalter (TAB & PlaceholderAPI)](#platzhalter-tab--placeholderapi)
 5. [Selbst bauen & entwickeln](#selbst-bauen--entwickeln)
@@ -31,7 +32,7 @@
 ## Installation & Grundkonfiguration (`config.yml`)
 
 1. Lade die aktuelle `GreenAttack-System-<Version>.jar` aus den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases) herunter und lege sie in den `plugins/`-Ordner deines Paper-Servers (Java 21+ erforderlich).
-2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 30 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
+2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 32 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
 3. Jedes Feature lässt sich in seiner eigenen `config.yml` über `enabled: true` / `enabled: false` einzeln ein- oder ausschalten. Deaktivierte Features schalten automatisch auch ihre Befehle und Berechtigungen ab.
 4. Änderungen an der Haupt- oder Feature-Konfiguration können im laufenden Betrieb über **`/greenattack reload`** neu geladen werden.
 
@@ -42,7 +43,7 @@
 | **Globaler Prefix** | `messages.prefix` | Zentraler Prefix (`{plugin_prefix}`) für das gesamte Plugin und alle Feature-Module (unterstützt `&`-Farbcodes). |
 | **Economy** | `economy.*` | Aktiviert die integrierte GreenAttack-Economy (`features/economy/balances.yml`), registriert sie automatisch bei **Vault** und regelt Startguthaben, Min-/Max-Grenzen, Währungssymbol, Nachkommastellen sowie den optionalen Import aus Essentials-Userdata. |
 | **PlaceholderAPI** | `placeholderapi.enabled` | Steuert die Registrierung der Economy-, Kristall- und Clan-Platzhalter in PlaceholderAPI. |
-| **Chat-Filter** | `chat.suppress-join-leave-messages`, `chat.advancement-announcements` | Unterdrückt auf Wunsch Standard-Join-/Leave-Meldungen sowie Fortschritts-Chatmeldungen. |
+| **Chat-Filter** | `chat.suppress-join-leave-messages`, `chat.suppress-death-messages`, `chat.advancement-announcements` | Unterdrückt auf Wunsch Standard-Join-/Leave-Meldungen, Vanilla-SMP-Todesmeldungen sowie Fortschritts-Chatmeldungen. |
 | **Voller-Server-Bypass** | `permission.node`, `limits.*` | Erlaubt Spielern mit `system.playerlimitbreak` das Betreten eines vollen Servers, solange CPU-, JVM-RAM- und System-RAM-Auslastung unter den konfigurierten Grenzwerten liegen (`system.playerlimitbreak.admin` umgeht auch die Auslastungsgrenzen). |
 | **Spielerlimit (Slots)** | `slots.max-players` | Überschreibt das Spielerlimit dieses Paper-Backends (`-1` = Wert aus `server.properties`), live änderbar via `/slots <Anzahl>` oder `/greenattack slots <Anzahl>`. |
 | **End-Zugang** | `end: true\|false` | Sperrt bei `false` den Zugang zum End für alle Spieler ohne OP-Rechte. |
@@ -50,7 +51,7 @@
 
 ---
 
-## Alle 31 Feature-Module im Überblick
+## Alle 32 Feature-Module im Überblick
 
 ### 1. Chunk-Claims & Gebietsschutz (`features/chunks/`)
 - **Spieler- & Clan-Claims sauber getrennt**: Einzelspieler-Chunks liegen in `features/chunks/chunks.yml`, Clan-Chunks und Clan-Chunk-Settings getrennt in `features/clans/chunks.yml`. Werden Einträge entfernt oder Clans aufgelöst, bereinigt das Plugin betroffene Chunks automatisch in **Overworld, Nether und End**.
@@ -74,18 +75,25 @@
     Aus:
       Text: "&c&lPVP aus"
       Keep-Inventory: true
+    Duel:
+      Text: "&e&lIm Duel"
   ```
 - **Schutz & stilles Keep-Inventory**: Ist PvP aus (`PVP.Aus`), sind Nahkampf, Projektile, schädliche Tränke und Angel-PvP blockiert und **ausschließlich für diesen Spieler bleibt Keep-Inventory im Hintergrund aktiv** (ohne Zusatzmeldung im Chat). Bei `PVP.An` gelten die normalen Weltregeln.
-- **TAB-Placeholder `%pvp%`**: Registriert bei installiertem **TAB-Plugin** ausschließlich **`%pvp%`** direkt nativ in TAB (inkl. automatischer Neu-Registrierung bei `/tab reload`).
+- **TAB-Placeholder `%pvp%`**: Registriert bei installiertem **TAB-Plugin** ausschließlich **`%pvp%`** direkt nativ in TAB (inkl. automatischer Neu-Registrierung bei `/tab reload` und automatischer Anzeige von `PVP.Duel.Text` während eines aktiven Duels).
 
 ### 3. 1v1-Duel-System & flache Duel-Arena-Welt (`features/duel/`)
 - **Herausforderung per GUI (`/duel <Spieler>`)**: Öffnet ein Auswahlmenü mit zwei Modi — die Einladung enthält klickbare **`[Annehmen]`** / **`[Ablehnen]`**-Buttons (`/duel accept`, `/duel deny`, Aufgeben via `/duel leave`).
   - **Standard-Modus (Eigene Items, `Keep-Inventory: AUS`)**: Beide kämpfen mit ihrer aktuell gefarmten Ausrüstung. Der Verlierer verliert seine Items; der Gewinner hat standardmäßig 5 Sekunden Zeit zum Einsammeln, bevor er zurückteleportiert wird.
-  - **Kit-Modus (Server-Kits)**: Admins speichern beliebig viele benannte Kits (Inventar inkl. Rüstung & Off-Hand) per **`/dueladmin setkit <Kitname>`** (`system.duel.admin.setkit`) und löschen sie per **`/dueladmin delkit <Kitname>`** (`system.duel.admin.delkit`). Bei mehreren Kits öffnet `/duel` direkt ein Kit-Auswahlmenü. Vor dem Duel wird das eigene Inventar beider Spieler absturzsicher gesichert (`features/duel/backups/`) und nach dem Duel vollständig wiederhergestellt.
-- **Dedizierte flache Duel-Welt (`duel_arena`)**: Automatisch erzeugte flache Welt ohne Strukturen, **ohne Kreaturen**, **immer Tag** (Mittag) und **ohne Regen**, mit isolierten Arena-Plattformen für beliebig viele gleichzeitige Duels.
-- **Faire Kampfregeln**: Überspringt während eines aktiven Duels das persönliche `/pvp` sowie Clan-`PvP Member`, blockiert Item-Drops (`Q`) und Flucht-Befehle, erlaubt aber uneingeschränkt Interaktionen, Wurf-/Verweiltränke, Essen, Bögen, Schilde und Enderperlen innerhalb der Arena.
+  - **Kit-Modus (Server-Kits in `kits.yml` oder MySQL/MariaDB)**: Admins speichern beliebig viele benannte Kits (Inventar inkl. Rüstung & Off-Hand) per **`/dueladmin setkit <Kitname>`** (`system.duel.admin.setkit`) und löschen sie per **`/dueladmin delkit <Kitname>`** (`system.duel.admin.delkit`). Mit **`/dueladmin import [replace]`** und **`/dueladmin export`** (bzw. `/dueladmin migrate <yml-to-db|db-to-yml>`) lassen sich Kits jederzeit zwischen `features/duel/kits.yml` und MySQL/MariaDB übertragen. Vor dem Duel wird das Inventar absturzsicher gesichert (`features/duel/backups/`) und nach dem Duel vollständig wiederhergestellt.
+- **Duel-Spectator-Modus (`/duel watch` & `/duel unwatch`)**: Spieler mit `system.duel.watch` können laufenden Duellen per `/duel watch <Spieler1-vs-Spieler2>` direkt im Arena-Zentrum im Spectator-Modus zuschauen und mit `/duel unwatch` sicher zurückkehren.
+- **Dedizierte flache Duel-Welt (`duel_arena`) & saubere Ergebnis-Meldung**: Automatisch erzeugte flache Welt ohne Strukturen, **ohne Kreaturen**, **immer Tag** und **ohne Regen**. Nach dem Duel wird ein eigenes Ergebnis (`<Sieger> hat das Duell gewonnen • <Verlierer> hat das Duell verloren.`) ohne Waffennamen und ohne Vanilla-Todesmeldung angezeigt.
 
-### 4. Clan-System & Clan-Settings-GUI (`features/clans/`)
+### 4. Echtzeit, Echtwetter & natives Bett-Menü (`features/realtime/`)
+- **Echtzeit-Tag-/Nacht-Zyklus rein per Config**: Synchronisiert Sonne, Mond und Tageszeit automatisch mit der echten Uhrzeit (Standard: **Deutschland / `Europe/Berlin`** inkl. Sommer-/Winterzeit). Andere Zeitzonen (z. B. `America/New_York`, `America/Los_Angeles`) sind einfach in `features/realtime/config.yml` konfigurierbar; über `player-timezones` lassen sich einzelnen Spielern zusätzlich eigene lokale Zeitzonen am Himmel zuweisen.
+- **Echtwetter ohne API-Key**: Ruft asynchron über Open-Meteo das echte Wetter (**Klar**, **Regen**, **Gewitter**) für Deutschland oder jeden beliebigen Ort/Koordinaten ab (`duel_arena` bleibt ausgeschlossen).
+- **Natives Bett-Menü im ESC-Look (ohne Resourcepack)**: Legt sich ein Spieler nachts schlafen, öffnet die native Paper-Dialog-API das Auswahlmenü **„Nur schlafen?“** (legt den Spieler sauber ins Bett und hält ihn über `playersSleepingPercentage = 101` liegen, ohne die Echtzeit-Nacht zu überspringen) oder **„Offline gehen?“** (trennt über `BungeeCord` → `KickPlayer` vollständig vom gesamten Proxy-Netzwerk, mit Fallback für Standalone-Server).
+
+### 5. Clan-System & Clan-Settings-GUI (`features/clans/`)
 - **Vollständige Clan-Verwaltung (`/clan`)**: Übersichtliches Menü für Mitglieder, eigene Rollen & Rechte, Einladungen, Name/Tag, Clan-Chat (`@clan <Nachricht>` direkt im normalen Chat), Clan-Homes, Clan-Chunks und Clan-Tresor.
 - **Clan-Settings-GUI (`/clan` → `Settings` oder `/clanadmin settings <Clan>`)**:
   - Zwei schaltbare Einstellungen mit Beschreibungs-Buch (`BOOK`) oben und Farbstoff darunter (`Grau` = `AUS / Geschützt` / `Lime` = `AN / Erlaubt`): **`PvP Member`** und **`Explosion`**.
@@ -95,24 +103,26 @@
 - **Clan-Tresor (`/clan tresor [Seite]`)**: Mehrseitiges gemeinsames Clan-Lager mit MySQL-Lease-Schutz gegen Duplizierung bei mehreren Servern.
 - **Lokal oder MySQL/MariaDB**: Speichert standardmäßig lokal in `features/clans/clans.yml` oder bei aktivierter Datenbank serverübergreifend über das gesamte Netzwerk.
 
-### 5. Economy, 10-Kategorien-SMP-Markt, Verkaufsmenü, Aktionshaus, Kristalle & Ränge
+### 6. Economy, 8-Kategorien-SMP-Markt, Verkaufsmenü, Auktionshaus & Orders, Kristalle & Ränge
 - **GreenAttack-Economy (`features/economy/`)**:
   - Unterstützt Kurzschreibweisen wie `1k`, `2.5m` und `3b` in `/pay` und `/eco`, Zahlungsprotokolle via `/payinfo` sowie vollständige **Vault**-Integration.
   - **Verlustfreie Speicherung**: Atomares Schreiben mit `fsync`, rollierendem Backup (`balances.yml.bak`), automatischer Wiederherstellung bei beschädigter/leerer Datei und Shutdown-Flush beim `/stop`. Guthaben werden niemals still zurückgesetzt (nur explizit über `/eco reset`).
   - **Netzwerkweiter `/baltop`-Abgleich**: Bei aktivierter `MySqlPlayerBridge` synchronisiert `/baltop` (sowie Vault & PlaceholderAPI) alle Kontostände direkt in beide Richtungen mit MySQL (`<tableBase>_money` + `mpb_player_index`) und den lokal eingeloggten Spielern.
-- **Verkaufsmenü (`features/sell/`)**: `/sell` öffnet eine Verkaufs-GUI mit konfigurierbaren Item-Preisen (`default-price` + Materialliste) und optionalem Preis-Multiplikator.
-- **Dynamischer 10-Kategorien-SMP-Markt (`features/market/`)**: `/market` (`/markt`) bietet über **230 realistisch bepreiste SMP-Items** in 10 übersichtlichen Kategorien (*Erze & Mineralien*, *Baublöcke & Steine*, *Holz & Natur*, *Farming & Nahrung*, *Mob-Drops & Kampf*, *Nether*, *End*, *Redstone & Technik*, *Brauen & Verzaubern*, *Besonderes & Rares*), Volltextsuche per Amboss, arbitragesicherer Angebot-/Nachfrage-Preisberechnung sowie `/markt reload` und `/markt reset [Kategorie]`.
-- **Aktionshaus (`features/aktionshaus/`)**: `/aktionshaus` (`/ah`) für Spieler-zu-Spieler-Handel inkl. Suche, Verkaufen, eigenen Angeboten, Abbrechen und Admin-Verwaltung.
+- **Verkaufsmenü (`features/sell/`)**: `/sell` öffnet eine Verkaufs-GUI mit direkter Live-Preissynchronisation und Lagerbestands-Update zum dynamischen `/markt` (inkl. Fallback auf konfigurierbare Item-Preise).
+- **Dynamischer 8-Kategorien-SMP-Markt (`features/market/`)**: `/market` (`/markt`) bietet eine zweistufige Adventure-PvP-SMP-GUI mit 8 reinen Rohstoff-Kategorien im 4×7-Raster, Volltextsuche per Amboss, arbitragesicherer Angebot-/Nachfrage-Preisberechnung sowie `/markt reload` und `/markt reset [Kategorie]`.
+- **Auktionshaus & Orders (`features/aktionshaus/`)**:
+  - **`/ah` (`/aktionshaus`, `/auktionshaus`)**: 6-Reihen-GUI mit Sortierung, Kategorien, Suche (`/ah search`), Direktverkauf aus der Hand (`/ah sell <Preis>`), Kaufbestätigung, *Meine Angebote* (`/ah mine`) und *Abholfach* (`/ah claim` inkl. „Alles nehmen“ & 2-Klick-Auswurf mit 60s-Owner-Schutz).
+  - **`/order` (`/orders`, `/bestellung`)**: Kaufgesuche mit Geld-Reservierung (`/order create <Item|hand> <Menge> <Stückpreis>`), direkter Lieferung aus Inventar **und Shulkerkisten**, *Meine Orders* (`/order mine`) und Admin-Moderation per Shift-Rechtsklick.
 - **Kristall-Währung (`features/kristall/`)**: Zweite Währung für besondere Shops/Ränge, verwaltbar über `/ka`, `/kristall` oder `/kristalle` (`give|set|take|reset`, inkl. Offline-Spieler-Tab-Completion).
 - **Rangmarkt (`features/rank/`)**: `/rank` (`/ränge`) öffnet ein frei konfigurierbares Menü zum Kaufen von Server-Rängen gegen Kristalle (z. B. mit LuckPerms-Befehlen).
 
-### 6. Teleport, Homes, Spawn & Random-Teleport (RTP)
+### 7. Teleport, Homes, Spawn & Random-Teleport (RTP)
 - **Teleport- & TPA-System (`features/teleportsystem/`)**: `/tpa`, `/tpaaccept`, `/tpacancel`, `/tpaauto`, `/tpahere`, `/tp`, `/tphere` und `/tpalookup` — inkl. klickbarer Annehmen-/Ablehnen-Buttons im Chat und optionaler MySQL/MariaDB-Anbindung für serverübergreifende Teleports.
 - **Home-System (`features/home/`)**: `/home`, `/sethome`, `/delhome`, `/renamehome` und `/homeadmin` — mit flexiblen Home-Limits über `system.home.1` bis `system.home.100` und optionaler MySQL-Synchronisation zwischen Servern.
 - **Spawn & Hauptwelt (`features/spawn/`)**: `/spawn [Spieler]` und `/setspawn [Gruppe|Spieler]` unterstützen Standard-Spawn, nach LuckPerms-Gruppen priorisierte Spawns sowie spielerspezifische Spawns. Mit `/haupt-world` lässt sich die Hauptwelt für den nächsten Serverstart festlegen.
 - **Random-Teleport (`features/rtp/`)**: `/rtp` teleportiert nach einem 3-Sekunden-Countdown (Umschauen erlaubt, Bewegung/WASD bricht ab) an einen sicheren Ort in der aktuellen Welt — in der **Overworld** bevorzugt an der Oberfläche (~88 %) und gelegentlich in sicheren Höhlen (~12 %), im **Nether** strikt unterhalb der Bedrock-Decke und oberhalb des Boden-Bedrocks.
 
-### 7. Spieler- & Komfort-Funktionen
+### 8. Spieler- & Komfort-Funktionen
 - **Mobile Endertruhe (`features/enderchest/`)**: `/ec` öffnet jederzeit die eigene Endertruhe.
 - **Private Nachrichten (`features/msg/`)**: `/msg` (`/tell`, `/w`, `/whisper`), `/r` (`/reply`) und `/msglogs [Seite]` inkl. optionaler zentraler MySQL/MariaDB-Protokollierung.
 - **Netzwerkweite Spielzeit (`features/playtime/`)**: `/playtime` (`/pt`) erfasst aktive Spielzeit und AFK-Zeit (`afk-timeout-seconds`), unterstützt Zeitzonen (`Europe/Berlin`) und synchronisiert Spielzeiten optional über MySQL/MariaDB.
@@ -122,7 +132,7 @@
 - **Item-Signatur (`features/isign/`)**: `/isign [Spieler]` versieht das gehaltene Item mit einer Signatur.
 - **VeinMiner (`features/veinminer/`)**: Spieler-Befehl **`/veinminer`** (`system.veinminer`) schaltet Kettenabbau (Erze inkl. Deepslate-Paare sowie Holz-Logs/Stämme bis `max-blocks-per-click`, Standard `128`) direkt für das **aktuell gehaltene Werkzeug** (Axt oder Spitzhacke) ein und mit demselben Befehl wieder aus — deutlich erkennbar über eine konfigurierbare **Lore-Markierung** (`&a✦ VeinMiner &7(Aktiv)`). Löst beim Abbauen keine Fehlalarme im AntiCheat aus, während AntiCheat weiterhin normal aktiv bleibt (Sneaken baut weiterhin einzelne Blöcke ab).
 
-### 8. Administration, Moderation, Performance & eigene Befehle
+### 9. Administration, Moderation, Performance & eigene Befehle
 - **Server-Verwaltung (`features/admin/`)**: `/greenattack reload`, `/greenattack slots <Anzahl>` und `/slots <Anzahl>`.
 - **Inventar- & Endertruhen-Inspektion (`features/inventory/`)**: `/invsee` (`/inv`) und `/ecsee` mit getrennten Lese- und Bearbeitungsrechten (`system.invsee.modify` / `system.ecsee.modify`).
 - **Fliegen & Spielmodus (`features/fly/`, `features/gamemode/`)**: `/fly [Spieler]` (mit `blocked-worlds`-Liste) sowie `/gamemode` (`/gm`, `/gms`, `/gmc`, `/gma`, `/gmsp`, `/gm0`–`/gm3`) mit einzeln vergebbaren Rechten pro Modus.
@@ -131,7 +141,7 @@
 - **AntiCheat-Alerts (`features/anticheat/`)**: Prüft verdächtige horizontale Bewegungsschritte sowie Erz-Abbau ohne Sichtlinie und benachrichtigt Teammitglieder mit `system.anticheat.alerts`.
 - **Eigene Befehle (`features/create-cmds/`)**: `/customcmd <list|reload|create|delete>` registriert komplett eigene Spielbefehle mit Aliasen, Berechtigungen und Aktionen direkt aus `features/create-cmds/config.yml`.
 
-### 9. MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)
+### 10. MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)
 - **MySQL Player Bridge (`features/mysqlplayerbridge/`)**: Synchronisiert Spielerdaten (Inventar, Endertruhe, Rüstung, Erfahrung, Leben, Trankeffekte, Economy-Guthaben u. a.) nahtlos über mehrere Paper-Server hinweg — inkl. Lock-Schutz (`LOCK_PREFIX`) und konfigurierbarem `kickPlayerOnSyncFail`.
 - **`ResilientJdbc` für alle 7 MySQL-/MariaDB-Module** (`Clans`, `Codes`, `Home`, `Msg`, `MySqlPlayerBridge`, `Playtime`, `Teleport`):
   - Speichert automatisch die zuletzt aufgelöste IP jedes Datenbank-Hosts und schaltet bei kurzzeitigen DNS-Störungen (z. B. `Temporary failure in name resolution`) verzögerungsfrei auf die zwischengespeicherte IP um.
@@ -158,8 +168,8 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/chunk info` & `/chunk help` | `claim.info`, `claim.help` | Zeigt Chunk-Informationen bzw. die Befehlshilfe. |
 | `/chunkadmin <unclaim\|settings\|tp\|ban\|entban>` | `claim.admin` (`claim.admin.unclaim`, `claim.admin.settings.title`, `claim.admin.bypass`, `claim.admin.ban`, `claim.admin.trust`) | Administrative Verwaltung fremder Chunks (ohne `/chunkadmin claim`). |
 | `/pvp [an\|aus]` & `/pvp <Spieler> [an\|aus]` | `system.pvp`, `system.pvp.admin` | Schaltet das persönliche PvP um (mit stillem individuellem Keep-Inventory bei PvP aus). |
-| `/duel <Spieler \| accept \| deny \| leave>` | `system.duel` | Fordert Spieler per Modus-GUI (`Standard` / `Kit`) zu einem 1v1-Duel in der flachen Duel-Welt heraus (überspringt `/pvp`). |
-| `/dueladmin <setkit <Kitname> \| delkit <Kitname> \| reload>` | `system.duel.admin`, `system.duel.admin.setkit`, `system.duel.admin.delkit` | Speichert Inventar, Rüstung & Off-Hand als benanntes Duel-Kit, löscht ein Kit oder lädt die Duel-Konfiguration neu. |
+| `/duel <Spieler \| accept \| deny \| leave \| watch \| unwatch>` | `system.duel`, `system.duel.watch` | Fordert Spieler per Modus-GUI (`Standard` / `Kit`) zu einem 1v1-Duel heraus oder schaut Duellen im Spectator-Modus zu. |
+| `/dueladmin <setkit <Kitname> \| delkit <Kitname> \| import [replace] \| export \| migrate <yml-to-db\|db-to-yml> \| reload>` | `system.duel.admin`, `system.duel.admin.setkit`, `system.duel.admin.delkit` | Verwaltet benannte Duel-Kits, importiert/exportiert Kits zwischen `kits.yml` & Datenbank und lädt die Duel-Konfiguration neu. |
 
 ### Clans
 
@@ -179,7 +189,8 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/eco <give\|take\|set\|reset\|balance> <Spieler> [Betrag]` | `system.eco` | Administrative Guthaben-Verwaltung. |
 | `/sell` | `system.sell` | Öffnet das Item-Verkaufsmenü. |
 | `/market [reload\|reset [Kategorie]]` (`/markt`) | `system.market.use`, `system.market.admin` | Öffnet den dynamischen Kategorien-Markt oder verwaltet dessen Lagerbestand. |
-| `/aktionshaus [suche\|verkaufen\|meine\|abbrechen\|admin\|reload]` (`/ah`) | `system.aktionshaus.use`, `system.aktionshaus.admin` | Öffnet und verwaltet das Aktionshaus. |
+| `/ah [sell <Preis> \| mine \| claim \| search <Text> \| reload]` (`/aktionshaus`, `/auktionshaus`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet das Auktionshaus, stellt Items aus der Hand ein und verwaltet Angebote & Abholfach. |
+| `/order [create <Item\|hand> <Menge> <Stückpreis> \| mine \| claim \| search <Text>]` (`/orders`, `/bestellung`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet und erstellt Kaufgesuche (Orders) inkl. Lieferung aus Inventar & Shulkerkisten. |
 | `/ka`, `/kristall`, `/kristalle <give\|set\|take\|reset> <Spieler> [Menge]` | `system.kristall.admin` (Legacy: `kristallsystem.admin`) | Verwaltet Kristall-Guthaben. |
 | `/rank [reload]` (`/ränge`) | `system.rank.use`, `system.rank` | Öffnet den Kristall-Rangmarkt bzw. lädt dessen Konfiguration neu. |
 
@@ -253,4 +264,4 @@ Voraussetzung ist ein installiertes **JDK 21** (oder neuer). Im Projektverzeichn
 .\gradlew.bat clean test build --no-daemon
 ```
 
-Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-4.7.jar`.
+Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.2.jar`.

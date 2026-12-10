@@ -41,10 +41,11 @@ placeholderapi:
 
 # ============================================================
 # CHAT-MELDUNGEN
-# Unterdrückt die normalen Paper-Beitritts- und Verlassensmeldungen.
+# Unterdrückt die normalen Paper-Beitritts-, Verlassens- und Todesmeldungen im SMP.
 # ============================================================
 chat:
   suppress-join-leave-messages: true
+  suppress-death-messages: true
   advancement-announcements: false
 
 # ============================================================
@@ -70,14 +71,24 @@ slots:
   max-players: -1
 
 # ============================================================
+# END-ZUGANG
+# true  = alle Spieler dürfen das End betreten.
+# false = nur Spieler mit OP-Rechten dürfen das End betreten.
+# Nach einer Änderung: /greenattack reload
+# ============================================================
+end: true
+
+# ============================================================
 # MELDUNGEN
 # &-Farbcodes sind erlaubt, zum Beispiel &a für Grün und &c für Rot.
+# messages.prefix ist der zentrale globale Plugin-Prefix ({plugin_prefix}) für alle Features.
 # ============================================================
 messages:
   prefix: "&2GreenAttack-Plugin &8» &7"
   reload-success: "&aKonfiguration wurde neu geladen."
   slots-updated: "&aSpielerlimit dieses Servers auf &e%slots% &agesetzt."
   overloaded: "&cDer Server ist derzeit stark ausgelastet. Bitte versuche es später erneut."
+  end-disabled: "&cDas End ist derzeit geschlossen."
 
 # ============================================================
 # WEITERE FUNKTIONEN

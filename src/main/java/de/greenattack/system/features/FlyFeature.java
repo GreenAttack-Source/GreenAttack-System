@@ -16,6 +16,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.persistence.PersistentDataType;
 
@@ -30,6 +31,26 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
       super(plugin, "fly");
       this.personalFlightKey = new NamespacedKey(plugin, "personal_fly");
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
+   }
+
+   public void reloadFeature() {
+      this.reload();
+      for (Player player : Bukkit.getOnlinePlayers()) {
+         if (!this.isAllowedGameMode(player.getGameMode())) {
+            continue;
+         }
+         if (!this.isEnabled() || this.isWorldBlocked(player)) {
+            if (player.getPersistentDataContainer().has(this.personalFlightKey, PersistentDataType.BYTE)) {
+               if (player.isFlying()) {
+                  player.setFlying(false);
+                  player.setFallDistance(0.0F);
+               }
+               player.setAllowFlight(false);
+            }
+         } else if (this.isPersonalFlyEnabled(player)) {
+            player.setAllowFlight(true);
+         }
+      }
    }
 
    @Override
@@ -95,21 +116,20 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
 
       if (this.isPersonalFlyEnabled(target)) {
          target.getPersistentDataContainer().remove(this.personalFlightKey);
-         if (this.plugin.isFlyBoosterActive()) {
-            this.sendPath(target, "messages.disabled-booster-active", "&eDein persönliches /fly ist ausgeschaltet; der Fly Booster gewährt aber weiterhin Flug.");
-         } else {
+         if (target.isFlying()) {
             target.setFlying(false);
-            target.setAllowFlight(false);
-            this.sendPath(target, "messages.disabled-fly", "&cFliegen wurde ausgeschaltet.");
+            target.setFallDistance(0.0F);
          }
-         if (otherPlayer) {
+         target.setAllowFlight(false);
+         this.sendPath(target, "messages.disabled-fly", "&cFliegen wurde ausgeschaltet.");
+         if (otherPlayer && !sender.equals(target)) {
             this.send(sender, this.config.getString("messages.disabled-other", "&cFly wurde für &e%player% &causgeschaltet.").replace("%player%", target.getName()));
          }
       } else {
          target.getPersistentDataContainer().set(this.personalFlightKey, PersistentDataType.BYTE, (byte)1);
          target.setAllowFlight(true);
          this.sendPath(target, "messages.enabled-fly", "&aFliegen wurde eingeschaltet.");
-         if (otherPlayer) {
+         if (otherPlayer && !sender.equals(target)) {
             this.send(sender, this.config.getString("messages.enabled-other", "&aFly wurde für &e%player% &aeingeschaltet.").replace("%player%", target.getName()));
          }
       }
@@ -122,19 +142,30 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
 
    @EventHandler(priority = EventPriority.MONITOR)
    public void onPlayerJoin(PlayerJoinEvent event) {
-      this.restoreFlightAfterJoin(event.getPlayer());
+      if (this.isEnabled()) {
+         this.restoreFlightAfterJoin(event.getPlayer());
+      }
+   }
+
+   @EventHandler(priority = EventPriority.MONITOR)
+   public void onPlayerRespawn(PlayerRespawnEvent event) {
+      if (this.isEnabled()) {
+         this.restoreFlightAfterJoin(event.getPlayer());
+      }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onGameModeChange(PlayerGameModeChangeEvent event) {
-      if (this.isAllowedGameMode(event.getNewGameMode())) {
+      if (this.isEnabled() && this.isAllowedGameMode(event.getNewGameMode())) {
          this.restoreFlightAfterJoin(event.getPlayer());
       }
    }
 
    @EventHandler(priority = EventPriority.MONITOR)
    public void onPlayerChangedWorld(PlayerChangedWorldEvent event) {
-      this.restoreFlightAfterJoin(event.getPlayer());
+      if (this.isEnabled()) {
+         this.restoreFlightAfterJoin(event.getPlayer());
+      }
    }
 
    private void restoreFlightAfterJoin(Player player) {
@@ -144,12 +175,13 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
                boolean hadFlight = player.getAllowFlight() || player.isFlying();
                if (player.isFlying()) {
                   player.setFlying(false);
+                  player.setFallDistance(0.0F);
                }
                player.setAllowFlight(false);
                if (hadFlight) {
                   this.sendPath(player, "messages.world-blocked", "&cFliegen ist in dieser Welt deaktiviert.");
                }
-            } else if (this.isPersonalFlyEnabled(player) || this.plugin.isFlyBoosterActive()) {
+            } else if (this.isPersonalFlyEnabled(player)) {
                player.setAllowFlight(true);
             }
          }
@@ -176,7 +208,7 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
 
    @Override
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-      if (args.length != 1 || !this.hasAnyPermission(sender, OTHER_PERMISSION, ADMIN_PERMISSION)) {
+      if (!this.isEnabled() || args.length != 1 || !this.hasAnyPermission(sender, OTHER_PERMISSION, ADMIN_PERMISSION)) {
          return List.of();
       }
       String prefix = args[0].toLowerCase(Locale.ROOT);

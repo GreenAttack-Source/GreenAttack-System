@@ -1,5 +1,4 @@
 # Eigenständige Einstellungen für signierte Items.
-# Dieser Prefix ist absichtlich auch in den anderen Feature-Dateien vorhanden.
 enabled: true
 
 permissions:

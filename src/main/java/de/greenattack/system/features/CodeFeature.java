@@ -54,6 +54,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
    private Storage storage;
    private String storageSignature = "";
    private volatile List<String> knownCodes = List.of();
+   private volatile boolean shuttingDown;
 
    public CodeFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "codes");
@@ -84,9 +85,31 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
       }
    }
 
+   public void reloadFeature() {
+      this.reload();
+      if (ConfigDefaults.merge(this.plugin, this.config, "features/codes/config.yml")) {
+         this.save();
+      }
+      if (this.isEnabled() && !this.shuttingDown) {
+         this.refreshKnownCodes();
+      }
+   }
+
+   public void shutdownFeature() {
+      this.shuttingDown = true;
+      this.worker.shutdown();
+      try {
+         if (!this.worker.awaitTermination(3L, TimeUnit.SECONDS)) {
+            this.worker.shutdownNow();
+         }
+      } catch (InterruptedException interrupted) {
+         Thread.currentThread().interrupt();
+         this.worker.shutdownNow();
+      }
+   }
+
    @Override
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-      this.reload();
       if (!this.isEnabled()) {
          this.sendPath(sender, "messages.disabled", "&cDas Code-System ist derzeit deaktiviert.");
          return true;
@@ -161,16 +184,41 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
                this.send(sender, this.message("messages.unknown-code", "&cDen Code &e%code% &cgibt es nicht.").replace("%code%", result.display));
                break;
             default:
+               if (!player.isOnline()) {
+                  this.rollbackRedemptionAsync(id);
+                  return;
+               }
                for (String reward : result.code.rewardCommands()) {
                   String commandLine = reward.replace("%player%", playerName).replace("%uuid%", id.toString());
-                  if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), commandLine)) {
-                     this.plugin.getLogger().warning("Code-Belohnung fehlgeschlagen (Code " + result.display + ", Spieler " + playerName + "): " + commandLine);
+                  try {
+                     if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), commandLine)) {
+                        this.plugin.getLogger().warning("Code-Belohnung fehlgeschlagen (Code " + result.display + ", Spieler " + playerName + "): " + commandLine);
+                     }
+                  } catch (RuntimeException exception) {
+                     this.plugin.getLogger().log(Level.WARNING, "Code-Belohnung warf Fehler (Code " + result.display + ", Spieler " + playerName + "): " + commandLine, exception);
                   }
                }
                this.send(sender, this.message("messages.redeemed", "&aDu hast den Code &e%code% &aeingelöst!").replace("%code%", result.display));
                break;
          }
       });
+   }
+
+   private void rollbackRedemptionAsync(UUID playerId) {
+      if (this.shuttingDown) {
+         return;
+      }
+      Storage current = this.currentStorage();
+      try {
+         this.worker.execute(() -> {
+            try {
+               current.resetPlayer(playerId.toString());
+            } catch (Exception exception) {
+               this.plugin.getLogger().log(Level.WARNING, "Code-Rollback für getrennten Spieler " + playerId + " fehlgeschlagen", exception);
+            }
+         });
+      } catch (RuntimeException ignored) {
+      }
    }
 
    // ------------------------------------------------------------------ /codecreate
@@ -439,7 +487,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
 
    @Override
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-      if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+      if (!this.isEnabled() || !this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
          return List.of();
       }
 
@@ -460,7 +508,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
             }
          }
       } else if (args.length == 1 && name.equals("codereset")) {
-         result.addAll(OfflinePlayerNames.suggest(args[0]));
+         result.addAll(OfflinePlayerNames.suggest(sender, args[0]));
       }
       return result;
    }
@@ -475,7 +523,11 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
             }
             this.knownCodes = names;
          } catch (Exception exception) {
-            this.plugin.getLogger().log(Level.WARNING, "Code-System: Codes konnten nicht geladen werden", exception);
+            if (ResilientJdbc.isTransientConnectionError(exception)) {
+               this.plugin.getLogger().warning("Code-System: Datenbank vorübergehend nicht erreichbar (" + ResilientJdbc.describeCompact(exception) + ").");
+            } else {
+               this.plugin.getLogger().log(Level.WARNING, "Code-System: Codes konnten nicht geladen werden", exception);
+            }
          }
       });
    }
@@ -493,7 +545,11 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
          try {
             result = task.run(current);
          } catch (Exception exception) {
-            this.plugin.getLogger().log(Level.WARNING, "Code-System: Speicherzugriff fehlgeschlagen", exception);
+            if (ResilientJdbc.isTransientConnectionError(exception)) {
+               this.plugin.getLogger().warning("Code-System: Speicher vorübergehend nicht erreichbar (" + ResilientJdbc.describeCompact(exception) + ").");
+            } else {
+               this.plugin.getLogger().log(Level.WARNING, "Code-System: Speicherzugriff fehlgeschlagen", exception);
+            }
             this.sync(() -> this.sendPath(sender, "messages.db-error", "&cDer Speicher (Datenbank/Datei) ist gerade nicht erreichbar. Bitte melde das einem Admin."));
             return;
          }
@@ -694,7 +750,8 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
                for (String line : Files.readAllLines(this.codesFile.toPath(), StandardCharsets.UTF_8)) {
                   String[] parts = line.split("\t", -1);
                   if (parts.length >= 6 && parts[0].matches(CODE_PATTERN)) {
-                     this.codes.put(parts[0], new CodeRecord(parts[0], parts[1], parts[2], parts[4], parseLong(parts[5]), 0));
+                     String normalizedKey = parts[0].toLowerCase(Locale.ROOT);
+                     this.codes.put(normalizedKey, new CodeRecord(normalizedKey, parts[1], parts[2], parts[4], parseLong(parts[5]), 0));
                   }
                }
             }
@@ -704,7 +761,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
                   if (parts.length >= 5) {
                      try {
                         UUID id = UUID.fromString(parts[0]);
-                        this.redeemed.put(id, new Redemption(id, parts[1], parts[2], parts[3], parseLong(parts[4])));
+                        this.redeemed.put(id, new Redemption(id, parts[1], parts[2].toLowerCase(Locale.ROOT), parts[3], parseLong(parts[4])));
                      } catch (IllegalArgumentException ignored) {
                         // kaputte Zeile überspringen
                      }
@@ -933,7 +990,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
          } catch (ClassNotFoundException exception) {
             throw new SQLException("JDBC-Treiber nicht gefunden: " + this.settings.driverClass, exception);
          }
-         Connection connection = DriverManager.getConnection(this.settings.url, this.settings.user, this.settings.password);
+         Connection connection = ResilientJdbc.getConnection(this.settings.url, this.settings.user, this.settings.password);
          if (!this.tablesReady) {
             try (Statement statement = connection.createStatement()) {
                statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + this.codesTable + " ("

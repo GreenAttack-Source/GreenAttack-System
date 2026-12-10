@@ -10,17 +10,21 @@ import de.greenattack.system.features.ClanModel.HomeData;
 import de.greenattack.system.features.ClanModel.HomeResult;
 import de.greenattack.system.features.ClanModel.JoinMode;
 import de.greenattack.system.features.ClanModel.MemberData;
+import de.greenattack.system.features.ClanModel.PendingHomeTeleport;
 import de.greenattack.system.features.ClanModel.RoleData;
 import de.greenattack.system.features.ClanModel.RoleResult;
 import de.greenattack.system.features.ClanModel.Snapshot;
 import de.greenattack.system.features.ClanStorage.DbSettings;
 import de.greenattack.system.features.ClanStorage.SqlClanStorage;
+import de.greenattack.system.features.ClanStorage.YamlClanStorage;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.LinkedHashSet;
@@ -32,24 +36,40 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
+import org.bukkit.WorldCreator;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryAction;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
 
 /**
@@ -62,9 +82,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    static final String CREATE_PERMISSION = "system.clan.create";
    static final String COLOR_PERMISSION = "system.clan.color";
    static final String DELETE_CONFIRM_BYPASS_PERMISSION = "clan.delete.confirm.bypass";
-   private static final String CONNECT_CHANNEL = "greenattack:home_connect";
+   private static final String VELOCITY_CONNECT_CHANNEL = "BungeeCord";
    private static final int CLAN_SUFFIX_PRIORITY = 0;
    private static final long DELETE_CONFIRM_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(60L);
+   private static final long PENDING_HOME_TP_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(30L);
    private final Map<String, PendingAdminDisband> pendingAdminDisbands = new ConcurrentHashMap<>();
 
    static final Map<String, String> NAMED_COLORS = new java.util.LinkedHashMap<>();
@@ -89,14 +110,19 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       NAMED_COLORS.put("white", "f");
    }
 
+   private static final long TRESOR_LEASE_MS = TimeUnit.SECONDS.toMillis(90L);
+   private static final String PAPER_TRESOR_PREFIX = "PAPER_B64:";
+   private final NamespacedKey tresorNavKey;
    private final ScheduledThreadPoolExecutor worker;
    private final Object storageLock = new Object();
    private final Map<UUID, Invite> invites = new ConcurrentHashMap<>();
-   private final Set<UUID> chatToggled = ConcurrentHashMap.newKeySet();
    private final Map<UUID, Prompt> prompts = new ConcurrentHashMap<>();
    private final Map<UUID, PendingDeleteConfirmation> pendingDeleteConfirmations = new ConcurrentHashMap<>();
    private final Map<UUID, CompletableFuture<Void>> suffixUpdates = new ConcurrentHashMap<>();
    private final Map<UUID, Long> suffixRevisions = new ConcurrentHashMap<>();
+   private final Map<TresorKey, TresorHolder> activeTresors = new ConcurrentHashMap<>();
+   private ScheduledFuture<?> refreshFuture;
+   private volatile boolean shuttingDown;
    private ClanStorage storage;
    private String storageSignature = "";
    private volatile DbSettings dbSettings;
@@ -105,6 +131,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    private volatile String bracketColor = "§7";
    private volatile boolean chatListenerActive;
    private volatile boolean snapshotLoaded;
+   private volatile long lastRefreshTriggerMillis;
    private int refreshFailures;
    private Object placeholderExpansion;
    private ClanMenus menus;
@@ -159,6 +186,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
    public ClanFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "clans");
+      this.tresorNavKey = new NamespacedKey(plugin, "clan_tresor_nav");
       this.worker = new ScheduledThreadPoolExecutor(1, runnable -> {
          Thread thread = new Thread(runnable, "GreenAttack-Clans");
          thread.setDaemon(true);
@@ -170,11 +198,12 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       try {
          boolean configChanged = ConfigDefaults.merge(plugin, this.config, "features/clans/config.yml");
          configChanged |= this.removeLegacyVerificationSettings();
+         configChanged |= this.migrateLegacyColorMessages();
          if (configChanged) {
             this.save();
             plugin.getLogger().info("Clan-System: fehlende Einträge wurden in features/clans/config.yml ergänzt.");
          }
-         for (String name : new String[] {"clan", "clanadmin", "cc"}) {
+         for (String name : new String[] {"clan", "clanadmin"}) {
             PluginCommand command = plugin.getCommand(name);
             if (command == null) {
                plugin.getLogger().warning("Befehl /" + name + " fehlt in der plugin.yml, Clan-System ist unvollständig.");
@@ -186,13 +215,29 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
          this.applyConfig();
          int interval = Math.max(5, this.config.getInt("cache-refresh-seconds", 30));
-         this.worker.scheduleWithFixedDelay(this::refreshTask, 3L, interval, TimeUnit.SECONDS);
+         this.refreshFuture = this.worker.scheduleWithFixedDelay(this::refreshTask, 3L, interval, TimeUnit.SECONDS);
          this.registerListeners();
-         this.registerConnectChannel();
          this.registerPlaceholderExpansion();
       } catch (Throwable throwable) {
          plugin.getLogger().log(Level.SEVERE, "Clan-System konnte nicht vollständig gestartet werden", throwable);
       }
+   }
+
+   public void reloadFeature() {
+      super.reload();
+      if (this.migrateLegacyColorMessages()) {
+         this.save();
+      }
+      this.applyConfig();
+      if (!this.isEnabled()) {
+         for (TresorHolder holder : new ArrayList<>(this.activeTresors.values())) {
+            this.closeClanTresors(holder.clanKey, false);
+         }
+         this.unregisterPlaceholderExpansion();
+      } else if (this.placeholderExpansion == null) {
+         this.registerPlaceholderExpansion();
+      }
+      this.triggerAsyncRefresh(0L);
    }
 
    // ------------------------------------------------------------------ Start / Konfiguration
@@ -219,6 +264,15 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          }
       }
       this.defaults = new Defaults(ownerWeight, memberWeight, memberPermissions);
+   }
+
+   private boolean migrateLegacyColorMessages() {
+      String colorDone = this.config.getString("messages.color-done");
+      if (colorDone != null && (colorDone.contains("%cost% Kristalle") || colorDone.contains("%cost% kristalle"))) {
+         this.config.set("messages.color-done", colorDone.replace("%cost% Kristalle", "%cost%").replace("%cost% kristalle", "%cost%"));
+         return true;
+      }
+      return false;
    }
 
    private boolean removeLegacyVerificationSettings() {
@@ -255,11 +309,21 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
    private ClanStorage currentStorage() {
       DbSettings db = this.dbSettings;
-      if (db == null) {
-         return null;
-      }
       Defaults current = this.defaults;
-      String signature = db.signature() + "|" + current.ownerWeight + "|" + current.memberWeight + "|" + ClanModel.joinPermissions(current.memberPermissions);
+      String defaultsPart = "|" + current.ownerWeight + "|" + current.memberWeight + "|" + ClanModel.joinPermissions(current.memberPermissions);
+      if (db == null) {
+         File localFile = this.featureFile("clans.yml");
+         String signature = "yaml|" + localFile.getAbsolutePath() + defaultsPart;
+         synchronized (this.storageLock) {
+            if (this.storage == null || !signature.equals(this.storageSignature)) {
+               this.storage = new YamlClanStorage(localFile, current);
+               this.storageSignature = signature;
+               this.plugin.getLogger().info("Clan-System läuft lokal (features/clans/clans.yml). Für serverübergreifende Clans database.enabled in features/clans/config.yml aktivieren.");
+            }
+            return this.storage;
+         }
+      }
+      String signature = db.signature() + defaultsPart;
       synchronized (this.storageLock) {
          if (this.storage == null || !signature.equals(this.storageSignature)) {
             this.storage = new SqlClanStorage(db, current);
@@ -277,10 +341,19 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }
       try {
          this.publishSnapshot(current.loadSnapshot());
+         if (this.refreshFailures >= 3) {
+            this.plugin.getLogger().info("Clan-System: Datenbankverbindung wiederhergestellt.");
+         }
          this.refreshFailures = 0;
       } catch (Exception exception) {
          this.refreshFailures++;
-         if (this.refreshFailures == 1 || this.refreshFailures % 20 == 0) {
+         if (ResilientJdbc.isTransientConnectionError(exception)) {
+            if (this.refreshFailures == 3 || this.refreshFailures % 20 == 0) {
+               this.plugin.getLogger().warning(
+                  "Clan-System: Datenbank vorübergehend nicht erreichbar (" + ResilientJdbc.describeCompact(exception) + ") — Zwischenspeicher bleibt aktiv."
+               );
+            }
+         } else if (this.refreshFailures == 1 || this.refreshFailures % 20 == 0) {
             this.plugin.getLogger().log(Level.WARNING, "Clan-System: Daten konnten nicht aus der Datenbank geladen werden", exception);
          }
       }
@@ -290,15 +363,127 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       this.snapshot = updated;
       this.snapshotLoaded = true;
       if (this.plugin.isEnabled()) {
-         Bukkit.getScheduler().runTask(this.plugin, () -> this.syncLuckPermsSuffixes(updated));
+         Bukkit.getScheduler().runTask(this.plugin, () -> {
+            this.syncLuckPermsSuffixes(updated);
+            ClaimFeature claimFeature = this.plugin.getClaimFeature();
+            if (claimFeature != null && this.isEnabled()) {
+               claimFeature.pruneOrphanClanChunks(updated.clans.keySet());
+            }
+         });
       }
+   }
+
+   public String clanKeyOf(UUID playerId) {
+      MemberData member = playerId == null ? null : this.snapshot.members.get(playerId);
+      return member == null ? null : member.clanKey;
+   }
+
+   boolean isClanChunkSettingEnabled(String clanKey, String setting) {
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      return claimFeature != null && claimFeature.isClanSettingEnabled(clanKey, setting);
+   }
+
+   boolean toggleClanChunkSetting(String clanKey, String setting) {
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      return claimFeature != null && claimFeature.toggleClanSetting(clanKey, setting);
+   }
+
+   private void triggerAsyncRefresh(long minIntervalMillis) {
+      if (this.currentStorage() == null) {
+         return;
+      }
+      long now = System.currentTimeMillis();
+      if (now - this.lastRefreshTriggerMillis < minIntervalMillis) {
+         return;
+      }
+      this.lastRefreshTriggerMillis = now;
+      this.worker.execute(this::refreshTask);
+   }
+
+   private String resolveServerId() {
+      String configured = this.config.getString("server-id", "");
+      if (configured != null && !configured.trim().isEmpty()) {
+         return configured.trim();
+      }
+      String dbConfigured = this.config.getString("database.server-id", "");
+      if (dbConfigured != null && !dbConfigured.trim().isEmpty()) {
+         return dbConfigured.trim();
+      }
+      String homeServerId = this.plugin.getHomeDatabaseServerId();
+      return homeServerId == null ? "" : homeServerId.trim();
+   }
+
+   void refreshHomesBefore(Player player, Runnable after) {
+      if (this.currentStorage() == null) {
+         this.finish(after);
+         return;
+      }
+      this.async(player, storage -> {
+         Snapshot fresh = storage.loadSnapshot();
+         this.publishSnapshot(fresh);
+         return fresh;
+      }, fresh -> this.finish(after));
    }
 
    @EventHandler(priority = EventPriority.MONITOR)
    public void onPlayerJoin(PlayerJoinEvent event) {
-      if (this.snapshotLoaded) {
-         this.reconcileLuckPermsSuffix(event.getPlayer().getUniqueId(), this.snapshot);
+      if (!this.isEnabled()) {
+         return;
       }
+      Player player = event.getPlayer();
+      if (this.snapshotLoaded) {
+         if (this.reconcileLuckPermsSuffix(player.getUniqueId(), this.snapshot, false)) {
+            this.save();
+         }
+      }
+      this.triggerAsyncRefresh(1000L);
+      this.checkPendingHomeTeleport(player);
+   }
+
+   @EventHandler
+   public void onPlayerQuit(PlayerQuitEvent event) {
+      UUID id = event.getPlayer().getUniqueId();
+      this.invites.remove(id);
+      this.prompts.remove(id);
+      this.pendingDeleteConfirmations.remove(id);
+      this.pendingAdminDisbands.remove(id.toString());
+   }
+
+   private void checkPendingHomeTeleport(Player player) {
+      if (this.dbSettings == null || !this.isEnabled()) {
+         return;
+      }
+      final ClanStorage current = this.currentStorage();
+      final UUID id = player.getUniqueId();
+      final String localServer = this.resolveServerId();
+      this.worker.execute(() -> {
+         try {
+            PendingHomeTeleport pending = current.consumePendingTeleport(id, localServer);
+            if (pending == null) {
+               return;
+            }
+            Snapshot fresh = current.loadSnapshot();
+            this.publishSnapshot(fresh);
+            HomeData home = fresh.home(pending.clanKey(), pending.homeName());
+            if (home == null) {
+               return;
+            }
+            Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+               if (!player.isOnline()) {
+                  return;
+               }
+               this.teleportToLocalHome(player, home);
+            }, 2L);
+         } catch (Exception exception) {
+            if (ResilientJdbc.isTransientConnectionError(exception)) {
+               this.plugin.getLogger().warning(
+                  "Ausstehender Clan-Home-Teleport vorübergehend nicht abrufbar (" + ResilientJdbc.describeCompact(exception) + ")."
+               );
+            } else {
+               this.plugin.getLogger().log(Level.WARNING, "Ausstehender Clan-Home-Teleport konnte nicht geladen werden", exception);
+            }
+         }
+      });
    }
 
    private void syncLuckPermsSuffixes(Snapshot current) {
@@ -316,18 +501,22 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
          }
       }
+      boolean anyChanged = false;
       for (UUID id : candidates) {
-         this.reconcileLuckPermsSuffix(id, current);
+         anyChanged |= this.reconcileLuckPermsSuffix(id, current, true);
+      }
+      if (anyChanged) {
+         this.save();
       }
    }
 
-   private void reconcileLuckPermsSuffix(UUID playerId, Snapshot current) {
+   private boolean reconcileLuckPermsSuffix(UUID playerId, Snapshot current, boolean deferSave) {
       if (!this.plugin.getServer().getPluginManager().isPluginEnabled("LuckPerms")) {
          if (this.config.getBoolean("luckperms-suffix.enabled", true) && !this.luckPermsWarningLogged) {
             this.plugin.getLogger().warning("Clan-Suffixe sind aktiviert, aber LuckPerms ist nicht verfügbar.");
             this.luckPermsWarningLogged = true;
          }
-         return;
+         return false;
       }
 
       String previous = this.config.getString("luckperms-suffix.applied." + playerId);
@@ -343,17 +532,18 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          }
       }
       if (Objects.equals(previous, desired)) {
-         return;
+         return false;
       }
 
       String path = "luckperms-suffix.applied." + playerId;
       this.config.set(path, desired);
-      if (!this.save()) {
+      if (!deferSave && !this.save()) {
          this.config.set(path, previous);
          this.plugin.getLogger().warning("Clan-Suffix für " + playerId + " wurde nicht geändert, weil die Clan-Konfiguration nicht gespeichert werden konnte.");
-         return;
+         return false;
       }
       this.queueLuckPermsSuffixUpdate(playerId, previous, desired);
+      return true;
    }
 
    private void queueLuckPermsSuffixUpdate(UUID playerId, String previous, String desired) {
@@ -436,23 +626,15 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }
       try {
          this.menus = new ClanMenus(this);
-         this.plugin.getServer().getPluginManager().registerEvents(new ClanMenus.MenuListener(), this.plugin);
+         this.plugin.getServer().getPluginManager().registerEvents(new ClanMenus.MenuListener(this), this.plugin);
       } catch (Throwable throwable) {
          this.menus = null;
          this.plugin.getLogger().warning("Das Clan-Menü ist nicht verfügbar (" + throwable + "). Alle Befehle funktionieren weiterhin.");
       }
    }
 
-   private void registerConnectChannel() {
-      try {
-         this.plugin.getServer().getMessenger().registerOutgoingPluginChannel(this.plugin, CONNECT_CHANNEL);
-      } catch (Throwable throwable) {
-         this.plugin.getLogger().warning("Der Velocity-Kanal für Clan-Homes auf anderen Servern konnte nicht geöffnet werden: " + throwable);
-      }
-   }
-
    private void registerPlaceholderExpansion() {
-      if (!this.plugin.getConfig().getBoolean("placeholderapi.enabled", true) || !this.plugin.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+      if (!this.isEnabled() || !this.plugin.getConfig().getBoolean("placeholderapi.enabled", true) || !this.plugin.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
          return;
       }
       try {
@@ -467,6 +649,17 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          }
       } catch (ReflectiveOperationException | LinkageError | RuntimeException exception) {
          this.plugin.getLogger().warning("Die Clan-Placeholder konnten nicht geladen werden: " + exception);
+      }
+   }
+
+   private void unregisterPlaceholderExpansion() {
+      if (this.placeholderExpansion != null) {
+         try {
+            this.placeholderExpansion.getClass().getMethod("unregister").invoke(this.placeholderExpansion);
+         } catch (Throwable ignored) {
+         } finally {
+            this.placeholderExpansion = null;
+         }
       }
    }
 
@@ -487,6 +680,61 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
    int maxHomes() {
       return Math.max(0, this.config.getInt("max-homes", 3));
+   }
+
+   int maxChunks() {
+      return Math.max(0, this.config.getInt("max-chunks", 0));
+   }
+
+   int tresorPages() {
+      return Math.max(1, Math.min(10, this.config.getInt("tresor-pages", 3)));
+   }
+
+   int countClanChunks(String clanKey) {
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      return claimFeature == null ? 0 : claimFeature.countClanChunks(clanKey);
+   }
+
+   public boolean isPlayerInClan(UUID playerId, String clanKey) {
+      if (playerId == null || clanKey == null || clanKey.isEmpty()) {
+         return false;
+      }
+      MemberData member = this.snapshot.members.get(playerId);
+      return member != null && clanKey.equals(member.clanKey);
+   }
+
+   public boolean hasClanPermission(UUID playerId, String clanKey, String permission) {
+      if (playerId == null || clanKey == null || clanKey.isEmpty() || permission == null || permission.isEmpty()) {
+         return false;
+      }
+      Snapshot current = this.snapshot;
+      MemberData member = current.members.get(playerId);
+      return member != null && clanKey.equals(member.clanKey) && current.can(member, permission);
+   }
+
+   public String formattedClanTag(String clanKey) {
+      if (clanKey == null || clanKey.isEmpty()) {
+         return "";
+      }
+      ClanData clan = this.snapshot.clans.get(clanKey);
+      return clan == null ? "" : this.formatTag(clan);
+   }
+
+   public List<String> getClanMemberNames(String clanKey) {
+      if (clanKey == null || clanKey.isEmpty()) {
+         return List.of();
+      }
+      Snapshot current = this.snapshot;
+      List<MemberData> members = new ArrayList<>(current.membersOf(clanKey));
+      members.sort(Comparator.<MemberData>comparingInt(member -> -current.weight(member))
+         .thenComparing(member -> member.name.toLowerCase(Locale.ROOT)));
+      List<String> names = new ArrayList<>(members.size());
+      for (MemberData member : members) {
+         if (member.name != null && !member.name.isBlank()) {
+            names.add(member.name);
+         }
+      }
+      return names;
    }
 
    double colorCost(String stored) {
@@ -590,23 +838,14 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
    @Override
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-      this.reload();
-      this.applyConfig();
       if (!this.isEnabled()) {
          this.sendPath(sender, "messages.disabled", "&cDas Clan-System ist derzeit deaktiviert.");
-         return true;
-      }
-      if (this.dbSettings == null) {
-         this.sendPath(sender, "messages.db-not-configured", "&cDas Clan-System braucht eine Datenbank. Bitte database.enabled in features/clans/config.yml aktivieren.");
          return true;
       }
 
       switch (command.getName().toLowerCase(Locale.ROOT)) {
          case "clan":
             this.handleClan(sender, args);
-            break;
-         case "cc":
-            this.handleChat(sender, args, 0);
             break;
          case "clanadmin":
             this.handleAdmin(sender, args);
@@ -677,9 +916,6 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             break;
          case "members":
             this.handleMembers(sender);
-            break;
-         case "chat":
-            this.handleChat(sender, args, 1);
             break;
          case "kick": {
             Player player = this.requirePlayer(sender);
@@ -753,7 +989,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
             break;
          }
-         case "home": {
+         case "home":
+         case "h": {
             Player player = this.requirePlayer(sender);
             if (player != null) {
                if (args.length == 1) {
@@ -761,13 +998,26 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                } else if (args.length == 2) {
                   this.teleportHome(player, args[1]);
                } else {
-                  this.tell(sender, "messages.usage-generic", "&7Verwendung: &f/clan %usage%", "usage", "home [Name]");
+                  this.tell(sender, "messages.usage-generic", "&7Verwendung: &f/clan %usage%", "usage", "home|h [Name]");
                }
             }
             break;
          }
          case "homes":
             this.handleHomesList(sender);
+            break;
+         case "chunk":
+         case "chunks":
+            this.handleChunk(sender, args);
+            break;
+         case "claim":
+            this.handleChunk(sender, new String[] {"chunk", "claim"});
+            break;
+         case "unclaim":
+            this.handleChunk(sender, new String[] {"chunk", "unclaim"});
+            break;
+         case "tresor":
+            this.handleTresorCommand(sender, args);
             break;
          case "transfer": {
             Player player = this.requirePlayer(sender);
@@ -804,9 +1054,11 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          "&f/clan join <Clan> &7- offenem Clan beitreten", "&f/clan leave &7- Clan verlassen (nicht als Owner)",
          "&f/clan delete &7- Löschbestätigung anfordern (nur Owner)", "&f/clan confirm &7- Clan endgültig löschen",
          "&f/clan info [Clan] &7| &f/clan members",
-         "&f/clan list &7| &f/clan top", "&f/clan chat [Nachricht] &7| &f/cc <Nachricht>", "&f/clan kick <Spieler> &7| &f/clan setrole <Spieler> <Rolle>",
-         "&f/clan roles &7| &f/clan role <create|delete|weight|perm|info> ...", "&f/clan home &7- Clan-Homes anzeigen | &f/clan home <Name> &7- teleportieren",
+         "&f/clan list &7| &f/clan top", "&f@clan <Nachricht> &7- Nachricht im Clan-Chat senden", "&f/clan kick <Spieler> &7| &f/clan setrole <Spieler> <Rolle>",
+         "&f/clan roles &7| &f/clan role <create|delete|weight|perm|info> ...", "&f/clan home|h &7- Clan-Homes anzeigen | &f/clan home|h <Name> &7- teleportieren",
          "&f/clan sethome|seth <Name> &7| &f/clan delhome|delh <Name> &7| &f/clan homes",
+         "&f/clan chunk <claim|unclaim|list> &7- Clan-Chunks verwalten",
+         "&f/clan tresor [Seite] &7- Gemeinsamen Clan-Tresor öffnen",
          "&f/clan color <Farbe> &7| &f/clan style <normal|bold> &7| &f/clan rename <Name> &7| &f/clan settag <Tag>", "&f/clan settings join <invite|close|open>",
          "&f/clan transfer <Spieler>"}) {
          this.send(sender, color(line));
@@ -938,10 +1190,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return;
       }
 
-      int nameMin = this.config.getInt("name.min", 3);
-      int nameMax = this.config.getInt("name.max", 16);
-      int tagMin = this.config.getInt("tag.min", 2);
-      int tagMax = this.config.getInt("tag.max", 5);
+      int nameMin = Math.max(1, Math.min(24, this.config.getInt("name.min", 3)));
+      int nameMax = Math.max(nameMin, Math.min(24, this.config.getInt("name.max", 16)));
+      int tagMin = Math.max(1, Math.min(8, this.config.getInt("tag.min", 2)));
+      int tagMax = Math.max(tagMin, Math.min(8, this.config.getInt("tag.max", 5)));
       String name = args[1];
       String tag = args[2].toUpperCase(Locale.ROOT);
       if (!name.matches("[A-Za-z0-9_-]{" + nameMin + "," + nameMax + "}")) {
@@ -1042,13 +1294,17 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return;
       }
       ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.tell(sender, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
       if (clan.joinMode == JoinMode.CLOSED) {
          this.tell(sender, "messages.clan-closed", "&cDein Clan ist geschlossen. Ändere den Beitrittsmodus mit &f/clan settings joinmode invite&c.");
          return;
       }
 
       Player target = Bukkit.getPlayerExact(args[1]);
-      if (target == null) {
+      if (target == null || !player.canSee(target)) {
          this.tell(sender, "messages.player-offline", "&cDer Spieler &e%player% &cist nicht online.", "player", args[1]);
          return;
       }
@@ -1193,7 +1449,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                "&cDer Clan-Leader kann nicht austreten. Übertrage die Leitung mit &f/clan transfer <Spieler> &coder lösche den Clan mit &f/clan delete&c.");
             return;
          }
-         this.chatToggled.remove(id);
+         this.closeTresorsForPlayer(id);
          this.tell(sender, "messages.left", "&aDu hast den Clan &e%clan% &averlassen.", "clan", result.a);
          this.sendToClan(result.b, this.msg("messages.left-notify", "&e%player% &7hat den Clan verlassen.", "player", playerName), id);
       });
@@ -1325,13 +1581,17 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          if (this.commonError(player, result)) {
             return;
          }
+         this.closeClanTresors(expectedClanKey, true);
+         ClaimFeature claimFeature = this.plugin.getClaimFeature();
+         if (claimFeature != null) {
+            claimFeature.removeClanChunks(expectedClanKey);
+         }
          this.plugin.getLogger().info("Clan wurde nach bestaetigtem Owner-Befehl aufgeloest: clan=" + expectedClanKey + ", owner=" + player.getUniqueId() + " (" + player.getName() + ").");
          String message = this.msg("messages.deleted", "&aDer Clan &e%clan% &awurde gelöscht.", "clan", result.a);
          for (String part : result.b.split(",")) {
             if (!part.isEmpty()) {
                try {
                   UUID memberId = UUID.fromString(part);
-                  this.chatToggled.remove(memberId);
                   Player online = Bukkit.getPlayer(memberId);
                   if (online != null) {
                      this.send(online, message);
@@ -1372,23 +1632,37 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
    void sendInfo(CommandSender sender, Snapshot current, ClanData clan) {
       List<MemberData> members = new ArrayList<>(current.membersOf(clan.key));
+      members.sort(Comparator.<MemberData>comparingInt(member -> -current.weight(member))
+         .thenComparing(member -> member.name.toLowerCase(Locale.ROOT)));
       String owner = "-";
       int online = 0;
+      List<String> formattedMembers = new ArrayList<>(members.size());
+      List<String> plainMembers = new ArrayList<>(members.size());
       for (MemberData member : members) {
-         if (Bukkit.getPlayer(member.uuid) != null) {
+         boolean isOnline = Bukkit.getPlayer(member.uuid) != null;
+         if (isOnline) {
             online++;
          }
          if (ClanModel.OWNER.equals(member.roleKey)) {
             owner = member.name;
          }
+         if (member.name != null && !member.name.isBlank()) {
+            formattedMembers.add((isOnline ? "&a" : "&7") + member.name);
+            plainMembers.add(member.name);
+         }
       }
+      String membersList = formattedMembers.isEmpty() ? "-" : String.join("&8, ", formattedMembers);
+      String membersPlain = plainMembers.isEmpty() ? "-" : String.join(", ", plainMembers);
       String created = new SimpleDateFormat("dd.MM.yyyy").format(new Date(clan.createdAt));
       this.send(sender, this.msg("messages.info-header", "&aClan &e%clan% &7[%tag%&7]", "clan", clan.name, "tag", this.styledTag(clan)));
       this.send(sender, this.msg("messages.info-owner", "&7Owner: &f%owner%", "owner", owner));
       this.send(sender, this.msg("messages.info-status", "&7Gegründet: &f%created% &8| &7Beitritt: &f%mode%",
          "created", created, "mode", this.joinModeLabel(clan.joinMode)));
-      this.send(sender, this.msg("messages.info-members", "&7Mitglieder: &f%online%&7/&f%count% &7online",
-         "online", Integer.toString(online), "count", Integer.toString(members.size())));
+      this.send(sender, this.msg("messages.info-members", "&7Mitglieder (&f%online%&7/&f%count% &7online): &f%members%",
+         "online", Integer.toString(online),
+         "count", Integer.toString(members.size()),
+         "members", membersList,
+         "members_plain", membersPlain));
    }
 
    String joinModeLabel(JoinMode mode) {
@@ -1446,35 +1720,26 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
    // ------------------------------------------------------------------ Clan-Chat
 
-   private void handleChat(CommandSender sender, String[] args, int from) {
-      Player player = this.requirePlayer(sender);
-      if (player == null) {
+   void handleAtClanChat(Player player, String message) {
+      if (!this.isEnabled()) {
+         this.sendPath(player, "messages.disabled", "&cDas Clan-System ist derzeit deaktiviert.");
          return;
       }
-      if (!this.hasFeaturePermission(sender, USE_PERMISSION)) {
-         this.tell(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
+      if (!this.hasFeaturePermission(player, USE_PERMISSION)) {
+         this.tell(player, "messages.no-permission", "&cDazu hast du keine Rechte.");
          return;
       }
       MemberData me = this.snapshot.members.get(player.getUniqueId());
       if (me == null) {
-         this.tell(sender, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
          return;
       }
-
-      if (args.length <= from) {
-         if (!this.chatListenerActive) {
-            this.tell(sender, "messages.chat-toggle-unavailable", "&cDer Umschalter ist nicht verfügbar. Nutze &f/cc <Nachricht>&c.");
-            return;
-         }
-         if (this.chatToggled.remove(player.getUniqueId())) {
-            this.tell(sender, "messages.chat-off", "&7Clan-Chat &causgeschaltet&7. Du schreibst wieder im normalen Chat.");
-         } else {
-            this.chatToggled.add(player.getUniqueId());
-            this.tell(sender, "messages.chat-on", "&7Clan-Chat &aeingeschaltet&7. Alles, was du schreibst, sieht nur dein Clan. Wieder aus mit &f/clan chat&7.");
-         }
+      String trimmed = message == null ? "" : message.trim();
+      if (trimmed.isEmpty()) {
+         this.tell(player, "messages.chat-usage", "&7Verwendung: &f@clan <Nachricht>");
          return;
       }
-      this.deliverClanChat(player, String.join(" ", Arrays.copyOfRange(args, from, args.length)));
+      this.deliverClanChat(player, trimmed);
    }
 
    void deliverClanChat(Player player, String rawMessage) {
@@ -1484,9 +1749,22 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return;
       }
       String text = rawMessage.replace("§", "");
-      String line = this.msg("messages.chat-format", "&8[&dClan&8] &7%role% &f%player%&8: &f%message%",
-         "role", current.role(me.clanKey, me.roleKey).name, "player", player.getName(), "message", text);
-      this.sendToClan(me.clanKey, line, null);
+      String template = this.config.getString("messages.chat-format", "&8[&dClan&8] &7%role% &f%player%&8: &f%message%");
+      if (template == null) {
+         template = "&8[&dClan&8] &7%role% &f%player%&8: &f%message%";
+      }
+      String safeToken = "\u0000CLAN_MSG\u0000";
+      String rendered = template
+         .replace("%role%", current.role(me.clanKey, me.roleKey).name)
+         .replace("%player%", player.getName())
+         .replace("%message%", safeToken);
+      rendered = color(this.plugin.applyPlaceholders(player, rendered)).replace(safeToken, text);
+      for (MemberData member : current.membersOf(me.clanKey)) {
+         Player online = Bukkit.getPlayer(member.uuid);
+         if (online != null) {
+            online.sendMessage(rendered);
+         }
+      }
    }
 
    private void sendToClan(String clanKey, String message, UUID except) {
@@ -1502,7 +1780,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    boolean isChatToggled(UUID id) {
-      return this.chatListenerActive && this.chatToggled.contains(id);
+      return false;
    }
 
    void runSync(Runnable runnable) {
@@ -1539,7 +1817,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          if (!this.commonError(player, result)) {
             this.tell(player, "messages.kick-done", "&e%player% &awurde aus dem Clan geworfen.", "player", result.a);
             UUID targetId = UUID.fromString(result.b);
-            this.chatToggled.remove(targetId);
+            this.closeTresorsForPlayer(targetId);
             Player online = Bukkit.getPlayer(targetId);
             if (online != null) {
                this.tell(online, "messages.kick-target", "&cDu wurdest aus dem Clan geworfen.");
@@ -1957,12 +2235,24 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          if (now == null || !fresh.can(now, "color")) {
             return new Res("NO_RIGHTS", "", "");
          }
+         ClanData freshClan = fresh.clans.get(now.clanKey);
+         if (freshClan == null) {
+            return new Res("UNKNOWN_CLAN", now.clanKey, "");
+         }
+         if (freshClan.color.equalsIgnoreCase(parsed)) {
+            return new Res("SAME", "", "");
+         }
          storage.setColor(now.clanKey, parsed);
          this.publishSnapshot(storage.loadSnapshot());
          return new Res("OK", now.clanKey, "");
       }, result -> {
          if (result.status.equals("OK")) {
-            this.tell(player, "messages.color-done", "&aDie Tag-Farbe wurde geändert. &7(%cost%)", "cost", costLabel);
+            String template = this.config.getString("messages.color-done", "&aDie Tag-Farbe wurde geändert. &7(%cost%)");
+            template = template.replace("%cost% Kristalle", "%cost%").replace("%cost% kristalle", "%cost%");
+            this.send(player, template.replace("%cost%", costLabel));
+         } else if (result.status.equals("SAME")) {
+            refund.run();
+            this.tell(player, "messages.same-color", "&cDein Clan hat diese Farbe schon.");
          } else {
             refund.run();
             this.tell(player, "messages.no-rights", "&cDazu hast du im Clan keine Rechte. Die Kosten wurden erstattet.");
@@ -2044,8 +2334,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    void renameClan(Player player, String newName, Runnable after) {
-      int nameMin = this.config.getInt("name.min", 3);
-      int nameMax = this.config.getInt("name.max", 16);
+      int nameMin = Math.max(1, Math.min(24, this.config.getInt("name.min", 3)));
+      int nameMax = Math.max(nameMin, Math.min(24, this.config.getInt("name.max", 16)));
       if (!newName.matches("[A-Za-z0-9_-]{" + nameMin + "," + nameMax + "}")) {
          this.tell(player, "messages.invalid-name", "&cDer Clan-Name darf nur Buchstaben, Zahlen, _ und - enthalten (%min% bis %max% Zeichen).",
             "min", Integer.toString(nameMin), "max", Integer.toString(nameMax));
@@ -2069,6 +2359,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.finish(after);
          return;
       }
+      this.closeClanTresors(me.clanKey, false);
       final double paid = cost;
       final UUID id = player.getUniqueId();
       final Runnable refund = () -> this.refundMoney(player, paid);
@@ -2078,21 +2369,34 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          if (now == null || !fresh.can(now, "rename")) {
             return new Res("NO_RIGHTS", "", "");
          }
+         ClanData currentClan = fresh.clans.get(now.clanKey);
+         if (currentClan == null) {
+            return new Res("UNKNOWN_CLAN", now.clanKey, "");
+         }
+         String oldKey = now.clanKey;
          String newKey = newName.toLowerCase(Locale.ROOT);
-         if (fresh.clans.get(now.clanKey).name.equals(newName)) {
+         if (currentClan.name.equals(newName)) {
             return new Res("SAME", newName, "");
          }
-         if (!storage.renameClan(now.clanKey, newKey, newName)) {
+         if (!storage.renameClan(oldKey, newKey, newName)) {
             return new Res("NAME_TAKEN", newName, "");
          }
          this.publishSnapshot(storage.loadSnapshot());
-         return new Res("OK", newName, newKey);
+         return new Res("OK", newName, oldKey + "|" + newKey);
       }, result -> {
          switch (result.status) {
-            case "OK":
+            case "OK": {
+               String[] keys = result.b.split("\\|", 2);
+               String oldKey = keys[0];
+               String newKey = keys.length > 1 ? keys[1] : oldKey;
+               ClaimFeature claimFeature = this.plugin.getClaimFeature();
+               if (claimFeature != null) {
+                  claimFeature.renameClanChunks(oldKey, newKey, result.a);
+               }
                this.tell(player, "messages.rename-done", "&aDein Clan heißt jetzt &e%clan%&a.", "clan", result.a);
-               this.sendToClan(result.b, this.msg("messages.rename-notify", "&7Der Clan heißt jetzt &e%clan%&7.", "clan", result.a), id);
+               this.sendToClan(newKey, this.msg("messages.rename-notify", "&7Der Clan heißt jetzt &e%clan%&7.", "clan", result.a), id);
                break;
+            }
             case "NAME_TAKEN":
                refund.run();
                this.tell(player, "messages.name-taken-free", "&cDen Clan &e%clan% &cgibt es bereits.", "clan", result.a);
@@ -2114,8 +2418,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    void changeTag(Player player, String rawTag, Runnable after) {
-      int tagMin = this.config.getInt("tag.min", 2);
-      int tagMax = this.config.getInt("tag.max", 5);
+      int tagMin = Math.max(1, Math.min(8, this.config.getInt("tag.min", 2)));
+      int tagMax = Math.max(tagMin, Math.min(8, this.config.getInt("tag.max", 5)));
       final String tag = rawTag.toUpperCase(Locale.ROOT);
       if (!tag.matches("[A-Z0-9]{" + tagMin + "," + tagMax + "}")) {
          this.tell(player, "messages.invalid-tag", "&cDer Tag darf nur Buchstaben und Zahlen enthalten (%min% bis %max% Zeichen).",
@@ -2134,6 +2438,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             return new Res("NO_RIGHTS", "", "");
          }
          ClanData clan = fresh.clans.get(now.clanKey);
+         if (clan == null) {
+            return new Res("UNKNOWN_CLAN", now.clanKey, "");
+         }
          if (clan.tag.equals(tag)) {
             return new Res("SAME", tag, "");
          }
@@ -2172,15 +2479,20 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.tell(sender, "messages.not-in-clan", "&cDu bist in keinem Clan.");
          return;
       }
+      ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.tell(sender, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
       if (args.length < 3) {
          this.tell(sender, "messages.settings-joinmode", "&7Beitritt: &f%mode% &8| &7Ändern: &f/clan settings join <invite|close|open>",
-            "mode", this.joinModeLabel(current.clans.get(me.clanKey).joinMode));
+            "mode", this.joinModeLabel(clan.joinMode));
          return;
       }
       JoinMode mode = args[1].equalsIgnoreCase("join") || args[1].equalsIgnoreCase("joinmode") ? JoinMode.parse(args[2]) : null;
       if (mode == null) {
          this.tell(sender, "messages.settings-joinmode", "&7Beitritt: &f%mode% &8| &7Ändern: &f/clan settings join <invite|close|open>",
-            "mode", this.joinModeLabel(current.clans.get(me.clanKey).joinMode));
+            "mode", this.joinModeLabel(clan.joinMode));
          return;
       }
       this.setJoinMode(player, mode, null);
@@ -2208,6 +2520,23 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       });
    }
 
+   void setJoinModeAdmin(Player player, String clanKey, JoinMode mode, Runnable after) {
+      this.async(player, storage -> {
+         Snapshot fresh = storage.loadSnapshot();
+         if (!fresh.clans.containsKey(clanKey)) {
+            return new Res("CLAN_GONE", clanKey, "");
+         }
+         storage.setJoinMode(clanKey, mode);
+         this.publishSnapshot(storage.loadSnapshot());
+         return new Res("OK", mode.name(), "");
+      }, result -> {
+         if (!this.commonError(player, result)) {
+            this.tell(player, "messages.joinmode-done", "&aBeitritt: &e%mode%", "mode", this.joinModeLabel(JoinMode.valueOf(result.a)));
+         }
+         this.finish(after);
+      });
+   }
+
    // ------------------------------------------------------------------ Clan-Homes
 
    private boolean validHomeName(String name) {
@@ -2225,7 +2554,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.finish(after);
          return;
       }
-      final String serverId = this.config.getString("server-id", "").trim();
+      final String serverId = this.resolveServerId();
       final int maxHomes = this.maxHomes();
       final UUID id = player.getUniqueId();
       final String playerName = player.getName();
@@ -2296,57 +2625,140 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.handleHomesList(player);
          return;
       }
-      Snapshot current = this.snapshot;
-      MemberData me = current.members.get(player.getUniqueId());
-      if (me == null) {
-         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
-         return;
-      }
-      if (!current.can(me, "home_use")) {
-         this.tell(player, "messages.no-rights", "&cDazu hast du im Clan keine Rechte.");
-         return;
-      }
-      HomeData home = current.home(me.clanKey, name);
-      if (home == null) {
-         this.tell(player, "messages.home-unknown", "&cEs gibt kein Clan-Home &e%home%&c.", "home", name);
-         return;
-      }
-
-      String localServer = this.config.getString("server-id", "").trim();
-      if (!home.serverId.isEmpty() && !localServer.isEmpty() && !home.serverId.equalsIgnoreCase(localServer)) {
-         if (this.requestConnect(player, home.serverId, "/clan home " + home.name)) {
-            this.tell(player, "messages.home-remote", "&eVerbinde dich mit &6%server% &efür das Clan-Home &6%home%&e.", "server", home.serverId, "home", home.name);
-         } else {
-            this.tell(player, "messages.home-remote-failed", "&cDer Serverwechsel konnte nicht gestartet werden.");
+      final UUID id = player.getUniqueId();
+      final String localServer = this.resolveServerId();
+      final boolean useDb = this.dbSettings != null;
+      this.async(player, storage -> {
+         Snapshot fresh = storage.loadSnapshot();
+         this.publishSnapshot(fresh);
+         MemberData me = fresh.members.get(id);
+         if (me == null) {
+            return new Object[] {"NOT_IN_CLAN", null};
          }
+         if (!fresh.can(me, "home_use")) {
+            return new Object[] {"NO_RIGHTS", null};
+         }
+         HomeData home = fresh.home(me.clanKey, name);
+         if (home == null) {
+            return new Object[] {"NO_HOME", null};
+         }
+         if (useDb && !home.serverId.isEmpty() && !localServer.isEmpty() && !home.serverId.equalsIgnoreCase(localServer)) {
+            storage.savePendingTeleport(id, me.clanKey, home.name, home.serverId, System.currentTimeMillis() + PENDING_HOME_TP_TIMEOUT_MILLIS);
+            return new Object[] {"REMOTE", home};
+         }
+         return new Object[] {"LOCAL", home};
+      }, outcome -> {
+         if (!player.isOnline()) {
+            return;
+         }
+         String status = (String) outcome[0];
+         HomeData home = (HomeData) outcome[1];
+         switch (status) {
+            case "NOT_IN_CLAN":
+               this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+               return;
+            case "NO_RIGHTS":
+               this.tell(player, "messages.no-rights", "&cDazu hast du im Clan keine Rechte.");
+               return;
+            case "NO_HOME":
+               this.tell(player, "messages.home-unknown", "&cEs gibt kein Clan-Home &e%home%&c.", "home", name);
+               return;
+            case "REMOTE":
+               if (this.dispatchServerSwitchCommand(player, home.serverId, home.name)) {
+                  this.tell(player, "messages.home-remote", "&eVerbinde dich mit &6%server% &efür das Clan-Home &6%home%&e.", "server", home.serverId, "home", home.name);
+               } else {
+                  this.deletePendingTeleportAsync(id);
+                  this.tell(player, "messages.home-remote-failed", "&cDer Serverwechsel konnte nicht gestartet werden.");
+               }
+               return;
+            case "LOCAL":
+               this.teleportToLocalHome(player, home);
+               return;
+            default:
+               return;
+         }
+      });
+   }
+
+   private void deletePendingTeleportAsync(UUID playerId) {
+      ClanStorage current = this.currentStorage();
+      if (current == null || this.shuttingDown) {
          return;
       }
+      try {
+         this.worker.execute(() -> {
+            try {
+               current.deletePendingTeleport(playerId);
+            } catch (Exception ignored) {
+            }
+         });
+      } catch (RuntimeException ignored) {
+      }
+   }
+
+   private void teleportToLocalHome(Player player, HomeData home) {
       World world = Bukkit.getWorld(home.world);
+      if (world == null && this.config.getBoolean("world-fallback", true)) {
+         File worldDir = new File(Bukkit.getWorldContainer(), home.world);
+         if (worldDir.isDirectory() && new File(worldDir, "level.dat").isFile()) {
+            WorldCreator creator = new WorldCreator(home.world);
+            if (new File(worldDir, "DIM-1").isDirectory() || home.world.endsWith("_nether")) {
+               creator.environment(World.Environment.NETHER);
+            } else if (new File(worldDir, "DIM1").isDirectory() || home.world.endsWith("_the_end")) {
+               creator.environment(World.Environment.THE_END);
+            }
+            world = Bukkit.createWorld(creator);
+         }
+      }
       if (world == null) {
          this.tell(player, "messages.home-world-missing", "&cDie Welt dieses Homes ist gerade nicht verfügbar.");
          return;
       }
-      player.teleport(new Location(world, home.x, home.y, home.z, home.yaw, home.pitch));
+      if (!player.teleport(new Location(world, home.x, home.y, home.z, home.yaw, home.pitch))) {
+         this.tell(player, "messages.home-teleport-failed", "&cTeleportation zum Clan-Home wurde abgebrochen.");
+         return;
+      }
       this.tell(player, "messages.home-teleported", "&aDu wurdest zum Clan-Home &e%home% &ateleportiert.", "home", home.name);
    }
 
-   private boolean requestConnect(Player player, String serverName, String command) {
-      if (serverName == null || !serverName.matches("[A-Za-z0-9_-]{1,64}") || command.length() > 256) {
+   private boolean dispatchServerSwitchCommand(Player player, String serverName, String homeName) {
+      if (serverName == null || !serverName.matches("[A-Za-z0-9_-]{1,64}")) {
          return false;
       }
+      String template = this.config.getString("server-switch-command", "");
+      if (template != null && !template.isBlank()) {
+         String commandLine = template.trim();
+         if (commandLine.startsWith("/")) {
+            commandLine = commandLine.substring(1).trim();
+         }
+         commandLine = commandLine
+            .replace("%player%", player.getName())
+            .replace("%server%", serverName)
+            .replace("%home%", homeName == null ? "" : homeName);
+         if (!commandLine.isEmpty()) {
+            try {
+               if (Bukkit.dispatchCommand(Bukkit.getConsoleSender(), commandLine)) {
+                  return true;
+               }
+            } catch (RuntimeException exception) {
+               this.plugin.getLogger().warning("Konsolen-Befehl für Serverwechsel fehlgeschlagen (" + commandLine + "): " + exception.getMessage());
+            }
+         }
+      }
+      return this.sendBuiltInVelocityConnect(player, serverName);
+   }
+
+   private boolean sendBuiltInVelocityConnect(Player player, String serverName) {
       try {
          ByteArrayOutputStream bytes = new ByteArrayOutputStream();
          try (DataOutputStream output = new DataOutputStream(bytes)) {
-            output.writeUTF("connect");
-            output.writeUTF(player.getUniqueId().toString());
-            output.writeUTF(player.getUniqueId().toString());
+            output.writeUTF("Connect");
             output.writeUTF(serverName);
-            output.writeUTF(command);
          }
-         player.sendPluginMessage(this.plugin, CONNECT_CHANNEL, bytes.toByteArray());
+         player.sendPluginMessage(this.plugin, VELOCITY_CONNECT_CHANNEL, bytes.toByteArray());
          return true;
       } catch (IOException | RuntimeException exception) {
-         this.plugin.getLogger().warning("Velocity-Transfernachricht für Clan-Home fehlgeschlagen: " + exception.getMessage());
+         this.plugin.getLogger().warning("Standard-Serverwechsel zu '" + serverName + "' fehlgeschlagen: " + exception.getMessage());
          return false;
       }
    }
@@ -2356,26 +2768,612 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (player == null) {
          return;
       }
+      final UUID id = player.getUniqueId();
+      this.async(player, storage -> {
+         Snapshot fresh = storage.loadSnapshot();
+         this.publishSnapshot(fresh);
+         return fresh;
+      }, current -> {
+         if (!player.isOnline()) {
+            return;
+         }
+         MemberData me = current.members.get(id);
+         if (me == null) {
+            this.tell(sender, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+            return;
+         }
+         if (!current.can(me, "home_use")) {
+            this.tell(sender, "messages.no-rights", "&cDazu hast du im Clan keine Rechte.");
+            return;
+         }
+         List<HomeData> homes = current.homesOf(me.clanKey);
+         if (homes.isEmpty()) {
+            this.tell(sender, "messages.homes-empty", "&7Dein Clan hat noch kein Home. Setze eins mit &f/clan sethome <Name>&7.");
+            return;
+         }
+         this.send(sender, this.msg("messages.homes-header", "&aClan-Homes (%count%/%max%):", "count", Integer.toString(homes.size()), "max", Integer.toString(this.maxHomes())));
+         for (HomeData home : homes) {
+            this.send(sender, this.msg("messages.homes-line", "&8- &e%home% &7(%server%)", "home", home.name, "server", home.serverId.isEmpty() ? "lokal" : home.serverId));
+         }
+         this.tell(sender, "messages.homes-use", "&7Teleportiere mit &f/clan home <Name>&7.");
+      });
+   }
+
+   // ------------------------------------------------------------------ Clan-Chunks
+
+   private void handleChunk(CommandSender sender, String[] args) {
+      Player player = this.requirePlayer(sender);
+      if (player == null) {
+         return;
+      }
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      if (claimFeature == null || !claimFeature.isEnabled()) {
+         this.send(player, "&cDas Claim-Feature ist derzeit nicht verfügbar.");
+         return;
+      }
       Snapshot current = this.snapshot;
       MemberData me = current.members.get(player.getUniqueId());
       if (me == null) {
-         this.tell(sender, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
          return;
       }
-      if (!current.can(me, "home_use")) {
-         this.tell(sender, "messages.no-rights", "&cDazu hast du im Clan keine Rechte.");
+      ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
          return;
       }
-      List<HomeData> homes = current.homesOf(me.clanKey);
-      if (homes.isEmpty()) {
-         this.tell(sender, "messages.homes-empty", "&7Dein Clan hat noch kein Home. Setze eins mit &f/clan sethome <Name>&7.");
+      String sub = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "list";
+      switch (sub) {
+         case "claim": {
+            if (!current.can(me, "chunks")) {
+               this.tell(player, "messages.no-rights", "&cDazu hast du im Clan keine Rechte.");
+               return;
+            }
+            this.send(player, claimFeature.claimClanChunk(player, clan.key, clan.name, this.maxChunks()));
+            break;
+         }
+         case "unclaim": {
+            if (!current.can(me, "chunks")) {
+               this.tell(player, "messages.no-rights", "&cDazu hast du im Clan keine Rechte.");
+               return;
+            }
+            this.send(player, claimFeature.unclaimClanChunk(player, clan.key));
+            break;
+         }
+         case "tp":
+         case "teleport": {
+            if (args.length >= 3 && args[2].equalsIgnoreCase("set")) {
+               if (!current.can(me, "chunks")) {
+                  this.tell(player, "messages.no-rights", "&cDazu hast du im Clan keine Rechte.");
+                  return;
+               }
+               this.send(player, claimFeature.setClanChunkTeleport(player, clan.key));
+               break;
+            }
+            int number = 1;
+            if (args.length >= 3) {
+               try {
+                  number = Integer.parseInt(args[2]);
+               } catch (NumberFormatException ignored) {
+                  this.tell(player, "messages.usage-generic", "&7Verwendung: &f/clan %usage%", "usage", "chunk tp [Nr|set]");
+                  return;
+               }
+            }
+            this.send(player, claimFeature.teleportToClanChunk(player, clan.key, number));
+            break;
+         }
+         case "list": {
+            List<String> chunks = claimFeature.listClanChunks(clan.key);
+            if (chunks.isEmpty()) {
+               this.send(player, "&7Dein Clan hat noch keine gesicherten Chunks. Nutze &f/clan chunk claim&7.");
+            } else {
+               int max = this.maxChunks();
+               String limitText = max <= 0 ? "∞" : Integer.toString(max);
+               this.send(player, "&aClan-Chunks (&f" + chunks.size() + "&a/&f" + limitText + "&a): &7" + String.join("&8, &7", chunks));
+            }
+            break;
+         }
+         default:
+            this.tell(player, "messages.usage-generic", "&7Verwendung: &f/clan %usage%", "usage", "chunk <claim|unclaim|list|tp [Nr]>");
+            break;
+      }
+   }
+
+   // ------------------------------------------------------------------ Clan-Tresor
+
+   private static final String TRESOR_PAPER_PREFIX = "PAPER_B64:";
+
+   private record TresorKey(String clanKey, int page) {
+   }
+
+   private static final class TresorHolder implements InventoryHolder {
+      final String clanKey;
+      final String clanName;
+      final int page;
+      final String leaseOwner;
+      volatile boolean deleted;
+      Inventory inventory;
+
+      TresorHolder(String clanKey, String clanName, int page, String leaseOwner) {
+         this.clanKey = clanKey;
+         this.clanName = clanName;
+         this.page = page;
+         this.leaseOwner = leaseOwner;
+      }
+
+      @Override
+      public Inventory getInventory() {
+         return this.inventory;
+      }
+   }
+
+   private String tresorLeaseOwner() {
+      String id = this.resolveServerId();
+      if (id != null && !id.isBlank()) {
+         return id;
+      }
+      return "local:" + Bukkit.getPort();
+   }
+
+   private boolean canAccessTresor(Player player, String clanKey) {
+      if (!this.isEnabled() || player == null || !player.isOnline()) {
+         return false;
+      }
+      if (this.hasFeaturePermission(player, ADMIN_PERMISSION)) {
+         return true;
+      }
+      MemberData me = this.snapshot.members.get(player.getUniqueId());
+      return me != null && me.clanKey.equals(clanKey);
+   }
+
+   private boolean isTresorNavItem(ItemStack item) {
+      if (item == null || item.getType().isAir()) {
+         return false;
+      }
+      ItemMeta meta = item.getItemMeta();
+      return meta != null && meta.getPersistentDataContainer().has(this.tresorNavKey, PersistentDataType.BYTE);
+   }
+
+   private void closeTresorsForPlayer(UUID playerId) {
+      Player online = Bukkit.getPlayer(playerId);
+      if (online == null) {
          return;
       }
-      this.send(sender, this.msg("messages.homes-header", "&aClan-Homes (%count%/%max%):", "count", Integer.toString(homes.size()), "max", Integer.toString(this.maxHomes())));
-      for (HomeData home : homes) {
-         this.send(sender, this.msg("messages.homes-line", "&8- &e%home% &7(%server%)", "home", home.name, "server", home.serverId.isEmpty() ? "lokal" : home.serverId));
+      if (online.getOpenInventory().getTopInventory().getHolder() instanceof TresorHolder) {
+         online.closeInventory();
       }
-      this.tell(sender, "messages.homes-use", "&7Teleportiere mit &f/clan home <Name>&7.");
+   }
+
+   private void closeClanTresors(String clanKey, boolean deleted) {
+      if (clanKey == null) {
+         return;
+      }
+      ClanStorage current = this.currentStorage();
+      for (TresorHolder holder : new ArrayList<>(this.activeTresors.values())) {
+         if (!clanKey.equals(holder.clanKey)) {
+            continue;
+         }
+         if (deleted) {
+            holder.deleted = true;
+         }
+         if (holder.inventory != null) {
+            if (!deleted) {
+               this.saveTresorAsync(holder, true);
+            }
+            for (org.bukkit.entity.HumanEntity viewer : new ArrayList<>(holder.inventory.getViewers())) {
+               viewer.closeInventory();
+            }
+         }
+         this.activeTresors.remove(new TresorKey(holder.clanKey, holder.page), holder);
+         if (deleted && current != null && !this.shuttingDown) {
+            try {
+               this.worker.execute(() -> {
+                  try {
+                     current.releaseTresorLease(holder.clanKey, holder.page, holder.leaseOwner);
+                  } catch (Exception ignored) {
+                  }
+               });
+            } catch (RuntimeException ignored) {
+            }
+         }
+      }
+   }
+
+   private void handleTresorCommand(CommandSender sender, String[] args) {
+      Player player = this.requirePlayer(sender);
+      if (player == null) {
+         return;
+      }
+      int page = 1;
+      if (args.length >= 2) {
+         try {
+            page = Integer.parseInt(args[1]);
+         } catch (NumberFormatException ignored) {
+            this.tell(player, "messages.usage-generic", "&7Verwendung: &f/clan %usage%", "usage", "tresor [1-" + this.tresorPages() + "]");
+            return;
+         }
+      }
+      this.openTresor(player, page);
+   }
+
+   void openTresor(Player player, int page) {
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
+      ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
+      this.openTresorForClan(player, clan.key, clan.name, page);
+   }
+
+   private void openTresorForClan(Player player, String clanKey, String clanName, int page) {
+      int maxPages = this.tresorPages();
+      if (page < 1 || page > maxPages) {
+         player.playSound(player.getLocation(), "minecraft:entity.villager.no", 1.0F, 1.0F);
+         this.send(player, "&cDer Clan-Tresor hat nur Seiten von &e1 &cbis &e" + maxPages + "&c.");
+         return;
+      }
+
+      TresorKey key = new TresorKey(clanKey, page);
+      TresorHolder existing = this.activeTresors.get(key);
+      if (existing != null && !existing.deleted && existing.inventory != null) {
+         this.refreshTresorNavigation(existing.inventory, page, maxPages);
+         player.openInventory(existing.inventory);
+         return;
+      }
+
+      final String leaseOwner = this.tresorLeaseOwner();
+      this.async(player, storage -> {
+         if (!storage.acquireTresorLease(clanKey, page, leaseOwner, TRESOR_LEASE_MS)) {
+            return new Object[] {"LOCKED", null};
+         }
+         try {
+            String raw = storage.loadTresorPage(clanKey, page);
+            return new Object[] {"OK", raw};
+         } catch (Exception exception) {
+            try {
+               storage.releaseTresorLease(clanKey, page, leaseOwner);
+            } catch (Exception ignored) {
+            }
+            throw exception;
+         }
+      }, outcome -> {
+         String status = (String) outcome[0];
+         if ("LOCKED".equals(status)) {
+            if (player.isOnline()) {
+               this.send(player, "&cDiese Clan-Tresor-Seite wird gerade auf einem anderen Server verwendet.");
+            }
+            return;
+         }
+         if (!player.isOnline() || !this.canAccessTresor(player, clanKey)) {
+            this.releaseTresorLeaseAsync(clanKey, page, leaseOwner);
+            return;
+         }
+         TresorHolder active = this.activeTresors.get(key);
+         if (active != null && !active.deleted && active.inventory != null) {
+            this.refreshTresorNavigation(active.inventory, page, maxPages);
+            player.openInventory(active.inventory);
+            return;
+         }
+         String rawContents = (String) outcome[1];
+         TresorHolder holder = new TresorHolder(clanKey, clanName, page, leaseOwner);
+         Inventory inv = Bukkit.createInventory(holder, 54, color("&8Clan-Tresor &e" + clanName + " &7(" + page + "/" + maxPages + ")"));
+         holder.inventory = inv;
+         if (!this.deserializeTresorItems(inv, rawContents)) {
+            this.releaseTresorLeaseAsync(clanKey, page, leaseOwner);
+            this.send(player, "&cDiese Tresor-Seite konnte nicht sicher geladen werden. Bitte melde das einem Admin.");
+            return;
+         }
+         this.refreshTresorNavigation(inv, page, maxPages);
+         this.activeTresors.put(key, holder);
+         if (player.openInventory(inv) == null) {
+            this.activeTresors.remove(key, holder);
+            this.releaseTresorLeaseAsync(clanKey, page, leaseOwner);
+         }
+      });
+   }
+
+   private void releaseTresorLeaseAsync(String clanKey, int page, String leaseOwner) {
+      ClanStorage current = this.currentStorage();
+      if (current == null || this.shuttingDown) {
+         return;
+      }
+      try {
+         this.worker.execute(() -> {
+            try {
+               current.releaseTresorLease(clanKey, page, leaseOwner);
+            } catch (Exception ignored) {
+            }
+         });
+      } catch (RuntimeException ignored) {
+      }
+   }
+
+   private void refreshTresorNavigation(Inventory inv, int page, int maxPages) {
+      ItemStack filler = this.tresorNavItem(Material.GRAY_STAINED_GLASS_PANE, " ", List.of());
+      for (int slot = 45; slot < 54; slot++) {
+         inv.setItem(slot, filler);
+      }
+      inv.setItem(45, this.tresorNavItem(Material.ARROW,
+         page > 1 ? "&eVorherige Seite" : "&7Erste Seite",
+         page > 1 ? List.of("&7Wechselt zu Seite &f" + (page - 1)) : List.of("&8Du bist bereits auf Seite 1.")));
+      inv.setItem(48, this.tresorNavItem(Material.OAK_DOOR, "&aZurück zum Clan-Menü", List.of("&7Öffnet &f/clan&7.")));
+      inv.setItem(49, this.tresorNavItem(Material.CHEST, "&6Clan-Tresor &7(Seite " + page + "/" + maxPages + ")",
+         List.of("&7Gemeinsames Item-Lager deines Clans.", "&7Alle Änderungen werden automatisch gespeichert.")));
+      inv.setItem(50, this.tresorNavItem(Material.BARRIER, "&cSchließen", List.of("&7Speichert und schließt den Tresor.")));
+      inv.setItem(53, this.tresorNavItem(Material.ARROW,
+         page < maxPages ? "&eNächste Seite" : "&7Letzte Seite",
+         page < maxPages ? List.of("&7Wechselt zu Seite &f" + (page + 1)) : List.of("&8Du bist bereits auf der letzten Seite.")));
+   }
+
+   private ItemStack tresorNavItem(Material material, String name, List<String> loreLines) {
+      ItemStack item = new ItemStack(material);
+      ItemMeta meta = item.getItemMeta();
+      if (meta != null) {
+         meta.setDisplayName(color(name));
+         if (!loreLines.isEmpty()) {
+            List<String> colored = new ArrayList<>();
+            for (String line : loreLines) {
+               colored.add(color(line));
+            }
+            meta.setLore(colored);
+         }
+         meta.getPersistentDataContainer().set(this.tresorNavKey, PersistentDataType.BYTE, (byte) 1);
+         item.setItemMeta(meta);
+      }
+      return item;
+   }
+
+   @EventHandler(ignoreCancelled = true)
+   public void onTresorClick(InventoryClickEvent event) {
+      if (!(event.getView().getTopInventory().getHolder() instanceof TresorHolder holder)) {
+         return;
+      }
+      if (!(event.getWhoClicked() instanceof Player player)) {
+         event.setCancelled(true);
+         return;
+      }
+      if (holder.deleted || !this.canAccessTresor(player, holder.clanKey)) {
+         event.setCancelled(true);
+         this.sync(player::closeInventory);
+         return;
+      }
+      if (this.isTresorNavItem(event.getCurrentItem()) || this.isTresorNavItem(event.getCursor())) {
+         event.setCancelled(true);
+      }
+      int rawSlot = event.getRawSlot();
+      if (rawSlot >= 45 && rawSlot < 54) {
+         event.setCancelled(true);
+         int maxPages = this.tresorPages();
+         if (rawSlot == 45) {
+            if (holder.page > 1) {
+               player.playSound(player.getLocation(), "minecraft:item.book.page_turn", 1.0F, 1.0F);
+               int targetPage = holder.page - 1;
+               this.sync(() -> this.openTresorForClan(player, holder.clanKey, holder.clanName, targetPage));
+            } else {
+               player.playSound(player.getLocation(), "minecraft:entity.villager.no", 1.0F, 1.0F);
+            }
+         } else if (rawSlot == 53) {
+            if (holder.page < maxPages) {
+               player.playSound(player.getLocation(), "minecraft:item.book.page_turn", 1.0F, 1.0F);
+               int targetPage = holder.page + 1;
+               this.sync(() -> this.openTresorForClan(player, holder.clanKey, holder.clanName, targetPage));
+            } else {
+               player.playSound(player.getLocation(), "minecraft:entity.villager.no", 1.0F, 1.0F);
+            }
+         } else if (rawSlot == 48) {
+            this.sync(() -> {
+               player.closeInventory();
+               if (this.menus != null && player.isOnline()) {
+                  this.menus.openMain(player);
+               }
+            });
+         } else if (rawSlot == 50) {
+            this.sync(player::closeInventory);
+         }
+         return;
+      }
+      if (event.getAction() == InventoryAction.COLLECT_TO_CURSOR) {
+         ItemStack cursor = event.getCursor();
+         if (cursor != null && !cursor.getType().isAir()) {
+            for (int slot = 45; slot < 54; slot++) {
+               ItemStack nav = event.getView().getTopInventory().getItem(slot);
+               if (nav != null && nav.isSimilar(cursor)) {
+                  event.setCancelled(true);
+                  return;
+               }
+            }
+         }
+      }
+      if (!event.isCancelled()) {
+         this.sync(() -> this.saveTresorAsync(holder, false));
+      }
+   }
+
+   @EventHandler(ignoreCancelled = true)
+   public void onTresorDrag(InventoryDragEvent event) {
+      if (!(event.getView().getTopInventory().getHolder() instanceof TresorHolder holder)) {
+         return;
+      }
+      if (!(event.getWhoClicked() instanceof Player player) || holder.deleted || !this.canAccessTresor(player, holder.clanKey)) {
+         event.setCancelled(true);
+         if (event.getWhoClicked() instanceof Player p) {
+            this.sync(p::closeInventory);
+         }
+         return;
+      }
+      if (this.isTresorNavItem(event.getOldCursor()) || this.isTresorNavItem(event.getCursor())) {
+         event.setCancelled(true);
+         return;
+      }
+      for (int rawSlot : event.getRawSlots()) {
+         if (rawSlot >= 45 && rawSlot < 54) {
+            event.setCancelled(true);
+            return;
+         }
+      }
+      this.sync(() -> this.saveTresorAsync(holder, false));
+   }
+
+   @EventHandler
+   public void onTresorClose(InventoryCloseEvent event) {
+      if (!(event.getView().getTopInventory().getHolder() instanceof TresorHolder holder)) {
+         return;
+      }
+      boolean lastViewer = holder.inventory == null || holder.inventory.getViewers().size() <= 1;
+      if (lastViewer) {
+         this.activeTresors.remove(new TresorKey(holder.clanKey, holder.page), holder);
+      }
+      if (!holder.deleted) {
+         this.saveTresorAsync(holder, lastViewer);
+      } else if (lastViewer) {
+         this.releaseTresorLeaseAsync(holder.clanKey, holder.page, holder.leaseOwner);
+      }
+   }
+
+   private void saveTresorAsync(TresorHolder holder, boolean releaseLease) {
+      if (holder.deleted || holder.inventory == null || this.shuttingDown) {
+         return;
+      }
+      final String serialized = this.serializeTresorItems(holder.inventory);
+      final ClanStorage current = this.currentStorage();
+      if (current == null) {
+         return;
+      }
+      try {
+         this.worker.execute(() -> {
+            try {
+               current.saveTresorPage(holder.clanKey, holder.page, serialized);
+               if (releaseLease) {
+                  current.releaseTresorLease(holder.clanKey, holder.page, holder.leaseOwner);
+               } else {
+                  current.acquireTresorLease(holder.clanKey, holder.page, holder.leaseOwner, TRESOR_LEASE_MS);
+               }
+            } catch (Exception exception) {
+               this.plugin.getLogger().log(Level.WARNING, "Clan-Tresor (" + holder.clanKey + " Seite " + holder.page + ") konnte nicht gespeichert werden", exception);
+            }
+         });
+      } catch (RuntimeException ignored) {
+      }
+   }
+
+   public void shutdownFeature() {
+      this.shuttingDown = true;
+      ScheduledFuture<?> scheduled = this.refreshFuture;
+      if (scheduled != null) {
+         scheduled.cancel(false);
+         this.refreshFuture = null;
+      }
+      this.unregisterPlaceholderExpansion();
+      ClanStorage current = this.currentStorage();
+      for (TresorHolder holder : new ArrayList<>(this.activeTresors.values())) {
+         if (holder.inventory != null) {
+            String serialized = holder.deleted ? null : this.serializeTresorItems(holder.inventory);
+            holder.deleted = true;
+            for (org.bukkit.entity.HumanEntity viewer : new ArrayList<>(holder.inventory.getViewers())) {
+               viewer.closeInventory();
+            }
+            if (current != null) {
+               try {
+                  if (serialized != null) {
+                     current.saveTresorPage(holder.clanKey, holder.page, serialized);
+                  }
+                  current.releaseTresorLease(holder.clanKey, holder.page, holder.leaseOwner);
+               } catch (Exception exception) {
+                  this.plugin.getLogger().log(Level.WARNING, "Clan-Tresor konnte beim Beenden nicht gespeichert werden", exception);
+               }
+            }
+         }
+      }
+      this.activeTresors.clear();
+      this.worker.shutdown();
+      try {
+         if (!this.worker.awaitTermination(3L, TimeUnit.SECONDS)) {
+            this.worker.shutdownNow();
+         }
+      } catch (InterruptedException interrupted) {
+         Thread.currentThread().interrupt();
+         this.worker.shutdownNow();
+      }
+   }
+
+   private String serializeTresorItems(Inventory inventory) {
+      ItemStack[] items = new ItemStack[45];
+      boolean any = false;
+      for (int slot = 0; slot < 45; slot++) {
+         ItemStack item = inventory.getItem(slot);
+         if (item != null && !item.getType().isAir() && !this.isTresorNavItem(item)) {
+            items[slot] = item;
+            any = true;
+         }
+      }
+      if (!any) {
+         return "";
+      }
+      try {
+         byte[] bytes = ItemStack.serializeItemsAsBytes(items);
+         return TRESOR_PAPER_PREFIX + Base64.getEncoder().encodeToString(bytes);
+      } catch (RuntimeException exception) {
+         this.plugin.getLogger().log(Level.WARNING, "Paper-Tresor-Serialisierung fehlgeschlagen, nutze YAML-Fallback", exception);
+         YamlConfiguration yaml = new YamlConfiguration();
+         for (int slot = 0; slot < 45; slot++) {
+            if (items[slot] != null) {
+               yaml.set("items." + slot, items[slot]);
+            }
+         }
+         return yaml.saveToString();
+      }
+   }
+
+   private boolean deserializeTresorItems(Inventory inventory, String rawContents) {
+      if (rawContents == null || rawContents.isBlank()) {
+         return true;
+      }
+      if (rawContents.startsWith(TRESOR_PAPER_PREFIX)) {
+         try {
+            byte[] bytes = Base64.getDecoder().decode(rawContents.substring(TRESOR_PAPER_PREFIX.length()));
+            ItemStack[] items = ItemStack.deserializeItemsFromBytes(bytes);
+            for (int slot = 0; slot < Math.min(45, items.length); slot++) {
+               ItemStack item = items[slot];
+               if (item != null && !item.getType().isAir() && !this.isTresorNavItem(item)) {
+                  inventory.setItem(slot, item);
+               }
+            }
+            return true;
+         } catch (RuntimeException exception) {
+            this.plugin.getLogger().log(Level.SEVERE, "Clan-Tresor konnte nicht aus Paper-Bytes geladen werden", exception);
+            return false;
+         }
+      }
+      YamlConfiguration yaml = new YamlConfiguration();
+      try {
+         yaml.loadFromString(rawContents);
+      } catch (InvalidConfigurationException exception) {
+         this.plugin.getLogger().log(Level.SEVERE, "Clan-Tresor YAML ist beschädigt", exception);
+         return false;
+      }
+      org.bukkit.configuration.ConfigurationSection section = yaml.getConfigurationSection("items");
+      if (section == null) {
+         return true;
+      }
+      for (String key : section.getKeys(false)) {
+         try {
+            int slot = Integer.parseInt(key);
+            if (slot >= 0 && slot < 45) {
+               ItemStack item = section.getItemStack(key);
+               if (item != null && !item.getType().isAir() && !this.isTresorNavItem(item)) {
+                  inventory.setItem(slot, item);
+               }
+            }
+         } catch (NumberFormatException ignored) {
+         }
+      }
+      return true;
    }
 
    // ------------------------------------------------------------------ Admin
@@ -2385,7 +3383,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.tell(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
          return;
       }
-      final String usage = "&7Verwendung: &f/clanadmin <disband <Clan> [confirm] | kick <Spieler> | settag <Clan> <Tag> | setcolor <Clan> <Farbe>>";
+      final String usage = "&7Verwendung: &f/clanadmin <disband <Clan> [confirm] | kick <Spieler> | settag <Clan> <Tag> | setcolor <Clan> <Farbe> | tresor <Clan> [Seite] | settings <Clan> | chunk <Clan> <claim|unclaim|tp|list|title> | home <Clan> [Home] | homes <Clan> | delhome <Clan> <Home>>";
       if (args.length == 0) {
          this.tell(sender, "messages.usage-admin", usage);
          return;
@@ -2394,6 +3392,22 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       final String sub = args[0].toLowerCase(Locale.ROOT);
       if (sub.equals("disband")) {
          this.handleAdminDisband(sender, args);
+         return;
+      }
+      if (sub.equals("tresor")) {
+         this.handleAdminTresor(sender, args);
+         return;
+      }
+      if (sub.equals("settings")) {
+         this.handleAdminSettings(sender, args);
+         return;
+      }
+      if (sub.equals("chunk") || sub.equals("chunks")) {
+         this.handleAdminChunk(sender, args);
+         return;
+      }
+      if (sub.equals("home") || sub.equals("homes") || sub.equals("delhome")) {
+         this.handleAdminHomes(sender, sub, args);
          return;
       }
       switch (sub) {
@@ -2417,8 +3431,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       final String tagValue = value.toUpperCase(Locale.ROOT);
       String colorValue = null;
       if (sub.equals("settag")) {
-         int tagMin = this.config.getInt("tag.min", 2);
-         int tagMax = this.config.getInt("tag.max", 5);
+         int tagMin = Math.max(1, Math.min(8, this.config.getInt("tag.min", 2)));
+         int tagMax = Math.max(tagMin, Math.min(8, this.config.getInt("tag.max", 5)));
          if (!tagValue.matches("[A-Z0-9]{" + tagMin + "," + tagMax + "}")) {
             this.tell(sender, "messages.invalid-tag", "&cDer Tag darf nur Buchstaben und Zahlen enthalten (%min% bis %max% Zeichen).",
                "min", Integer.toString(tagMin), "max", Integer.toString(tagMax));
@@ -2452,7 +3466,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
             storage.removeMember(member.uuid);
             this.publishSnapshot(storage.loadSnapshot());
-            return new Res("OK", member.name, memberClan == null ? member.clanKey : memberClan.name);
+            return new Res("OK", member.name, (memberClan == null ? member.clanKey : memberClan.name) + "|" + member.uuid);
          }
 
          ClanData clan = fresh.clans.get(target.toLowerCase(Locale.ROOT));
@@ -2486,9 +3500,25 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                this.tell(sender, "messages.unknown-clan", "&cDen Clan &e%clan% &cgibt es nicht.", "clan", result.a);
                break;
             default: {
+               String shownValue = result.b;
+               if (sub.equals("kick")) {
+                  String[] parts = result.b.split("\\|", 2);
+                  shownValue = parts[0];
+                  if (parts.length > 1) {
+                     try {
+                        UUID kickedId = UUID.fromString(parts[1]);
+                        this.closeTresorsForPlayer(kickedId);
+                        Player online = Bukkit.getPlayer(kickedId);
+                        if (online != null) {
+                           this.tell(online, "messages.kick-target", "&cDu wurdest aus dem Clan geworfen.");
+                        }
+                     } catch (IllegalArgumentException ignored) {
+                     }
+                  }
+               }
                String fallback = sub.equals("kick") ? "&e%player% &awurde aus dem Clan &e%value% &aentfernt."
                   : sub.equals("settag") ? "&aDer Tag von &e%clan% &awurde geändert: &f%value%" : "&aDie Tag-Farbe von &e%clan% &awurde geändert.";
-               this.tell(sender, "messages.admin-" + sub, fallback, "clan", result.a, "player", result.a, "value", result.b);
+               this.tell(sender, "messages.admin-" + sub, fallback, "clan", result.a, "player", result.a, "value", shownValue);
                break;
             }
          }
@@ -2540,6 +3570,11 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return new Res("OK", clan.name, "");
       }, result -> {
          if (result.status.equals("OK")) {
+            this.closeClanTresors(pending.clanKey(), true);
+            ClaimFeature claimFeature = this.plugin.getClaimFeature();
+            if (claimFeature != null) {
+               claimFeature.removeClanChunks(pending.clanKey());
+            }
             this.plugin.getLogger().info("Clan wurde durch bestaetigten Admin-Befehl aufgeloest: clan=" + pending.clanKey() + ", ausgeloest von=" + sender.getName() + ".");
             this.tell(sender, "messages.admin-disband", "&aDer Clan &e%clan% &awurde aufgelöst.", "clan", result.a);
          } else if (result.status.equals("UNKNOWN_CLAN")) {
@@ -2586,6 +3621,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    void handlePrompt(Player player, String input, Prompt prompt) {
+      if (!this.isEnabled() || !player.isOnline()) {
+         return;
+      }
       final String text = input.trim();
       if (text.equalsIgnoreCase("abbrechen") || text.equalsIgnoreCase("cancel")) {
          this.tell(player, "messages.prompt-cancelled", "&7Abgebrochen.");
@@ -2651,10 +3689,292 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }
    }
 
+   private void handleAdminSettings(CommandSender sender, String[] args) {
+      Player player = this.requirePlayer(sender);
+      if (player == null) {
+         return;
+      }
+      if (args.length < 2) {
+         this.tell(sender, "messages.usage-admin", "&7Verwendung: &f/clanadmin settings <Clanname>");
+         return;
+      }
+      ClanData clan = this.findClanByName(this.snapshot, args[1]);
+      if (clan == null) {
+         this.tell(sender, "messages.clan-not-found", "&cDer Clan &e%clan% &cwurde nicht gefunden.", "clan", args[1]);
+         return;
+      }
+      this.menus.openChunkSettings(player, clan.key, false, true);
+   }
+
+   private void handleAdminTresor(CommandSender sender, String[] args) {
+      Player player = this.requirePlayer(sender);
+      if (player == null) {
+         return;
+      }
+      if (args.length < 2 || args.length > 3) {
+         this.send(player, "&7Verwendung: &f/clanadmin tresor <Clan> [Seite]");
+         return;
+      }
+      ClanData clan = this.findClanByName(this.snapshot, args[1]);
+      if (clan == null) {
+         this.tell(player, "messages.clan-gone", "&cDen Clan &e%clan% &cgibt es nicht (mehr).", "clan", args[1]);
+         return;
+      }
+      int page = 1;
+      if (args.length == 3) {
+         try {
+            page = Integer.parseInt(args[2]);
+         } catch (NumberFormatException ignored) {
+            this.send(player, "&7Verwendung: &f/clanadmin tresor <Clan> [1-" + this.tresorPages() + "]");
+            return;
+         }
+      }
+      this.openTresorForClan(player, clan.key, clan.name, page);
+   }
+
+   private void handleAdminChunk(CommandSender sender, String[] args) {
+      Player player = this.requirePlayer(sender);
+      if (player == null) {
+         return;
+      }
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      if (claimFeature == null || !claimFeature.isEnabled()) {
+         this.send(player, "&cDas Claim-Feature ist derzeit nicht verfügbar.");
+         return;
+      }
+      if (args.length >= 3 && !List.of("list", "title", "unclaim").contains(args[1].toLowerCase(Locale.ROOT))
+         && List.of("claim", "unclaim", "tp", "list", "title").contains(args[2].toLowerCase(Locale.ROOT))) {
+         ClanData target = this.findClanByName(this.snapshot, args[1]);
+         if (target == null) {
+            this.tell(player, "messages.clan-gone", "&cDen Clan &e%clan% &cgibt es nicht (mehr).", "clan", args[1]);
+            return;
+         }
+         switch (args[2].toLowerCase(Locale.ROOT)) {
+            case "claim":
+               this.send(player, claimFeature.adminClaimClanChunk(player, target.key, target.name));
+               break;
+            case "unclaim":
+               this.send(player, claimFeature.unclaimClanChunk(player, target.key));
+               break;
+            case "tp": {
+               int number = 1;
+               if (args.length >= 4) {
+                  try {
+                     number = Integer.parseInt(args[3]);
+                  } catch (NumberFormatException ignored) {
+                     this.send(player, "&7Verwendung: &f/clanadmin chunk <Clan> tp [Nr]");
+                     return;
+                  }
+               }
+               this.send(player, claimFeature.teleportToClanChunk(player, target.key, number));
+               break;
+            }
+            case "list": {
+               List<String> chunks = claimFeature.listClanChunks(target.key);
+               if (chunks.isEmpty()) {
+                  this.send(player, "&7Der Clan &e" + target.name + " &7hat keine gesicherten Chunks.");
+               } else {
+                  this.send(player, "&aClan-Chunks von &e" + target.name + " &a(&f" + chunks.size() + "&a): &7" + String.join("&8, &7", chunks));
+               }
+               break;
+            }
+            default: {
+               if (args.length < 4) {
+                  this.send(player, "&7Verwendung: &f/clanadmin chunk <Clan> title <Text|reset>");
+                  return;
+               }
+               this.send(player, claimFeature.adminSetClanChunkTitle(player, String.join(" ", Arrays.copyOfRange(args, 3, args.length)).trim()));
+               break;
+            }
+         }
+         return;
+      }
+      if (args.length < 2) {
+         this.send(player, "&7Verwendung: &f/clanadmin chunk <Clan> <claim | unclaim | tp [Nr] | list | title <Text|reset>>");
+         return;
+      }
+      switch (args[1].toLowerCase(Locale.ROOT)) {
+         case "unclaim":
+            this.send(player, claimFeature.adminUnclaimClanChunk(player));
+            break;
+         case "title":
+            if (args.length < 3) {
+               this.send(player, "&7Verwendung: &f/clanadmin chunk title <Text|reset>");
+               return;
+            }
+            String title = String.join(" ", Arrays.copyOfRange(args, 2, args.length)).trim();
+            this.send(player, claimFeature.adminSetClanChunkTitle(player, title));
+            break;
+         case "list": {
+            if (args.length != 3) {
+               this.send(player, "&7Verwendung: &f/clanadmin chunk list <Clan>");
+               return;
+            }
+            ClanData clan = this.findClanByName(this.snapshot, args[2]);
+            if (clan == null) {
+               this.tell(player, "messages.clan-gone", "&cDen Clan &e%clan% &cgibt es nicht (mehr).", "clan", args[2]);
+               return;
+            }
+            List<String> chunks = claimFeature.listClanChunks(clan.key);
+            if (chunks.isEmpty()) {
+               this.send(player, "&7Der Clan &e" + clan.name + " &7hat keine gesicherten Chunks.");
+            } else {
+               this.send(player, "&aClan-Chunks von &e" + clan.name + " &a(&f" + chunks.size() + "&a): &7" + String.join("&8, &7", chunks));
+            }
+            break;
+         }
+         default:
+            this.send(player, "&7Verwendung: &f/clanadmin chunk <unclaim | title <Text|reset> | list <Clan>>");
+            break;
+      }
+   }
+
+   private void handleAdminHomes(CommandSender sender, String sub, String[] args) {
+      if (sub.equals("homes") || (sub.equals("home") && args.length == 2)) {
+         if (args.length != 2) {
+            this.send(sender, "&7Verwendung: &f/clanadmin homes <Clan>");
+            return;
+         }
+         final String clanName = args[1];
+         this.async(sender, storage -> {
+            Snapshot fresh = storage.loadSnapshot();
+            this.publishSnapshot(fresh);
+            return fresh;
+         }, current -> {
+            ClanData clan = this.findClanByName(current, clanName);
+            if (clan == null) {
+               this.tell(sender, "messages.clan-gone", "&cDen Clan &e%clan% &cgibt es nicht (mehr).", "clan", clanName);
+               return;
+            }
+            List<HomeData> homes = current.homesOf(clan.key);
+            if (homes.isEmpty()) {
+               this.send(sender, "&7Der Clan &e" + clan.name + " &7hat keine Clan-Homes.");
+               return;
+            }
+            this.send(sender, "&aClan-Homes von &e" + clan.name + " &a(&f" + homes.size() + "&a/&f" + this.maxHomes() + "&a):");
+            for (HomeData home : homes) {
+               this.send(sender, "&8- &e" + home.name + " &7(" + (home.serverId.isEmpty() ? "lokal" : home.serverId) + ")");
+            }
+         });
+         return;
+      }
+
+      if (sub.equals("delhome")) {
+         if (args.length != 3) {
+            this.send(sender, "&7Verwendung: &f/clanadmin delhome <Clan> <Home>");
+            return;
+         }
+         final String clanName = args[1];
+         final String homeName = args[2];
+         this.async(sender, storage -> {
+            Snapshot fresh = storage.loadSnapshot();
+            ClanData clan = this.findClanByName(fresh, clanName);
+            if (clan == null) {
+               return new Res("NO_CLAN", clanName, "");
+            }
+            HomeData home = fresh.home(clan.key, homeName);
+            if (home == null) {
+               return new Res("NO_HOME", clan.name, homeName);
+            }
+            storage.deleteHome(clan.key, home.name);
+            this.publishSnapshot(storage.loadSnapshot());
+            return new Res("OK", clan.name, home.name);
+         }, result -> {
+            if (result.status.equals("OK")) {
+               this.send(sender, "&aClan-Home &e" + result.b + " &avon Clan &e" + result.a + " &awurde gelöscht.");
+            } else if (result.status.equals("NO_CLAN")) {
+               this.tell(sender, "messages.clan-gone", "&cDen Clan &e%clan% &cgibt es nicht (mehr).", "clan", result.a);
+            } else if (result.status.equals("NO_HOME")) {
+               this.send(sender, "&cDer Clan &e" + result.a + " &chat kein Home &e" + result.b + "&c.");
+            }
+         });
+         return;
+      }
+
+      // sub == "home" mit <Clan> <Home> -> Admin-Teleport
+      Player player = this.requirePlayer(sender);
+      if (player == null) {
+         return;
+      }
+      if (args.length != 3) {
+         this.send(player, "&7Verwendung: &f/clanadmin home <Clan> <Home>");
+         return;
+      }
+      final String clanName = args[1];
+      final String homeName = args[2];
+      final UUID id = player.getUniqueId();
+      final String localServer = this.resolveServerId();
+      final boolean useDb = this.dbSettings != null;
+      this.async(player, storage -> {
+         Snapshot fresh = storage.loadSnapshot();
+         this.publishSnapshot(fresh);
+         ClanData clan = this.findClanByName(fresh, clanName);
+         if (clan == null) {
+            return new Object[] {"NO_CLAN", null};
+         }
+         HomeData home = fresh.home(clan.key, homeName);
+         if (home == null) {
+            return new Object[] {"NO_HOME", clan.name};
+         }
+         if (useDb && !home.serverId.isEmpty() && !localServer.isEmpty() && !home.serverId.equalsIgnoreCase(localServer)) {
+            storage.savePendingTeleport(id, clan.key, home.name, home.serverId, System.currentTimeMillis() + PENDING_HOME_TP_TIMEOUT_MILLIS);
+            return new Object[] {"REMOTE", home};
+         }
+         return new Object[] {"LOCAL", home};
+      }, outcome -> {
+         if (!player.isOnline()) {
+            return;
+         }
+         String status = (String) outcome[0];
+         switch (status) {
+            case "NO_CLAN":
+               this.tell(player, "messages.clan-gone", "&cDen Clan &e%clan% &cgibt es nicht (mehr).", "clan", clanName);
+               return;
+            case "NO_HOME":
+               this.send(player, "&cDer Clan &e" + outcome[1] + " &chat kein Home &e" + homeName + "&c.");
+               return;
+            case "REMOTE": {
+               HomeData home = (HomeData) outcome[1];
+               if (this.dispatchServerSwitchCommand(player, home.serverId, home.name)) {
+                  this.tell(player, "messages.home-remote", "&eVerbinde dich mit &6%server% &efür das Clan-Home &6%home%&e.", "server", home.serverId, "home", home.name);
+               } else {
+                  this.deletePendingTeleportAsync(id);
+                  this.tell(player, "messages.home-remote-failed", "&cDer Serverwechsel konnte nicht gestartet werden.");
+               }
+               return;
+            }
+            case "LOCAL":
+               this.teleportToLocalHome(player, (HomeData) outcome[1]);
+               return;
+            default:
+               return;
+         }
+      });
+   }
+
+   private ClanData findClanByName(Snapshot current, String input) {
+      if (input == null || input.isBlank()) {
+         return null;
+      }
+      ClanData exact = current.clans.get(input.toLowerCase(Locale.ROOT));
+      if (exact != null) {
+         return exact;
+      }
+      for (ClanData clan : current.clans.values()) {
+         if (clan.name.equalsIgnoreCase(input) || clan.tag.equalsIgnoreCase(input)) {
+            return clan;
+         }
+      }
+      return null;
+   }
+
    // ------------------------------------------------------------------ Tab-Completion
 
    @Override
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+      if (!this.isEnabled()) {
+         return List.of();
+      }
       String name = command.getName().toLowerCase(Locale.ROOT);
       Snapshot current = this.snapshot;
       List<String> options = new ArrayList<>();
@@ -2665,11 +3985,28 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             return List.of();
          }
          if (args.length == 1) {
-            options.addAll(Arrays.asList("disband", "kick", "settag", "setcolor"));
+            options.addAll(Arrays.asList("disband", "kick", "settag", "setcolor", "tresor", "settings", "chunk", "home", "homes", "delhome"));
          } else if (args.length == 2 && args[0].equalsIgnoreCase("kick")) {
             for (MemberData member : current.members.values()) {
                options.add(member.name);
             }
+         } else if (args.length == 2 && (args[0].equalsIgnoreCase("chunk") || args[0].equalsIgnoreCase("chunks"))) {
+            options.addAll(Arrays.asList("unclaim", "title", "list"));
+            for (ClanData clan : current.clans.values()) {
+               options.add(clan.name);
+            }
+         } else if (args.length == 4 && (args[0].equalsIgnoreCase("chunk") || args[0].equalsIgnoreCase("chunks")) && args[2].equalsIgnoreCase("tp")) {
+            ClaimFeature claims = this.plugin.getClaimFeature();
+            ClanData tpClan = this.findClanByName(current, args[1]);
+            if (claims != null && tpClan != null) {
+               int count = claims.countClanChunkRegions(tpClan.key);
+               for (int i = 1; i <= Math.min(count, 50); i++) {
+                  options.add(Integer.toString(i));
+               }
+            }
+         } else if (args.length == 3 && (args[0].equalsIgnoreCase("chunk") || args[0].equalsIgnoreCase("chunks"))
+            && this.findClanByName(current, args[1]) != null) {
+            options.addAll(Arrays.asList("claim", "unclaim", "tp", "list", "title"));
          } else if (args.length == 2) {
             for (ClanData clan : current.clans.values()) {
                options.add(clan.name);
@@ -2683,12 +4020,36 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
          } else if (args.length == 3 && args[0].equalsIgnoreCase("setcolor")) {
             options.addAll(NAMED_COLORS.keySet());
+         } else if (args.length == 3 && args[0].equalsIgnoreCase("tresor")) {
+            int maxPages = this.tresorPages();
+            for (int p = 1; p <= maxPages; p++) {
+               options.add(Integer.toString(p));
+            }
+         } else if (args.length == 3 && (args[0].equalsIgnoreCase("chunk") || args[0].equalsIgnoreCase("chunks"))) {
+            if (args[1].equalsIgnoreCase("title")) {
+               options.add("reset");
+            } else if (args[1].equalsIgnoreCase("list")) {
+               for (ClanData clan : current.clans.values()) {
+                  options.add(clan.name);
+               }
+            }
+         } else if (args.length == 3 && (args[0].equalsIgnoreCase("home") || args[0].equalsIgnoreCase("delhome"))) {
+            this.triggerAsyncRefresh(2000L);
+            ClanData clan = this.findClanByName(current, args[1]);
+            if (clan != null) {
+               for (HomeData home : current.homesOf(clan.key)) {
+                  options.add(home.name);
+               }
+            }
          }
       } else if (name.equals("clan") && sender instanceof Player player) {
+         if (!this.hasFeaturePermission(player, USE_PERMISSION)) {
+            return List.of();
+         }
          MemberData me = current.members.get(player.getUniqueId());
          if (args.length == 1) {
-            options.addAll(Arrays.asList("menu", "create", "invite", "accept", "deny", "join", "leave", "delete", "info", "list", "top", "members", "chat", "kick", "setrole", "roles",
-               "role", "color", "style", "rename", "settag", "settings", "home", "sethome", "seth", "delhome", "delh", "homes", "transfer", "help"));
+            options.addAll(Arrays.asList("menu", "create", "invite", "accept", "deny", "join", "leave", "delete", "info", "list", "top", "members", "kick", "setrole", "roles",
+               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "transfer", "help"));
             PendingDeleteConfirmation pending = this.pendingDeleteConfirmations.get(player.getUniqueId());
             if (me == null || !ClanModel.OWNER.equals(me.roleKey) || pending == null || !pending.clanKey().equals(me.clanKey)
                || (!player.hasPermission(DELETE_CONFIRM_BYPASS_PERMISSION) && pending.expiresAt() <= System.currentTimeMillis())) {
@@ -2700,7 +4061,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             switch (args[0].toLowerCase(Locale.ROOT)) {
                case "invite":
                   for (Player online : Bukkit.getOnlinePlayers()) {
-                     if (!current.members.containsKey(online.getUniqueId())) {
+                     if (!current.members.containsKey(online.getUniqueId()) && player.canSee(online)) {
                         options.add(online.getName());
                      }
                   }
@@ -2743,14 +4104,27 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                   options.add("join");
                   break;
                case "home":
+               case "h":
                case "delhome":
                case "delh":
+                  this.triggerAsyncRefresh(2000L);
                   if (me != null) {
                      for (HomeData home : current.homesOf(me.clanKey)) {
                         options.add(home.name);
                      }
                   }
                   break;
+               case "chunk":
+               case "chunks":
+                  options.addAll(Arrays.asList("claim", "unclaim", "list", "tp"));
+                  break;
+               case "tresor": {
+                  int maxPages = this.tresorPages();
+                  for (int p = 1; p <= maxPages; p++) {
+                     options.add(Integer.toString(p));
+                  }
+                  break;
+               }
                default:
                   break;
             }
@@ -2768,6 +4142,17 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                }
             } else if (first.equals("settings") && (args[1].equalsIgnoreCase("join") || args[1].equalsIgnoreCase("joinmode"))) {
                options.addAll(Arrays.asList("invite", "close", "open"));
+            } else if ((first.equals("chunk") || first.equals("chunks")) && args[1].equalsIgnoreCase("tp") && me != null) {
+               if (current.can(me, "chunks")) {
+                  options.add("set");
+               }
+               ClaimFeature claims = this.plugin.getClaimFeature();
+               if (claims != null) {
+                  int count = claims.countClanChunkRegions(me.clanKey);
+                  for (int i = 1; i <= Math.min(count, 50); i++) {
+                     options.add(Integer.toString(i));
+                  }
+               }
             }
          } else if (args.length == 4 && args[0].equalsIgnoreCase("role") && args[1].equalsIgnoreCase("perm")) {
             options.addAll(ClanModel.PERMISSIONS);
@@ -2862,7 +4247,11 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          try {
             result = task.run(current);
          } catch (Exception exception) {
-            this.plugin.getLogger().log(Level.WARNING, "Clan-System: Datenbankzugriff fehlgeschlagen", exception);
+            if (ResilientJdbc.isTransientConnectionError(exception)) {
+               this.plugin.getLogger().warning("Clan-System: Datenbank vorübergehend nicht erreichbar (" + ResilientJdbc.describeCompact(exception) + ").");
+            } else {
+               this.plugin.getLogger().log(Level.WARNING, "Clan-System: Datenbankzugriff fehlgeschlagen", exception);
+            }
             this.sync(() -> {
                if (onError != null) {
                   onError.run();
@@ -2894,20 +4283,26 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
       @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
       public void onChat(AsyncPlayerChatEvent event) {
+         if (!this.feature.isEnabled()) {
+            return;
+         }
          final Player player = event.getPlayer();
+         final String raw = event.getMessage();
+         if (raw != null) {
+            final String trimmed = raw.trim();
+            if (trimmed.equalsIgnoreCase("@clan") || trimmed.toLowerCase(Locale.ROOT).startsWith("@clan ")) {
+               event.setCancelled(true);
+               final String body = trimmed.length() <= 5 ? "" : trimmed.substring(5).trim();
+               this.feature.runSync(() -> this.feature.handleAtClanChat(player, body));
+               return;
+            }
+         }
          final Prompt prompt = this.feature.hasPrompt(player.getUniqueId()) ? this.feature.takePrompt(player.getUniqueId()) : null;
          if (prompt != null) {
             event.setCancelled(true);
-            final String text = event.getMessage();
+            final String text = raw == null ? "" : raw;
             this.feature.runSync(() -> this.feature.handlePrompt(player, text, prompt));
-            return;
          }
-         if (!this.feature.isChatToggled(player.getUniqueId())) {
-            return;
-         }
-         event.setCancelled(true);
-         final String message = event.getMessage();
-         this.feature.runSync(() -> this.feature.deliverClanChat(player, message));
       }
    }
 }

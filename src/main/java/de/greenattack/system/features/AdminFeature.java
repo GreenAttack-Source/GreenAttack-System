@@ -26,6 +26,15 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
       }
    }
 
+   public void reloadFeature() {
+      this.reload();
+      this.config.addDefault("permissions.admin", ADMIN_PERMISSION);
+      this.config.options().copyDefaults(true);
+      if (ConfigDefaults.merge(this.plugin, this.config, "features/admin/config.yml")) {
+         this.save();
+      }
+   }
+
    public void registerDelegatedCommand(String name, CommandExecutor executor, TabCompleter completer) {
       if (name == null || executor == null) {
          return;
@@ -47,11 +56,23 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
       if (delegated != null) {
          return delegated.executor.onCommand(sender, command, label, args);
       }
+      String adminPerm = this.config.getString("permissions.admin", ADMIN_PERMISSION);
+      boolean isReloadCall = command.getName().equalsIgnoreCase("greenattack")
+         && args.length == 1
+         && args[0].equalsIgnoreCase("reload");
+      if (isReloadCall) {
+         if (!this.plugin.hasSystemPermission(sender, adminPerm)) {
+            this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
+            return true;
+         }
+         this.plugin.reloadFromAdmin(sender);
+         return true;
+      }
       if (!this.isEnabled()) {
          this.sendPath(sender, "messages.disabled", "&cDas Admin-Feature ist derzeit deaktiviert.");
          return true;
       }
-      if (!this.hasFeaturePermission(sender, this.config.getString("permissions.admin", ADMIN_PERMISSION))) {
+      if (!this.hasFeaturePermission(sender, adminPerm)) {
          this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
          return true;
       }
@@ -66,9 +87,7 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
       }
 
       if (command.getName().equalsIgnoreCase("greenattack")) {
-         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
-            this.plugin.reloadFromAdmin(sender);
-         } else if (args.length == 2 && args[0].equalsIgnoreCase("slots")) {
+         if (args.length == 2 && args[0].equalsIgnoreCase("slots")) {
             this.plugin.setSlotLimit(sender, args[1]);
          } else {
             this.sendPath(sender, "messages.usage-greenattack", "&7Verwendung: &f/greenattack reload &7oder &f/greenattack slots <anzahl>");

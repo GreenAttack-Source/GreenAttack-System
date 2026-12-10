@@ -67,6 +67,7 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
 
    private boolean toggleVanish(CommandSender sender, String[] args) {
       if (!this.hasVanishUsePermission(sender)) {
+         this.sendPath(sender, "messages.no-permission", "&cDafür hast du keine Berechtigung.");
          return true;
       }
 
@@ -111,7 +112,7 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
       }
    }
 
-   @EventHandler(priority = EventPriority.HIGHEST)
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onVanishCommand(PlayerCommandPreprocessEvent event) {
       if (this.isEnabled()) {
          String message = event.getMessage();
@@ -127,10 +128,10 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
    }
 
    private boolean inspectInventory(CommandSender sender, String[] args, boolean enderChest) {
-      String type = enderChest ? "ecsee" : "invsee";
       String permissionPath = enderChest ? "permissions.ecsee" : "permissions.invsee";
       String permission = enderChest ? "system.ecsee" : "system.invsee";
       if (!this.hasPermission(sender, permissionPath, permission)) {
+         this.sendPath(sender, "messages.no-permission", "&cDafür hast du keine Berechtigung.");
          return true;
       }
 
@@ -145,9 +146,35 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
          } else {
             Player target = Bukkit.getOnlinePlayers().stream().filter(online -> online.getName().equalsIgnoreCase(args[0])).findFirst().orElse(null);
             if (target != null && (!this.vanishedPlayers.contains(target.getUniqueId()) || this.canSeeVanished(viewer))) {
+               if (!enderChest && target.getUniqueId().equals(viewer.getUniqueId())) {
+                  this.sendPath(viewer, "messages.cannot-inspect-self", "&cDu kannst dein eigenes Inventar nicht mit /invsee bearbeiten.");
+                  return true;
+               }
+               boolean wantsModify = this.hasPermission(
+                  viewer,
+                  enderChest ? "permissions.ecsee-modify" : "permissions.invsee-modify",
+                  enderChest ? "system.ecsee.modify" : "system.invsee.modify"
+               );
+               if (enderChest && wantsModify) {
+                  viewer.openInventory(target.getEnderChest());
+                  String message = this.config.getString("messages.ecsee-opened", "&aDu siehst jetzt die Endertruhe von &e%player%&a.");
+                  this.send(viewer, message.replace("%player%", target.getName()));
+                  return true;
+               }
+               if (wantsModify) {
+                  for (Entry<UUID, InventoryFeature.Inspection> existing : this.inspections.entrySet()) {
+                     if (!existing.getKey().equals(viewer.getUniqueId())
+                        && existing.getValue().target().equals(target.getUniqueId())
+                        && existing.getValue().enderChest() == enderChest
+                        && existing.getValue().modifiable()) {
+                        this.sendPath(viewer, "messages.already-being-edited", "&cDieses Inventar wird bereits von einem anderen Teammitglied bearbeitet.");
+                        return true;
+                     }
+                  }
+               }
                Inventory inventory = this.createInspectionMenu(target, enderChest);
                viewer.openInventory(inventory);
-               this.inspections.put(viewer.getUniqueId(), new InventoryFeature.Inspection(target.getUniqueId(), enderChest, inventory));
+               this.inspections.put(viewer.getUniqueId(), new InventoryFeature.Inspection(target.getUniqueId(), enderChest, inventory, wantsModify));
                String message = this.config
                   .getString(
                      enderChest ? "messages.ecsee-opened" : "messages.invsee-opened",
@@ -252,6 +279,9 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
    }
 
    private boolean canModifyInventory(Player viewer, InventoryFeature.Inspection inspection) {
+      if (!this.isEnabled() || !inspection.modifiable()) {
+         return false;
+      }
       String permissionPath = inspection.enderChest() ? "permissions.ecsee-modify" : "permissions.invsee-modify";
       String permission = inspection.enderChest() ? "system.ecsee.modify" : "system.invsee.modify";
       return this.hasPermission(viewer, permissionPath, permission);
@@ -374,18 +404,26 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
          }
 
          String partial = args[0].toLowerCase(Locale.ROOT);
-         boolean seeVanished = sender instanceof Player viewer && this.canSeeVanished(viewer);
+         boolean seeVanished = !(sender instanceof Player) || this.canSeeVanished((Player) sender);
+         Set<String> hiddenNames = new HashSet<>();
+         if (!seeVanished) {
+            for (UUID vanishedId : this.vanishedPlayers) {
+               Player vanished = Bukkit.getPlayer(vanishedId);
+               if (vanished != null) {
+                  hiddenNames.add(vanished.getName().toLowerCase(Locale.ROOT));
+               }
+            }
+         }
          List<String> online = Bukkit.getOnlinePlayers()
             .stream()
-            .filter(player -> !this.vanishedPlayers.contains(player.getUniqueId()) || seeVanished)
+            .filter(player -> seeVanished || !this.vanishedPlayers.contains(player.getUniqueId()))
             .<String>map(Player::getName)
             .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(partial))
             .toList();
-         // Offline-Spieler werden nur zur Auswahl vorgeschlagen; /invsee und /ecsee öffnen weiterhin
-         // nur Inventare online. Für einen echten Spieler steht sonst "Dieser Spieler ist nicht online."
          List<String> result = new ArrayList<>(online);
-         for (String offline : OfflinePlayerNames.suggest(partial)) {
-            if (!result.contains(offline)) {
+         for (String offline : OfflinePlayerNames.suggest(sender, partial)) {
+            if (!hiddenNames.contains(offline.toLowerCase(Locale.ROOT))
+               && result.stream().noneMatch(existing -> existing.equalsIgnoreCase(offline))) {
                result.add(offline);
             }
          }
@@ -434,11 +472,14 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
       for (Entry<UUID, InventoryFeature.Inspection> entry : List.copyOf(this.inspections.entrySet())) {
          if (entry.getValue().target().equals(leaving)) {
             Player viewer = Bukkit.getPlayer(entry.getKey());
+            Set<Integer> changed = this.pendingInspectionChanges.remove(entry.getKey());
+            if (changed != null && !changed.isEmpty() && viewer != null && this.canModifyInventory(viewer, entry.getValue())) {
+               this.applyInspectionMenu(entry.getValue(), event.getPlayer(), changed);
+            }
+            this.inspections.remove(entry.getKey());
             if (viewer != null) {
                viewer.closeInventory();
             }
-
-            this.inspections.remove(entry.getKey());
          }
       }
    }
@@ -448,6 +489,11 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
       if (event.getWhoClicked() instanceof Player viewer) {
          InventoryFeature.Inspection inspection = this.inspections.get(viewer.getUniqueId());
          if (inspection != null && event.getView().getTopInventory() == inspection.inventory()) {
+            if (!this.isEnabled()) {
+               event.setCancelled(true);
+               viewer.closeInventory();
+               return;
+            }
             int rawSlot = event.getRawSlot();
             if (rawSlot == inspection.inventory().getSize() - 1) {
                event.setCancelled(true);
@@ -563,11 +609,31 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
       this.reload();
       if (!this.isEnabled()) {
          this.clearVanishes();
+         this.closeAllInspections();
       }
    }
 
    public void shutdownFeature() {
       this.clearVanishes();
+      this.closeAllInspections();
+   }
+
+   private void closeAllInspections() {
+      for (Entry<UUID, InventoryFeature.Inspection> entry : List.copyOf(this.inspections.entrySet())) {
+         Player viewer = Bukkit.getPlayer(entry.getKey());
+         Set<Integer> changed = this.pendingInspectionChanges.remove(entry.getKey());
+         if (changed != null && !changed.isEmpty() && viewer != null && this.canModifyInventory(viewer, entry.getValue())) {
+            Player target = Bukkit.getPlayer(entry.getValue().target());
+            if (target != null && target.isOnline()) {
+               this.applyInspectionMenu(entry.getValue(), target, changed);
+               target.updateInventory();
+            }
+         }
+         this.inspections.remove(entry.getKey());
+         if (viewer != null && viewer.getOpenInventory().getTopInventory() == entry.getValue().inventory()) {
+            viewer.closeInventory();
+         }
+      }
       this.inspections.clear();
       this.pendingInspectionChanges.clear();
    }
@@ -596,13 +662,13 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
    }
 
    private boolean canSeeVanished(Player player) {
-      return player.hasPermission("system.vanish.see");
+      return this.hasFeaturePermission(player, this.config.getString("permissions.vanish-see", "system.vanish.see"));
    }
 
    private boolean hasVanishUsePermission(CommandSender sender) {
       String configured = this.config.getString("permissions.vanish", "system.vanish");
       String usePermission = this.config.getString("permissions.vanish-use", "system.vanish.use");
-      return sender.hasPermission(configured) || sender.hasPermission(usePermission);
+      return this.hasFeaturePermission(sender, configured) || this.hasFeaturePermission(sender, usePermission);
    }
 
    private void hideFromUnauthorizedViewers(Player vanished) {
@@ -642,6 +708,6 @@ public final class InventoryFeature extends FeatureModule implements CommandExec
       return this.hasFeaturePermission(sender, this.config.getString(path, fallback));
    }
 
-   private record Inspection(UUID target, boolean enderChest, Inventory inventory) {
+   private record Inspection(UUID target, boolean enderChest, Inventory inventory, boolean modifiable) {
    }
 }

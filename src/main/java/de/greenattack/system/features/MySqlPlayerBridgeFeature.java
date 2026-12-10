@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import de.greenattack.system.GreenAttackSystemPlugin;
+import de.greenattack.system.economy.EconomyService;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -23,8 +24,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +37,7 @@ import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
 import org.bukkit.Statistic;
 import org.bukkit.World;
 import org.bukkit.advancement.Advancement;
@@ -50,9 +52,16 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent.Result;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
@@ -65,13 +74,26 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    private static final String PLAYER_INDEX_TABLE = "mpb_player_index";
    private static final String LOCK_PREFIX = "gcplayer_";
    private static final long JOIN_LOCK_SECONDS = 5L;
+   private static final long SERVER_SWITCH_WAIT_MAX_MS = 3000L;
+   private static final long SERVER_SWITCH_STALE_MS = 8000L;
+   private static final ThreadLocal<Boolean> APPLYING_SYNC = ThreadLocal.withInitial(() -> Boolean.FALSE);
    private final Gson gson = new Gson();
-   private final Map<UUID, Connection> pendingJoinLocks = new ConcurrentHashMap<>();
+   private final Set<UUID> syncingPlayers = ConcurrentHashMap.newKeySet();
+   private final Set<UUID> loadedPlayers = ConcurrentHashMap.newKeySet();
+   private final Set<UUID> localOnlinePlayers = ConcurrentHashMap.newKeySet();
+   private final Map<UUID, Double> cachedNetworkBalances = new ConcurrentHashMap<>();
+   private final Map<UUID, String> cachedNetworkNames = new ConcurrentHashMap<>();
+   private final Map<UUID, PendingMoneyPush> pendingMoneyPushes = new ConcurrentHashMap<>();
    private volatile ExecutorService databaseExecutor;
+   private volatile ExecutorService moneyQueryExecutor;
    private volatile boolean databaseReady;
    private volatile boolean initializing;
    private volatile boolean stopping;
+   private volatile boolean networkMoneySnapshotLoaded;
+   private volatile boolean networkMoneyRefreshing;
+   private volatile long lastNetworkMoneyFetchMs;
    private BukkitTask periodicTask;
+   private BukkitTask moneySyncTask;
    private CommandMap commandMap;
    private Command adminCommand;
    private MySqlPlayerBridgeFeature.ItemArrayCodec itemCodec;
@@ -118,10 +140,20 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
    private void startFeature() {
       this.stopping = false;
+      this.syncingPlayers.clear();
+      this.loadedPlayers.clear();
+      this.localOnlinePlayers.clear();
+      this.pendingMoneyPushes.clear();
+      this.networkMoneySnapshotLoaded = false;
+      this.networkMoneyRefreshing = false;
+      this.lastNetworkMoneyFetchMs = 0L;
+      if (!this.isEnabled()) {
+         return;
+      }
       this.registerAdminCommand();
       boolean syncModulesEnabled = this.hasEnabledModule();
       boolean createMissingPlayerData = this.config.getBoolean("settings.create-missing-player-data", true);
-      if (this.isEnabled() && (syncModulesEnabled || createMissingPlayerData)) {
+      if (syncModulesEnabled || createMissingPlayerData) {
          this.tableBase = this.config.getString("database.main-table-name", "player_data").trim();
          if (!this.tableBase.matches("[A-Za-z0-9_]{1,42}")) {
             this.tableBase = "player_data";
@@ -129,12 +161,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          }
 
          if (this.usesItems()) {
-            try {
-               this.itemCodec = new MySqlPlayerBridgeFeature.ItemArrayCodec();
-            } catch (Exception exception) {
-               this.plugin.getLogger().severe("NBTAPI fehlt oder ist inkompatibel; Inventar-, Rüstungs- und Endertruhen-Sync kann nicht starten.");
-               return;
-            }
+            this.itemCodec = new MySqlPlayerBridgeFeature.ItemArrayCodec();
          }
 
          this.databaseExecutor = Executors.newSingleThreadExecutor(task -> {
@@ -142,10 +169,24 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
             thread.setDaemon(true);
             return thread;
          });
+         if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.MONEY)) {
+            this.moneyQueryExecutor = Executors.newSingleThreadExecutor(task -> {
+               Thread thread = new Thread(task, "GreenAttack-BaltopSync");
+               thread.setDaemon(true);
+               return thread;
+            });
+         }
          this.initializeDatabase();
+         for (Player online : Bukkit.getOnlinePlayers()) {
+            this.loadedPlayers.add(online.getUniqueId());
+            this.localOnlinePlayers.add(online.getUniqueId());
+         }
          if (syncModulesEnabled) {
             long delaySeconds = Math.max(1L, this.config.getLong("syncTask.delay", 90L));
             this.periodicTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::saveOnlinePlayers, delaySeconds * 20L, delaySeconds * 20L);
+            if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.MONEY)) {
+               this.moneySyncTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickMoneySync, 20L, 20L);
+            }
          }
       }
    }
@@ -162,14 +203,20 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                try {
                   Class.forName(url.startsWith("jdbc:mariadb:") ? "org.mariadb.jdbc.Driver" : "com.mysql.cj.jdbc.Driver");
 
-                  try (Connection connection = DriverManager.getConnection(url, user, password)) {
+                  try (Connection connection = ResilientJdbc.getConnection(url, user, password)) {
                      this.createTables(connection);
                   }
 
                   this.databaseReady = true;
                   this.plugin.getLogger().info("MySqlPlayerBridge-Datenbank ist bereit; aktive Module: " + String.join(", ", this.enabledModuleNames()));
+                  if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.MONEY)) {
+                     this.refreshNetworkMoneyCacheAsync(null);
+                  }
                } catch (Exception exception) {
                   this.logBridgeError("Datenbankverbindung oder Tabellenerstellung fehlgeschlagen.", exception);
+                  if (ResilientJdbc.isTransientConnectionError(exception) && !this.stopping && this.plugin.isEnabled()) {
+                     Bukkit.getScheduler().runTaskLater(this.plugin, this::initializeDatabase, 300L);
+                  }
                } finally {
                   this.initializing = false;
                }
@@ -189,7 +236,8 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          String database = this.config.getString("database.name", "").trim();
          if (!host.isEmpty() && !database.isEmpty()) {
             int port = Math.max(1, Math.min(65535, this.config.getInt("database.port", 3306)));
-            return "jdbc:mysql://" + host + ":" + port + "/" + database + "?autoReconnect=true";
+            int timeout = Math.max(1000, Math.min(30000, this.config.getInt("database.connection-timeout-ms", 3000)));
+            return "jdbc:mysql://" + host + ":" + port + "/" + database + "?connectTimeout=" + timeout + "&socketTimeout=5000&autoReconnect=true";
          } else {
             return null;
          }
@@ -201,7 +249,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       if (url == null) {
          throw new SQLException("Datenbankverbindung ist unvollständig konfiguriert.");
       } else {
-         return DriverManager.getConnection(url, this.config.getString("database.user", ""), this.config.getString("database.password", ""));
+         return ResilientJdbc.getConnection(url, this.config.getString("database.user", ""), this.config.getString("database.password", ""));
       }
    }
 
@@ -280,15 +328,31 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    }
 
    private void updatePlayerIndex(Connection connection, UUID uuid, String playerName, boolean online) throws SQLException {
-      String sql = "INSERT INTO `mpb_player_index` (`uuid`,`player_name`,`timestamp`,`online`,`server_id`) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE `player_name`=VALUES(`player_name`), `timestamp`=VALUES(`timestamp`), `online`=VALUES(`online`), `server_id`=VALUES(`server_id`)";
-
-      try (PreparedStatement statement = connection.prepareStatement(sql)) {
-         statement.setString(1, uuid.toString());
-         statement.setString(2, playerName);
-         statement.setString(3, Long.toString(System.currentTimeMillis()));
-         statement.setBoolean(4, online);
-         statement.setString(5, online ? this.config.getString("settings.server-id", "") : "");
-         statement.executeUpdate();
+      String localServer = this.config.getString("settings.server-id", "").trim();
+      if (online) {
+         String sql = "INSERT INTO `mpb_player_index` (`uuid`,`player_name`,`timestamp`,`online`,`server_id`) VALUES (?,?,?,?,?) "
+            + "ON DUPLICATE KEY UPDATE `player_name`=VALUES(`player_name`), `timestamp`=VALUES(`timestamp`), `online`=VALUES(`online`), `server_id`=VALUES(`server_id`)";
+         try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, uuid.toString());
+            statement.setString(2, playerName);
+            statement.setString(3, Long.toString(System.currentTimeMillis()));
+            statement.setBoolean(4, true);
+            statement.setString(5, localServer);
+            statement.executeUpdate();
+         }
+      } else {
+         String sql = localServer.isEmpty()
+            ? "UPDATE `mpb_player_index` SET `player_name`=?, `timestamp`=?, `online`=FALSE, `server_id`='' WHERE `uuid`=?"
+            : "UPDATE `mpb_player_index` SET `player_name`=?, `timestamp`=?, `online`=FALSE, `server_id`='' WHERE `uuid`=? AND (`server_id`=? OR `server_id`='')";
+         try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, playerName);
+            statement.setString(2, Long.toString(System.currentTimeMillis()));
+            statement.setString(3, uuid.toString());
+            if (!localServer.isEmpty()) {
+               statement.setString(4, localServer);
+            }
+            statement.executeUpdate();
+         }
       }
    }
 
@@ -373,11 +437,17 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
    private void onPlayerJoin(Player player) {
       if (this.isEnabled()) {
+         this.localOnlinePlayers.add(player.getUniqueId());
          if (this.hasEnabledModule() || this.config.getBoolean("settings.create-missing-player-data", true)) {
+            UUID uuid = player.getUniqueId();
+            this.loadedPlayers.remove(uuid);
+            this.syncingPlayers.add(uuid);
+
             MySqlPlayerBridgeFeature.PlayerSnapshot joinSnapshot;
             try {
                joinSnapshot = this.captureSnapshot(player);
             } catch (Exception exception) {
+               this.syncingPlayers.remove(uuid);
                this.handleSyncFailure(player, exception);
                return;
             }
@@ -390,95 +460,155 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                      () -> {
                         if (player.isOnline() && this.databaseReady) {
                            this.syncOnJoin(player, joinSnapshot);
-                        } else if (player.isOnline() && this.config.getBoolean("settings.kickPlayerOnSyncFail", true)) {
-                           this.queueKick(
-                              player, "messages.database-not-ready", "&cDeine Daten können gerade nicht geladen werden. Bitte versuche es später erneut."
-                           );
+                        } else {
+                           this.syncingPlayers.remove(uuid);
+                           if (player.isOnline() && this.config.getBoolean("settings.kickPlayerOnSyncFail", true)) {
+                              this.queueKick(
+                                 player, "messages.database-not-ready", "&cDeine Daten können gerade nicht geladen werden. Bitte versuche es später erneut."
+                              );
+                           }
                         }
                      }
                   );
+               } else {
+                  this.syncingPlayers.remove(uuid);
                }
             } else {
                ExecutorService executor = this.databaseExecutor;
                if (executor != null && !executor.isShutdown()) {
                   executor.execute(() -> this.syncOnJoin(player, joinSnapshot));
+               } else {
+                  this.syncingPlayers.remove(uuid);
                }
             }
+         }
+      }
+   }
+
+   private boolean isMarkedOnlineOnOtherServerRecently(Connection connection, UUID uuid) throws SQLException {
+      String localServer = this.config.getString("settings.server-id", "").trim();
+      if (localServer.isEmpty()) {
+         return false;
+      }
+      try (PreparedStatement stmt = connection.prepareStatement("SELECT `online`,`server_id`,`timestamp` FROM `mpb_player_index` WHERE `uuid`=? LIMIT 1")) {
+         stmt.setString(1, uuid.toString());
+         try (ResultSet rs = stmt.executeQuery()) {
+            if (!rs.next()) {
+               return false;
+            }
+            boolean online = rs.getBoolean("online");
+            String otherServer = rs.getString("server_id");
+            if (!online || otherServer == null || otherServer.isBlank() || otherServer.equalsIgnoreCase(localServer)) {
+               return false;
+            }
+            long ts = 0L;
+            try {
+               ts = Long.parseLong(String.valueOf(rs.getObject("timestamp")));
+            } catch (NumberFormatException ignored) {
+            }
+            return ts > 0L && (System.currentTimeMillis() - ts) < SERVER_SWITCH_STALE_MS;
          }
       }
    }
 
    private void syncOnJoin(Player player, MySqlPlayerBridgeFeature.PlayerSnapshot joinSnapshot) {
       UUID uuid = player.getUniqueId();
-      Connection connection = null;
-      boolean retained = false;
+      long deadline = System.currentTimeMillis() + SERVER_SWITCH_WAIT_MAX_MS;
 
-      try {
-         connection = this.acquirePlayerLock(uuid);
-         if (this.playerIndexExists(connection, uuid)) {
-            Map<MySqlPlayerBridgeFeature.Module, Map<String, Object>> stored = this.loadPlayer(connection, uuid);
-            for (MySqlPlayerBridgeFeature.Module module : MySqlPlayerBridgeFeature.Module.values()) {
-               Map<String, Object> values = joinSnapshot.data.get(module);
-               if (this.isModuleEnabled(module) && !stored.containsKey(module) && values != null) {
-                  this.upsert(connection, module, uuid, values);
-                  stored.put(module, values);
+      while (true) {
+         Connection connection = null;
+         try {
+            connection = this.acquirePlayerLock(uuid);
+            if (this.isMarkedOnlineOnOtherServerRecently(connection, uuid) && System.currentTimeMillis() < deadline && player.isOnline()) {
+               this.releasePlayerLock(connection, uuid);
+               connection = null;
+               try {
+                  Thread.sleep(150L);
+               } catch (InterruptedException interrupted) {
+                  Thread.currentThread().interrupt();
+                  this.syncingPlayers.remove(uuid);
+                  return;
                }
+               continue;
             }
-            this.updatePlayerIndex(connection, uuid, player.getName(), true);
-            this.pendingJoinLocks.put(uuid, connection);
-            Connection heldConnection = connection;
-            retained = true;
-            Bukkit.getScheduler().runTask(this.plugin, () -> {
-               if (this.pendingJoinLocks.get(uuid) == heldConnection) {
+
+            if (this.playerIndexExists(connection, uuid)) {
+               Map<MySqlPlayerBridgeFeature.Module, Map<String, Object>> stored = this.loadPlayer(connection, uuid);
+               for (MySqlPlayerBridgeFeature.Module module : MySqlPlayerBridgeFeature.Module.values()) {
+                  Map<String, Object> values = joinSnapshot.data.get(module);
+                  if (this.isModuleEnabled(module) && !stored.containsKey(module) && values != null) {
+                     this.upsert(connection, module, uuid, values);
+                     stored.put(module, values);
+                  }
+               }
+               this.updatePlayerIndex(connection, uuid, player.getName(), true);
+               this.releasePlayerLock(connection, uuid);
+               connection = null;
+
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
                   try {
                      if (player.isOnline()) {
                         this.applySnapshot(player, stored);
+                        this.loadedPlayers.add(uuid);
                      }
                   } catch (Exception exception) {
                      this.handleSyncFailure(player, exception);
                   } finally {
-                     this.releasePendingLock(uuid, heldConnection);
+                     this.syncingPlayers.remove(uuid);
                   }
-               }
-            });
+               });
+               return;
+            }
+
+            if (!this.config.getBoolean("settings.no-entry-protection", false) || this.config.getBoolean("settings.create-missing-player-data", true)) {
+               this.saveSnapshot(connection, joinSnapshot, true);
+               this.releasePlayerLock(connection, uuid);
+               connection = null;
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
+                  this.syncingPlayers.remove(uuid);
+                  if (player.isOnline()) {
+                     this.loadedPlayers.add(uuid);
+                     this.sendBridgeMessage(player, "messages.first-join", "&7Deine Spielerdaten wurden &aerstellt&7.");
+                  }
+               });
+               return;
+            }
+
+            this.syncingPlayers.remove(uuid);
+            this.queueKick(player, "messages.no-entry", "&cFür dich sind keine synchronisierten Spielerdaten vorhanden.");
             return;
-         }
-
-         if (!this.config.getBoolean("settings.no-entry-protection", false) || this.config.getBoolean("settings.create-missing-player-data", true)) {
-            this.saveSnapshot(connection, joinSnapshot, true);
-            Bukkit.getScheduler().runTask(this.plugin, () -> {
-               if (player.isOnline()) {
-                  this.sendBridgeMessage(player, "messages.first-join", "&7Deine Spielerdaten wurden &aerstellt&7.");
-               }
-            });
+         } catch (Exception exception) {
+            this.syncingPlayers.remove(uuid);
+            this.handleSyncFailure(player, exception);
             return;
-         }
-
-         this.queueKick(player, "messages.no-entry", "&cFür dich sind keine synchronisierten Spielerdaten vorhanden.");
-      } catch (Exception exception) {
-         this.handleSyncFailure(player, exception);
-         return;
-      } finally {
-         if (!retained) {
-            this.releasePlayerLock(connection, uuid);
-         }
-      }
-   }
-
-   private void releasePendingLock(UUID uuid, Connection connection) {
-      if (this.pendingJoinLocks.remove(uuid, connection)) {
-         ExecutorService executor = this.databaseExecutor;
-         if (executor != null && !executor.isShutdown()) {
-            executor.execute(() -> this.releasePlayerLock(connection, uuid));
-         } else {
-            this.releasePlayerLock(connection, uuid);
+         } finally {
+            if (connection != null) {
+               this.releasePlayerLock(connection, uuid);
+            }
          }
       }
    }
 
    private void onPlayerQuit(Player player) {
       UUID uuid = player.getUniqueId();
-      Connection pending = this.pendingJoinLocks.remove(uuid);
+      if (this.loadedPlayers.contains(uuid) && !this.syncingPlayers.contains(uuid) && this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.MONEY)) {
+         EconomyService service = this.plugin.getEconomyService();
+         if (service != null) {
+            double finalBal = service.balance(player);
+            if (Double.isFinite(finalBal)) {
+               this.cachedNetworkBalances.put(uuid, finalBal);
+               if (player.getName() != null && !player.getName().isBlank()) {
+                  this.cachedNetworkNames.put(uuid, player.getName());
+               }
+            }
+         }
+      }
+      this.localOnlinePlayers.remove(uuid);
+      this.syncingPlayers.remove(uuid);
+      boolean wasLoaded = this.loadedPlayers.remove(uuid);
+      if (!wasLoaded || !this.databaseReady || !this.isEnabled()) {
+         return;
+      }
       ExecutorService executor = this.databaseExecutor;
       if (executor != null && !executor.isShutdown()) {
          Map<MySqlPlayerBridgeFeature.Module, Map<String, Object>> snapshot;
@@ -486,30 +616,21 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
             snapshot = this.captureSnapshot(player).data;
          } catch (Exception exception) {
             this.logBridgeError("Spielerdaten konnten beim Verlassen nicht erfasst werden: " + player.getName(), exception);
-            if (pending != null) {
-               executor.execute(() -> this.releasePlayerLock(pending, uuid));
-            }
-
             return;
          }
 
+         String playerName = player.getName();
          executor.execute(() -> {
-            Connection connection = pending;
+            Connection connection = null;
             try {
-               if (connection == null) {
-                  connection = this.acquirePlayerLock(uuid);
-               }
-               this.saveSnapshot(connection, new MySqlPlayerBridgeFeature.PlayerSnapshot(uuid, player.getName(), snapshot), false);
+               connection = this.acquirePlayerLock(uuid);
+               this.saveSnapshot(connection, new MySqlPlayerBridgeFeature.PlayerSnapshot(uuid, playerName, snapshot), false);
             } catch (Exception exception) {
-               this.logBridgeError("Spielerdaten konnten beim Verlassen nicht gespeichert werden: " + player.getName(), exception);
+               this.logBridgeError("Spielerdaten konnten beim Verlassen nicht gespeichert werden: " + playerName, exception);
             } finally {
                this.releasePlayerLock(connection, uuid);
             }
          });
-      } else {
-         if (pending != null) {
-            this.releasePlayerLock(pending, uuid);
-         }
       }
    }
 
@@ -521,13 +642,20 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
             ExecutorService executor = this.databaseExecutor;
             if (executor != null && !executor.isShutdown()) {
                for (Player player : Bukkit.getOnlinePlayers()) {
+                  if (!this.loadedPlayers.contains(player.getUniqueId()) || this.syncingPlayers.contains(player.getUniqueId())) {
+                     continue;
+                  }
                   try {
                      MySqlPlayerBridgeFeature.PlayerSnapshot snapshot = this.captureSnapshot(player);
                      executor.execute(() -> {
-                        try (Connection connection = this.acquirePlayerLock(snapshot.uuid)) {
+                        Connection connection = null;
+                        try {
+                           connection = this.acquirePlayerLock(snapshot.uuid);
                            this.saveSnapshot(connection, snapshot, true);
                         } catch (Exception exception) {
                            this.handleSyncFailure(player, exception);
+                        } finally {
+                           this.releasePlayerLock(connection, snapshot.uuid);
                         }
                      });
                   } catch (Exception exception) {
@@ -559,13 +687,21 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                case ADVANCEMENTS -> Map.of("advancements", this.serializeAdvancements(player));
                case STATISTICS -> Map.of("stats", this.serializeStatistics(player));
                case MONEY -> this.captureMoney(player);
-               case KRISTALL -> Map.of("crystals", this.plugin.getKristallFeature().getBalance(player.getUniqueId()));
+               case KRISTALL -> this.captureKristall(player);
             };
             data.put(module, row);
          }
       }
 
       return new MySqlPlayerBridgeFeature.PlayerSnapshot(player.getUniqueId(), player.getName(), data);
+   }
+
+   private Map<String, Object> captureKristall(Player player) {
+      KristallFeature kristall = this.plugin.getKristallFeature();
+      if (kristall == null) {
+         return Map.of();
+      }
+      return Map.of("crystals", kristall.getBalance(player.getUniqueId()));
    }
 
    private Map<String, Object> captureLocation(Player player) {
@@ -598,17 +734,21 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
    private Map<String, Object> captureMoney(Player player) {
       Economy economy = this.getEconomy();
-      if (economy == null) {
-         throw new IllegalStateException("Vault-Economy-Modul ist aktiviert, aber kein Vault-Anbieter verfügbar ist.");
-      } else {
+      if (economy != null) {
          return Map.of("money", economy.getBalance(player));
       }
+      EconomyService service = this.plugin.getEconomyService();
+      if (service != null) {
+         return Map.of("money", service.balance(player));
+      }
+      this.warn("Vault-/Economy-Modul ist aktiviert, aber kein Economy-Anbieter verfügbar.");
+      return Map.of();
    }
 
    private void applySnapshot(Player player, Map<MySqlPlayerBridgeFeature.Module, Map<String, Object>> snapshot) throws Exception {
       for (MySqlPlayerBridgeFeature.Module module : MySqlPlayerBridgeFeature.Module.values()) {
          Map<String, Object> row = snapshot.get(module);
-         if (row != null) {
+         if (row != null && !row.isEmpty()) {
             switch (module) {
                case INVENTORY:
                   player.getInventory().setStorageContents(this.itemCodec.deserialize(this.string(row, "inventory")));
@@ -636,15 +776,20 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                   this.applyGamemode(player, row);
                   break;
                case EXP:
-                  player.setExp(this.number(row.get("exp")).floatValue());
-                  player.setLevel(this.number(row.get("exp_level")).intValue());
+                  float exp = this.number(row.get("exp")).floatValue();
+                  if (!Float.isFinite(exp)) exp = 0.0F;
+                  player.setExp(Math.max(0.0F, Math.min(1.0F, exp)));
+                  player.setLevel(Math.max(0, this.number(row.get("exp_level")).intValue()));
                   break;
                case HEALTH:
                   this.applyHealth(player, row);
                   break;
                case SATURATION:
-                  player.setFoodLevel(this.number(row.get("food_level")).intValue());
-                  player.setSaturation(this.number(row.get("saturation")).floatValue());
+                  int food = Math.max(0, Math.min(20, this.number(row.get("food_level")).intValue()));
+                  float sat = this.number(row.get("saturation")).floatValue();
+                  if (!Float.isFinite(sat)) sat = 0.0F;
+                  player.setFoodLevel(food);
+                  player.setSaturation(Math.max(0.0F, Math.min(food, sat)));
                   break;
                case EFFECTS:
                   this.applyEffects(player, this.string(row, "effects"));
@@ -656,12 +801,18 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                   this.applyStatistics(player, this.string(row, "stats"));
                   break;
                case MONEY:
-                  this.applyMoney(player, this.number(row.get("money")).doubleValue());
+                  Object rawMoney = row.get("money");
+                  if (rawMoney != null) {
+                     this.applyMoney(player, this.number(rawMoney).doubleValue());
+                  }
                   break;
                case KRISTALL:
-                  this.plugin.getKristallFeature().applySyncedBalance(
-                     player.getUniqueId(), Math.max(0L, this.number(row.get("crystals")).longValue())
-                  );
+                  KristallFeature kristall = this.plugin.getKristallFeature();
+                  if (kristall != null && row.containsKey("crystals")) {
+                     kristall.applySyncedBalance(
+                        player.getUniqueId(), Math.max(0L, this.number(row.get("crystals")).longValue())
+                     );
+                  }
                   break;
             }
          }
@@ -704,6 +855,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       if (attribute != null) {
          attribute.setBaseValue(maxHealth);
       }
+      double effectiveMax = attribute == null ? maxHealth : Math.max(1.0, attribute.getValue());
 
       boolean scaled = this.bool(row.get("health_scaled"));
       player.setHealthScaled(scaled);
@@ -711,21 +863,342 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          player.setHealthScale(Math.max(1.0, this.number(row.get("health_scale")).doubleValue()));
       }
 
-      player.setHealth(Math.min(maxHealth, Math.max(0.0, this.number(row.get("health")).doubleValue())));
+      double rawHealth = this.number(row.get("health")).doubleValue();
+      double safeHealth = !Double.isFinite(rawHealth) ? effectiveMax : Math.min(effectiveMax, Math.max(0.5, rawHealth));
+      player.setHealth(safeHealth);
    }
 
    private void applyMoney(Player player, double amount) {
-      Economy economy = this.getEconomy();
-      if (economy == null) {
-         throw new IllegalStateException("Vault-Economy-Modul ist aktiviert, aber kein Vault-Anbieter verfügbar ist.");
+      if (!Double.isFinite(amount) || amount < 0.0) {
+         return;
       }
+      this.cachedNetworkBalances.put(player.getUniqueId(), amount);
+      if (player.getName() != null && !player.getName().isBlank()) {
+         this.cachedNetworkNames.put(player.getUniqueId(), player.getName());
+      }
+      APPLYING_SYNC.set(Boolean.TRUE);
+      try {
+         Economy economy = this.getEconomy();
+         if (economy != null) {
+            double current = economy.getBalance(player);
+            if (amount > current) {
+               economy.depositPlayer(player, amount - current);
+            } else if (amount < current) {
+               economy.withdrawPlayer(player, current - amount);
+            }
+            return;
+         }
+         EconomyService service = this.plugin.getEconomyService();
+         if (service != null) {
+            double current = service.balance(player);
+            if (amount > current) {
+               service.deposit(player, amount - current);
+            } else if (amount < current) {
+               service.withdraw(player, current - amount);
+            }
+         } else {
+            this.warn("Vault-/Economy-Modul ist aktiviert, aber kein Economy-Anbieter verfügbar.");
+         }
+      } finally {
+         APPLYING_SYNC.remove();
+      }
+   }
 
-      double current = economy.getBalance(player);
-      if (amount > current) {
-         economy.depositPlayer(player, amount - current);
-      } else if (amount < current) {
-         economy.withdrawPlayer(player, current - amount);
+   public boolean isMoneySyncActive() {
+      return this.isEnabled() && this.databaseReady && !this.stopping && this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.MONEY);
+   }
+
+   public boolean hasAuthoritativeMoneySnapshot() {
+      return this.isMoneySyncActive() && this.networkMoneySnapshotLoaded;
+   }
+
+   public boolean isOnlineLocally(UUID uuid) {
+      return uuid != null && this.localOnlinePlayers.contains(uuid);
+   }
+
+   public Double getCachedNetworkBalance(UUID uuid) {
+      return uuid == null ? null : this.cachedNetworkBalances.get(uuid);
+   }
+
+   public String getCachedNetworkName(UUID uuid) {
+      return uuid == null ? null : this.cachedNetworkNames.get(uuid);
+   }
+
+   public void notifyBalanceChanged(UUID uuid, String playerName, double newBalance, boolean forceOverwrite) {
+      if (uuid == null || !Double.isFinite(newBalance) || Boolean.TRUE.equals(APPLYING_SYNC.get())) {
+         return;
       }
+      if (!this.isMoneySyncActive()) {
+         return;
+      }
+      if (!forceOverwrite && this.syncingPlayers.contains(uuid)) {
+         return;
+      }
+      this.cachedNetworkBalances.put(uuid, newBalance);
+      if (playerName != null && !playerName.isBlank()) {
+         this.cachedNetworkNames.put(uuid, playerName);
+      }
+      this.pendingMoneyPushes.compute(uuid, (id, prev) -> new PendingMoneyPush(
+         (playerName != null && !playerName.isBlank()) ? playerName : (prev == null ? null : prev.playerName),
+         newBalance,
+         forceOverwrite || (prev != null && prev.forceOverwrite)
+      ));
+      if (forceOverwrite) {
+         this.lastNetworkMoneyFetchMs = 0L;
+      }
+   }
+
+   private void tickMoneySync() {
+      if (!this.isMoneySyncActive()) {
+         return;
+      }
+      if (!this.pendingMoneyPushes.isEmpty()) {
+         ExecutorService executor = this.databaseExecutor;
+         if (executor != null && !executor.isShutdown()) {
+            executor.execute(this::flushPendingMoneyPushes);
+         }
+      }
+      long now = System.currentTimeMillis();
+      if (now - this.lastNetworkMoneyFetchMs >= 15000L && !this.networkMoneyRefreshing) {
+         this.refreshNetworkMoneyCacheAsync(null);
+      }
+   }
+
+   private boolean isMarkedOnlineOnOtherServerAnyTime(Connection connection, UUID uuid) throws SQLException {
+      String localServer = this.config.getString("settings.server-id", "").trim();
+      try (PreparedStatement stmt = connection.prepareStatement("SELECT `online`,`server_id`,`timestamp` FROM `mpb_player_index` WHERE `uuid`=? LIMIT 1")) {
+         stmt.setString(1, uuid.toString());
+         try (ResultSet rs = stmt.executeQuery()) {
+            if (!rs.next() || !rs.getBoolean("online")) {
+               return false;
+            }
+            String otherServer = rs.getString("server_id");
+            if (!localServer.isEmpty() && otherServer != null && otherServer.equalsIgnoreCase(localServer)) {
+               return false;
+            }
+            long ts = 0L;
+            try {
+               ts = Long.parseLong(String.valueOf(rs.getObject("timestamp")));
+            } catch (NumberFormatException ignored) {
+            }
+            // Ignore crashed/stale server flags older than 5 minutes
+            return ts <= 0L || (System.currentTimeMillis() - ts) < 300_000L;
+         }
+      }
+   }
+
+   private void flushPendingMoneyPushes() {
+      if (!this.isMoneySyncActive() || this.pendingMoneyPushes.isEmpty()) {
+         return;
+      }
+      Map<UUID, PendingMoneyPush> batch = new LinkedHashMap<>();
+      for (UUID key : new ArrayList<>(this.pendingMoneyPushes.keySet())) {
+         PendingMoneyPush removed = this.pendingMoneyPushes.remove(key);
+         if (removed != null) {
+            batch.put(key, removed);
+         }
+      }
+      if (batch.isEmpty()) {
+         return;
+      }
+      try (Connection connection = this.openConnection()) {
+         String moneyTable = this.tableName(MySqlPlayerBridgeFeature.Module.MONEY);
+         String upsertMoney = "INSERT INTO `" + moneyTable + "` (`uuid`,`money`) VALUES (?,?) ON DUPLICATE KEY UPDATE `money`=VALUES(`money`)";
+         String upsertName = "INSERT INTO `mpb_player_index` (`uuid`,`player_name`,`timestamp`,`online`,`server_id`) VALUES (?,?,?,FALSE,'') "
+            + "ON DUPLICATE KEY UPDATE `player_name`=VALUES(`player_name`)";
+         try (PreparedStatement moneyStmt = connection.prepareStatement(upsertMoney);
+              PreparedStatement nameStmt = connection.prepareStatement(upsertName)) {
+            String nowStr = Long.toString(System.currentTimeMillis());
+            for (Map.Entry<UUID, PendingMoneyPush> entry : batch.entrySet()) {
+               UUID uuid = entry.getKey();
+               PendingMoneyPush push = entry.getValue();
+               boolean safeToWrite = push.forceOverwrite
+                  || this.localOnlinePlayers.contains(uuid)
+                  || !this.isMarkedOnlineOnOtherServerAnyTime(connection, uuid);
+               if (!safeToWrite) {
+                  continue;
+               }
+               moneyStmt.setString(1, uuid.toString());
+               moneyStmt.setDouble(2, push.balance);
+               moneyStmt.executeUpdate();
+               this.cachedNetworkBalances.put(uuid, push.balance);
+               if (push.playerName != null && !push.playerName.isBlank()) {
+                  nameStmt.setString(1, uuid.toString());
+                  nameStmt.setString(2, push.playerName);
+                  nameStmt.setString(3, nowStr);
+                  nameStmt.executeUpdate();
+                  this.cachedNetworkNames.put(uuid, push.playerName);
+               }
+            }
+         }
+      } catch (SQLException ex) {
+         if (!ResilientJdbc.isTransientConnectionError(ex)) {
+            this.logBridgeError("Kontostand-Sync konnte nicht in die Datenbank geschrieben werden.", ex);
+         }
+      }
+   }
+
+   public void fetchLiveBalancesForBaltop(java.util.function.Consumer<NetworkMoneySnapshot> callback) {
+      if (!this.isMoneySyncActive()) {
+         callback.accept(null);
+         return;
+      }
+      if (!this.pendingMoneyPushes.isEmpty()) {
+         ExecutorService dbExec = this.databaseExecutor;
+         if (dbExec != null && !dbExec.isShutdown()) {
+            dbExec.execute(this::flushPendingMoneyPushes);
+         }
+      }
+      long now = System.currentTimeMillis();
+      if (this.networkMoneySnapshotLoaded && (now - this.lastNetworkMoneyFetchMs) < 3000L) {
+         callback.accept(this.buildLiveMergedSnapshotOnMainThread());
+         return;
+      }
+      this.refreshNetworkMoneyCacheAsync(callback);
+   }
+
+   private void refreshNetworkMoneyCacheAsync(java.util.function.Consumer<NetworkMoneySnapshot> callback) {
+      ExecutorService queryExec = this.moneyQueryExecutor;
+      if (!this.isMoneySyncActive() || queryExec == null || queryExec.isShutdown()) {
+         if (callback != null) {
+            callback.accept(null);
+         }
+         return;
+      }
+      this.networkMoneyRefreshing = true;
+      final String moneyTable = this.tableName(MySqlPlayerBridgeFeature.Module.MONEY);
+      queryExec.execute(() -> {
+         Map<UUID, Double> dbBalances = new LinkedHashMap<>();
+         Map<UUID, String> dbNames = new LinkedHashMap<>();
+         boolean ok = false;
+         try (Connection connection = this.openConnection();
+              PreparedStatement stmt = connection.prepareStatement(
+                 "SELECT m.`uuid`, m.`money`, i.`player_name` FROM `" + moneyTable + "` m LEFT JOIN `mpb_player_index` i ON m.`uuid` = i.`uuid`"
+              );
+              ResultSet rs = stmt.executeQuery()) {
+            while (rs.next()) {
+               String rawUuid = rs.getString(1);
+               if (rawUuid == null || rawUuid.isBlank()) {
+                  continue;
+               }
+               UUID uuid;
+               try {
+                  uuid = UUID.fromString(rawUuid.trim());
+               } catch (IllegalArgumentException ignored) {
+                  continue;
+               }
+               Object rawMoney = rs.getObject(2);
+               if (rawMoney == null) {
+                  continue;
+               }
+               double money = this.number(rawMoney).doubleValue();
+               if (!Double.isFinite(money)) {
+                  continue;
+               }
+               dbBalances.put(uuid, Math.max(0.0, money));
+               String name = rs.getString(3);
+               if (name != null && !name.isBlank()) {
+                  dbNames.put(uuid, name);
+               }
+            }
+            ok = true;
+         } catch (SQLException ex) {
+            if (!ResilientJdbc.isTransientConnectionError(ex)) {
+               this.logBridgeError("Baltop-Kontostände konnten nicht abgefragt werden.", ex);
+            }
+         } finally {
+            this.networkMoneyRefreshing = false;
+         }
+
+         if (!ok) {
+            if (callback != null && this.plugin.isEnabled()) {
+               try {
+                  Bukkit.getScheduler().runTask(this.plugin, () -> {
+                     if (this.plugin.isEnabled()) {
+                        callback.accept(this.networkMoneySnapshotLoaded ? this.buildLiveMergedSnapshotOnMainThread() : null);
+                     }
+                  });
+               } catch (RuntimeException ignored) {
+               }
+            }
+            return;
+         }
+
+         // Merge DB snapshot into thread-safe caches while preserving pending pushes & local online players
+         Set<UUID> keepKeys = ConcurrentHashMap.newKeySet();
+         keepKeys.addAll(dbBalances.keySet());
+         keepKeys.addAll(this.localOnlinePlayers);
+         keepKeys.addAll(this.pendingMoneyPushes.keySet());
+         for (Map.Entry<UUID, Double> e : dbBalances.entrySet()) {
+            UUID id = e.getKey();
+            if (!this.localOnlinePlayers.contains(id) && !this.pendingMoneyPushes.containsKey(id)) {
+               this.cachedNetworkBalances.put(id, e.getValue());
+            }
+         }
+         this.cachedNetworkBalances.keySet().removeIf(id -> !keepKeys.contains(id));
+         this.cachedNetworkNames.putAll(dbNames);
+         this.lastNetworkMoneyFetchMs = System.currentTimeMillis();
+         this.networkMoneySnapshotLoaded = true;
+
+         if (this.plugin.isEnabled()) {
+            try {
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
+                  if (!this.plugin.isEnabled()) {
+                     return;
+                  }
+                  NetworkMoneySnapshot merged = this.buildLiveMergedSnapshotOnMainThread();
+                  if (this.plugin.getEconomyService() instanceof de.greenattack.system.economy.GreenAttackEconomyService ga) {
+                     Set<UUID> protectedLocal = new java.util.HashSet<>(this.localOnlinePlayers);
+                     protectedLocal.addAll(this.syncingPlayers);
+                     protectedLocal.addAll(this.pendingMoneyPushes.keySet());
+                     ga.reconcileWithNetworkBalances(dbBalances, dbNames, protectedLocal);
+                  }
+                  if (callback != null) {
+                     callback.accept(merged);
+                  }
+               });
+            } catch (RuntimeException ignored) {
+            }
+         }
+      });
+   }
+
+   private NetworkMoneySnapshot buildLiveMergedSnapshotOnMainThread() {
+      Map<UUID, Double> mergedBalances = new LinkedHashMap<>(this.cachedNetworkBalances);
+      Map<UUID, String> mergedNames = new LinkedHashMap<>(this.cachedNetworkNames);
+      for (Map.Entry<UUID, PendingMoneyPush> entry : this.pendingMoneyPushes.entrySet()) {
+         mergedBalances.put(entry.getKey(), entry.getValue().balance);
+         if (entry.getValue().playerName != null && !entry.getValue().playerName.isBlank()) {
+            mergedNames.put(entry.getKey(), entry.getValue().playerName);
+         }
+      }
+      EconomyService service = this.plugin.getEconomyService();
+      if (service != null) {
+         for (Player online : Bukkit.getOnlinePlayers()) {
+            UUID id = online.getUniqueId();
+            if (this.syncingPlayers.contains(id)) {
+               continue;
+            }
+            double live = service instanceof de.greenattack.system.economy.GreenAttackEconomyService ga
+               ? ga.localBalanceDirect(id)
+               : service.balance(online);
+            if (Double.isFinite(live)) {
+               mergedBalances.put(id, Math.max(0.0, live));
+               this.cachedNetworkBalances.put(id, Math.max(0.0, live));
+            }
+            if (online.getName() != null && !online.getName().isBlank()) {
+               mergedNames.put(id, online.getName());
+               this.cachedNetworkNames.put(id, online.getName());
+            }
+         }
+      }
+      return new NetworkMoneySnapshot(mergedBalances, mergedNames);
+   }
+
+   private record PendingMoneyPush(String playerName, double balance, boolean forceOverwrite) {
+   }
+
+   public record NetworkMoneySnapshot(Map<UUID, Double> balances, Map<UUID, String> names) {
    }
 
    private String serializeEffects(Player player) {
@@ -733,7 +1206,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
       for (PotionEffect effect : player.getActivePotionEffects()) {
          JsonObject value = new JsonObject();
-         value.addProperty("type", effect.getType().getName());
+         value.addProperty("type", effect.getType().getKey().toString());
          value.addProperty("duration", effect.getDuration());
          value.addProperty("amplifier", effect.getAmplifier());
          value.addProperty("ambient", effect.isAmbient());
@@ -745,10 +1218,22 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       return this.encodeJson(effects);
    }
 
+   @SuppressWarnings("deprecation")
    private void applyEffects(Player player, String encoded) {
+      for (PotionEffect existing : new ArrayList<>(player.getActivePotionEffects())) {
+         player.removePotionEffect(existing.getType());
+      }
       for (JsonElement element : this.decodeJson(encoded)) {
          JsonObject value = element.getAsJsonObject();
-         PotionEffectType type = PotionEffectType.getByName(value.get("type").getAsString());
+         String rawType = value.get("type").getAsString();
+         PotionEffectType type = null;
+         NamespacedKey key = NamespacedKey.fromString(rawType.toLowerCase(Locale.ROOT));
+         if (key != null) {
+            type = Registry.EFFECT.get(key);
+         }
+         if (type == null) {
+            type = PotionEffectType.getByName(rawType);
+         }
          if (type != null) {
             player.addPotionEffect(
                new PotionEffect(
@@ -966,6 +1451,56 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       this.onPlayerQuit(event.getPlayer());
    }
 
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+   public void onDropWhileSyncing(PlayerDropItemEvent event) {
+      if (this.syncingPlayers.contains(event.getPlayer().getUniqueId())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+   public void onClickWhileSyncing(InventoryClickEvent event) {
+      if (this.syncingPlayers.contains(event.getWhoClicked().getUniqueId())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+   public void onDragWhileSyncing(InventoryDragEvent event) {
+      if (this.syncingPlayers.contains(event.getWhoClicked().getUniqueId())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+   public void onPickupWhileSyncing(EntityPickupItemEvent event) {
+      if (event.getEntity() instanceof Player player && this.syncingPlayers.contains(player.getUniqueId())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+   public void onInteractWhileSyncing(PlayerInteractEvent event) {
+      if (this.syncingPlayers.contains(event.getPlayer().getUniqueId())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+   public void onSwapHandWhileSyncing(PlayerSwapHandItemsEvent event) {
+      if (this.syncingPlayers.contains(event.getPlayer().getUniqueId())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.LOWEST)
+   public void onDeathWhileSyncing(PlayerDeathEvent event) {
+      if (this.syncingPlayers.contains(event.getEntity().getUniqueId())) {
+         event.setKeepInventory(true);
+         event.getDrops().clear();
+      }
+   }
+
    private void registerAdminCommand() {
       String name = this.config.getString("settings.command-prefix", "mpb").toLowerCase(Locale.ROOT).trim();
       if (!name.matches("[a-z0-9_-]+")) {
@@ -973,11 +1508,8 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       }
 
       try {
-         if (!(this.plugin.getServer().getClass().getMethod("getCommandMap").invoke(this.plugin.getServer()) instanceof CommandMap map)) {
-            throw new IllegalStateException("CommandMap nicht verfügbar.");
-         }
-
-         if (this.adminCommand != null) {
+         CommandMap map = this.plugin.getServer().getCommandMap();
+         if (this.adminCommand != null && this.commandMap != null) {
             this.adminCommand.unregister(this.commandMap);
          }
 
@@ -988,6 +1520,10 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
             }
 
             public List<String> tabComplete(CommandSender sender, String alias, String[] args) {
+               if (!MySqlPlayerBridgeFeature.this.isEnabled()
+                  || !MySqlPlayerBridgeFeature.this.hasFeaturePermission(sender, MySqlPlayerBridgeFeature.this.config.getString("settings.admin-permission", "system.mysqlplayerbridge.admin"))) {
+                  return List.of();
+               }
                if (args.length == 1) {
                   return List.of("sync", "status").stream().filter(option -> option.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
                } else {
@@ -1004,12 +1540,16 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
             }
          };
          this.commandMap.register(this.plugin.getName().toLowerCase(Locale.ROOT), this.adminCommand);
-      } catch (ReflectiveOperationException | RuntimeException exception) {
+      } catch (RuntimeException exception) {
          this.warn("MySqlPlayerBridge-Verwaltungsbefehl konnte nicht registriert werden: " + exception.getMessage());
       }
    }
 
    private boolean executeAdminCommand(CommandSender sender, String[] args, String label) {
+      if (!this.isEnabled()) {
+         sender.sendMessage(this.message("messages.status-off", "&eDas Feature MySqlPlayerBridge ist deaktiviert."));
+         return true;
+      }
       if (!this.hasFeaturePermission(sender, this.config.getString("settings.admin-permission", "system.mysqlplayerbridge.admin"))) {
          sender.sendMessage(this.message("messages.no-permission", "&cDazu hast du keine Rechte."));
          return true;
@@ -1067,6 +1607,9 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          }
 
          for (Player target : targets) {
+            if (!this.loadedPlayers.contains(target.getUniqueId()) || this.syncingPlayers.contains(target.getUniqueId())) {
+               continue;
+            }
             MySqlPlayerBridgeFeature.PlayerSnapshot snapshot;
             try {
                snapshot = this.captureSnapshot(target);
@@ -1078,10 +1621,14 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
             ExecutorService executor = this.databaseExecutor;
             if (executor != null && !executor.isShutdown()) {
                executor.execute(() -> {
-                  try (Connection connection = this.acquirePlayerLock(snapshot.uuid)) {
+                  Connection connection = null;
+                  try {
+                     connection = this.acquirePlayerLock(snapshot.uuid);
                      this.saveSnapshot(connection, snapshot, true);
                   } catch (Exception exception) {
                      this.handleSyncFailure(target, exception);
+                  } finally {
+                     this.releasePlayerLock(connection, snapshot.uuid);
                   }
                });
             }
@@ -1181,7 +1728,14 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    }
 
    private boolean bool(Object value) {
-      return value instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(value));
+      if (value instanceof Boolean bool) {
+         return bool;
+      }
+      if (value instanceof Number number) {
+         return number.intValue() != 0;
+      }
+      String text = String.valueOf(value).trim();
+      return text.equals("1") || Boolean.parseBoolean(text);
    }
 
    private void logBridgeError(String message, Throwable exception) {
@@ -1200,10 +1754,20 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
    private void shutdownRuntime(boolean saveOnline) {
       this.stopping = true;
+      boolean wasReady = this.databaseReady;
       this.databaseReady = false;
       if (this.periodicTask != null) {
          this.periodicTask.cancel();
          this.periodicTask = null;
+      }
+      if (this.moneySyncTask != null) {
+         this.moneySyncTask.cancel();
+         this.moneySyncTask = null;
+      }
+      ExecutorService queryExec = this.moneyQueryExecutor;
+      if (queryExec != null) {
+         queryExec.shutdownNow();
+         this.moneyQueryExecutor = null;
       }
 
       if (this.adminCommand != null && this.commandMap != null) {
@@ -1213,28 +1777,27 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
       ExecutorService executor = this.databaseExecutor;
       if (executor != null) {
-         if (saveOnline && this.hasEnabledModule()) {
+         if (saveOnline && wasReady && this.hasEnabledModule()) {
             for (Player player : Bukkit.getOnlinePlayers()) {
+               if (!this.loadedPlayers.contains(player.getUniqueId()) || this.syncingPlayers.contains(player.getUniqueId())) {
+                  continue;
+               }
                try {
                   MySqlPlayerBridgeFeature.PlayerSnapshot snapshot = this.captureSnapshot(player);
                   executor.execute(() -> {
-                     try (Connection connectionx = this.acquirePlayerLock(snapshot.uuid)) {
-                        this.saveSnapshot(connectionx, snapshot, true);
+                     Connection connection = null;
+                     try {
+                        connection = this.acquirePlayerLock(snapshot.uuid);
+                        this.saveSnapshot(connection, snapshot, false);
                      } catch (Exception exception) {
                         this.logBridgeError("Abschlussspeicherung fehlgeschlagen für " + snapshot.name, exception);
+                     } finally {
+                        this.releasePlayerLock(connection, snapshot.uuid);
                      }
                   });
                } catch (Exception exception) {
                   this.logBridgeError("Abschlussspeicherung konnte nicht vorbereitet werden.", exception);
                }
-            }
-         }
-
-         for (Entry<UUID, Connection> entry : this.pendingJoinLocks.entrySet()) {
-            if (this.pendingJoinLocks.remove(entry.getKey(), entry.getValue())) {
-               Connection connection = entry.getValue();
-               UUID uuid = entry.getKey();
-               executor.execute(() -> this.releasePlayerLock(connection, uuid));
             }
          }
 
@@ -1252,42 +1815,54 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          this.databaseExecutor = null;
          this.initializing = false;
       }
+      this.syncingPlayers.clear();
+      this.loadedPlayers.clear();
    }
 
    private static final class ItemArrayCodec {
-      private final Method toNbt;
-      private final Method fromNbt;
-      private final Constructor<?> containerConstructor;
-      private final Method toString;
+      private static final String PAPER_PREFIX = "PAPER_V1:";
+      private final Method legacyFromNbt;
+      private final Constructor<?> legacyContainerConstructor;
 
-      private ItemArrayCodec() throws Exception {
-         Plugin plugin = Bukkit.getPluginManager().getPlugin("NBTAPI");
-         if (plugin != null && plugin.isEnabled()) {
-            ClassLoader loader = plugin.getClass().getClassLoader();
-            Class<?> nbtItem = Class.forName("de.tr7zw.nbtapi.NBTItem", true, loader);
-            Class<?> nbtCompound = Class.forName("de.tr7zw.nbtapi.NBTCompound", true, loader);
-            Class<?> nbtContainer = Class.forName("de.tr7zw.nbtapi.NBTContainer", true, loader);
-            this.toNbt = nbtItem.getDeclaredMethod("convertItemArraytoNBT", ItemStack[].class);
-            this.fromNbt = nbtItem.getDeclaredMethod("convertNBTtoItemArray", nbtCompound);
-            this.containerConstructor = nbtContainer.getConstructor(String.class);
-            this.toString = nbtContainer.getMethod("toString");
-         } else {
-            throw new IllegalStateException("NBTAPI ist nicht aktiviert.");
+      private ItemArrayCodec() {
+         Method fromNbt = null;
+         Constructor<?> containerCtor = null;
+         try {
+            Plugin plugin = Bukkit.getPluginManager().getPlugin("NBTAPI");
+            if (plugin != null && plugin.isEnabled()) {
+               ClassLoader loader = plugin.getClass().getClassLoader();
+               Class<?> nbtItem = Class.forName("de.tr7zw.nbtapi.NBTItem", true, loader);
+               Class<?> nbtCompound = Class.forName("de.tr7zw.nbtapi.NBTCompound", true, loader);
+               Class<?> nbtContainer = Class.forName("de.tr7zw.nbtapi.NBTContainer", true, loader);
+               fromNbt = nbtItem.getDeclaredMethod("convertNBTtoItemArray", nbtCompound);
+               containerCtor = nbtContainer.getConstructor(String.class);
+            }
+         } catch (Throwable ignored) {
          }
+         this.legacyFromNbt = fromNbt;
+         this.legacyContainerConstructor = containerCtor;
       }
 
-      private String serialize(ItemStack[] items) throws Exception {
-         // Method.invoke is varargs: passing ItemStack[] directly expands it into
-         // one reflection argument per slot. Keep the array as the single API argument.
-         Object container = this.toNbt.invoke(null, (Object)items);
-         String value = (String)this.toString.invoke(container);
-         return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+      private String serialize(ItemStack[] items) {
+         ItemStack[] safe = items == null ? new ItemStack[0] : items;
+         byte[] bytes = ItemStack.serializeItemsAsBytes(safe);
+         return PAPER_PREFIX + Base64.getEncoder().encodeToString(bytes);
       }
 
       private ItemStack[] deserialize(String value) throws Exception {
-         String decoded = new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
-         Object container = this.containerConstructor.newInstance(decoded);
-         return (ItemStack[])this.fromNbt.invoke(null, container);
+         if (value == null || value.isEmpty()) {
+            return new ItemStack[0];
+         }
+         if (value.startsWith(PAPER_PREFIX)) {
+            byte[] bytes = Base64.getDecoder().decode(value.substring(PAPER_PREFIX.length()));
+            return ItemStack.deserializeItemsFromBytes(bytes);
+         }
+         if (this.legacyFromNbt != null && this.legacyContainerConstructor != null) {
+            String decoded = new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
+            Object container = this.legacyContainerConstructor.newInstance(decoded);
+            return (ItemStack[])this.legacyFromNbt.invoke(null, container);
+         }
+         throw new IllegalStateException("Altes NBTAPI-Datenformat gefunden, aber NBTAPI ist nicht installiert.");
       }
    }
 

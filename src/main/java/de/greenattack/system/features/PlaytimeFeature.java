@@ -54,14 +54,14 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
    private final Object stateLock = new Object();
    private final Map<UUID, PlaytimeFeature.Session> activeSessions = new HashMap<>();
    private final Map<UUID, PlaytimeFeature.PendingTime> pendingTimes = new HashMap<>();
-   private String tableName;
-   private String dailyTableName;
-   private String jdbcUrl;
-   private String databaseUser;
-   private String databasePassword;
-   private ZoneId timeZone = ZoneId.of("Europe/Berlin");
-   private long afkTimeoutMillis = 300000L;
-   private boolean storageReady;
+   private volatile String tableName;
+   private volatile String dailyTableName;
+   private volatile String jdbcUrl;
+   private volatile String databaseUser;
+   private volatile String databasePassword;
+   private volatile ZoneId timeZone = ZoneId.of("Europe/Berlin");
+   private volatile long afkTimeoutMillis = 300000L;
+   private volatile boolean storageReady;
    private BukkitTask collectTask;
    private BukkitTask flushTask;
 
@@ -84,10 +84,27 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
    }
 
    public void reloadFeature() {
+      boolean wasReady = this.storageReady;
+      if (wasReady) {
+         this.collectActiveTime(System.currentTimeMillis());
+      }
       super.reload();
       this.ensureDefaults();
       this.loadTimeSettings();
       this.initializeStorage();
+      if (!this.isEnabled() || !this.storageReady) {
+         synchronized (this.stateLock) {
+            this.activeSessions.clear();
+         }
+         if (wasReady && this.plugin.isEnabled()) {
+            Bukkit.getScheduler().runTaskAsynchronously(this.plugin, this::flushPending);
+         }
+      } else {
+         long now = System.currentTimeMillis();
+         for (Player player : Bukkit.getOnlinePlayers()) {
+            this.startSession(player, now);
+         }
+      }
       this.scheduleTasks();
    }
 
@@ -301,6 +318,9 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
                   this.plugin
                      .getLogger()
                      .warning("Playtime-Speicherung konnte nicht gestartet werden. Prüfe features/playtime/config.yml: " + exception.getMessage());
+                  if (ResilientJdbc.isTransientConnectionError(exception) && this.plugin.isEnabled()) {
+                     this.schedulePlaytimeDbRecovery();
+                  }
                }
             }
          } else {
@@ -342,8 +362,45 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
       }
    }
 
+   private void schedulePlaytimeDbRecovery() {
+      Bukkit.getScheduler().runTaskLaterAsynchronously(this.plugin, () -> {
+         if (!this.plugin.isEnabled() || !this.isEnabled() || this.storageReady || this.jdbcUrl == null) {
+            return;
+         }
+         try (Connection connection = this.openDatabaseConnection()) {
+            boolean oldSchema = this.tableExists(connection, this.tableName);
+            try (Statement statement = connection.createStatement()) {
+               statement.executeUpdate(
+                  "CREATE TABLE IF NOT EXISTS `"
+                     + this.tableName
+                     + "` (`player_uuid` CHAR(36) NOT NULL, `player_name` VARCHAR(32) NOT NULL, `first_joined_at_ms` BIGINT NOT NULL DEFAULT 0, `online_seconds` BIGINT NOT NULL DEFAULT 0, `playtime_seconds` BIGINT NOT NULL DEFAULT 0, `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (`player_uuid`), INDEX `idx_greenattack_playtime_name` (`player_name`)) ENGINE=InnoDB"
+               );
+            }
+            this.migrateOldSchema(connection, oldSchema);
+            try (Statement statement = connection.createStatement()) {
+               statement.executeUpdate(
+                  "CREATE TABLE IF NOT EXISTS `"
+                     + this.dailyTableName
+                     + "` (`player_uuid` CHAR(36) NOT NULL, `play_date` DATE NOT NULL, `online_seconds` BIGINT NOT NULL DEFAULT 0, `playtime_seconds` BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (`player_uuid`,`play_date`), INDEX `idx_greenattack_playtime_date` (`play_date`)) ENGINE=InnoDB"
+               );
+            }
+            this.storageReady = true;
+            Bukkit.getScheduler().runTask(this.plugin, () -> {
+               if (this.plugin.isEnabled() && this.isEnabled()) {
+                  this.scheduleTasks();
+               }
+            });
+            this.plugin.getLogger().info("Netzwerkweite Spielzeit nachträglich bereit (Tabellen '" + this.tableName + "' und '" + this.dailyTableName + "').");
+         } catch (SQLException ex) {
+            if (ResilientJdbc.isTransientConnectionError(ex) && this.plugin.isEnabled()) {
+               this.schedulePlaytimeDbRecovery();
+            }
+         }
+      }, 300L);
+   }
+
    private Connection openDatabaseConnection() throws SQLException {
-      return DriverManager.getConnection(this.jdbcUrl, this.databaseUser, this.databasePassword);
+      return ResilientJdbc.getConnection(this.jdbcUrl, this.databaseUser, this.databasePassword);
    }
 
    private void scheduleTasks() {
@@ -388,12 +445,17 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
             }
          }
 
-         Bukkit.getScheduler().runTaskAsynchronously(this.plugin, this::flushPending);
+         if (this.plugin.isEnabled()) {
+            Bukkit.getScheduler().runTaskAsynchronously(this.plugin, this::flushPending);
+         }
       }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onMove(PlayerMoveEvent event) {
+      if (!this.storageReady || !this.isEnabled()) {
+         return;
+      }
       if (event.getTo() != null) {
          Location from = event.getFrom();
          Location to = event.getTo();
@@ -409,53 +471,63 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onInteract(PlayerInteractEvent event) {
-      this.markActive(event.getPlayer());
+      if (this.storageReady && this.isEnabled()) {
+         this.markActive(event.getPlayer());
+      }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onChat(AsyncChatEvent event) {
-      this.markActive(event.getPlayer());
+      if (this.storageReady && this.isEnabled()) {
+         this.markActive(event.getPlayer());
+      }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onCommandInput(PlayerCommandPreprocessEvent event) {
-      this.markActive(event.getPlayer());
+      if (this.storageReady && this.isEnabled()) {
+         this.markActive(event.getPlayer());
+      }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onAnimation(PlayerAnimationEvent event) {
-      this.markActive(event.getPlayer());
+      if (this.storageReady && this.isEnabled()) {
+         this.markActive(event.getPlayer());
+      }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onItemHeld(PlayerItemHeldEvent event) {
-      this.markActive(event.getPlayer());
+      if (this.storageReady && this.isEnabled()) {
+         this.markActive(event.getPlayer());
+      }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onDrop(PlayerDropItemEvent event) {
-      this.markActive(event.getPlayer());
+      if (this.storageReady && this.isEnabled()) {
+         this.markActive(event.getPlayer());
+      }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onSwap(PlayerSwapHandItemsEvent event) {
-      this.markActive(event.getPlayer());
+      if (this.storageReady && this.isEnabled()) {
+         this.markActive(event.getPlayer());
+      }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onInventoryClick(InventoryClickEvent event) {
-      if (event.getWhoClicked() instanceof Player player) {
+      if (this.storageReady && this.isEnabled() && event.getWhoClicked() instanceof Player player) {
          this.markActive(player);
       }
    }
 
    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
    public void onCombat(EntityDamageByEntityEvent event) {
-      if (event.getDamager() instanceof Player player) {
-         this.markActive(player);
-      }
-
-      if (event.getEntity() instanceof Player player) {
+      if (this.storageReady && this.isEnabled() && event.getDamager() instanceof Player player) {
          this.markActive(player);
       }
    }
@@ -642,7 +714,7 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
    }
 
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-      if (args.length == 1 && this.hasFeaturePermission(sender, this.config.getString("permissions.admin", "system.playtime.admin"))) {
+      if (this.isEnabled() && args.length == 1 && this.hasFeaturePermission(sender, this.config.getString("permissions.admin", "system.playtime.admin"))) {
          String prefix = args[0].toLowerCase(Locale.ROOT);
          return Bukkit.getOnlinePlayers()
             .stream()
@@ -656,7 +728,9 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
    }
 
    private void lookup(UUID uuid, String playerName, CommandSender sender, boolean self) {
-      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> this.readPlaytime(uuid, playerName, sender, self));
+      if (this.plugin.isEnabled()) {
+         Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> this.readPlaytime(uuid, playerName, sender, self));
+      }
    }
 
    private synchronized void readPlaytime(UUID uuid, String playerName, CommandSender sender, boolean self) {
@@ -673,7 +747,7 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
                try (PreparedStatement statement = connection.prepareStatement(
                      "SELECT `player_uuid`,`player_name`,`first_joined_at_ms`,`online_seconds`,`playtime_seconds` FROM `"
                         + this.tableName
-                        + "` WHERE LOWER(`player_name`)=LOWER(?) ORDER BY `updated_at` DESC LIMIT 1"
+                        + "` WHERE `player_name`=? ORDER BY `updated_at` DESC LIMIT 1"
                   )) {
                   statement.setString(1, playerName);
 
@@ -715,12 +789,10 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
 
             if (resolvedUuid != null && totals != null) {
                LocalDate today = LocalDate.now(this.timeZone);
-               LocalDate currentWeekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-               LocalDate weekStart = currentWeekStart.minusWeeks(1L);
-               LocalDate weekEnd = currentWeekStart.minusDays(1L);
-               LocalDate currentMonthStart = today.withDayOfMonth(1);
-               LocalDate monthStart = currentMonthStart.minusMonths(1L);
-               LocalDate monthEnd = currentMonthStart.minusDays(1L);
+               LocalDate weekStart = today.minusDays(6L);
+               LocalDate weekEnd = today;
+               LocalDate monthStart = today.minusDays(29L);
+               LocalDate monthEnd = today;
                long todaySeconds = this.readDailyPlaytime(connection, resolvedUuid, today, today);
                long weekSeconds = this.readDailyPlaytime(connection, resolvedUuid, weekStart, weekEnd);
                long monthSeconds = this.readDailyPlaytime(connection, resolvedUuid, monthStart, monthEnd);
@@ -829,7 +901,7 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
       };
       if (Bukkit.isPrimaryThread()) {
          sendLines.run();
-      } else {
+      } else if (this.plugin.isEnabled()) {
          Bukkit.getScheduler().runTask(this.plugin, sendLines);
       }
    }
@@ -940,7 +1012,7 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
       }
 
       private PlaytimeFeature.TimeDelta consume(long now, long afkTimeout, ZoneId zone) {
-         long seconds = Math.max(0L, now - this.lastAccountedAt) / 1000L;
+         long seconds = Math.min(86400L, Math.max(0L, now - this.lastAccountedAt) / 1000L);
          if (seconds == 0L) {
             return PlaytimeFeature.TimeDelta.empty();
          }

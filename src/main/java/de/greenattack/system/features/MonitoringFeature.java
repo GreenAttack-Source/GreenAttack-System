@@ -21,20 +21,56 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.scheduler.BukkitTask;
 
 public final class MonitoringFeature extends FeatureModule implements CommandExecutor, TabCompleter, Listener {
    private static final Set<String> ELEMENTS = Set.of(
       "ping", "tps", "mspt", "tick", "cpu", "ram", "zeit", "time", "loc", "pos", "coords", "dir", "facing", "online", "spieler"
    );
    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
-   private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
+   private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacySection();
    private final OperatingSystemMXBean operatingSystem;
+   private BukkitTask updateTask;
 
    public MonitoringFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "monitoring");
       this.operatingSystem = ManagementFactory.getOperatingSystemMXBean() instanceof OperatingSystemMXBean extended ? extended : null;
       Bukkit.getPluginManager().registerEvents(this, plugin);
-      Bukkit.getScheduler().runTaskTimer(plugin, this::updateActionBars, 20L, 20L);
+      this.startUpdateTask();
+   }
+
+   private void startUpdateTask() {
+      if (this.updateTask != null) {
+         this.updateTask.cancel();
+         this.updateTask = null;
+      }
+      if (this.isEnabled() && this.plugin.isEnabled()) {
+         this.updateTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::updateActionBars, 20L, 20L);
+      }
+   }
+
+   public void reloadFeature() {
+      this.reload();
+      if (!this.isEnabled()) {
+         if (this.updateTask != null) {
+            this.updateTask.cancel();
+            this.updateTask = null;
+         }
+         for (Player player : Bukkit.getOnlinePlayers()) {
+            if (this.config.contains("formats." + player.getUniqueId())) {
+               player.sendActionBar(LEGACY.deserialize(""));
+            }
+         }
+      } else {
+         this.startUpdateTask();
+      }
+   }
+
+   public void shutdownFeature() {
+      if (this.updateTask != null) {
+         this.updateTask.cancel();
+         this.updateTask = null;
+      }
    }
 
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
@@ -141,7 +177,11 @@ public final class MonitoringFeature extends FeatureModule implements CommandExe
 
    private void updateActionBars() {
       if (this.isEnabled()) {
+         String usePermission = this.config.getString("permissions.use", "system.monitoring.use");
          for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!this.hasFeaturePermission(player, usePermission)) {
+               continue;
+            }
             String format = this.config.getString("formats." + player.getUniqueId());
             if (format != null && !format.isBlank()) {
                List<String> parts = new ArrayList<>();
@@ -226,11 +266,16 @@ public final class MonitoringFeature extends FeatureModule implements CommandExe
 
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
       if (this.isEnabled() && this.hasFeaturePermission(sender, this.config.getString("permissions.use", "system.monitoring.use"))) {
-         if (!command.getName().equalsIgnoreCase("monitoring")) {
+         if (!command.getName().equalsIgnoreCase("monitoring") || args.length == 0) {
             return List.of();
          }
 
-         List<String> choices = new ArrayList<>(List.of("help", "hilfe", "off", "aus", "reset"));
+         List<String> choices = new ArrayList<>();
+         if (args.length == 1) {
+            choices.addAll(List.of("help", "hilfe", "off", "aus", "reset"));
+         } else if (Set.of("help", "hilfe", "off", "aus", "disable", "reset").contains(args[0].toLowerCase(Locale.ROOT))) {
+            return List.of();
+         }
          choices.addAll(ELEMENTS.stream().sorted().toList());
          String partial = args[args.length - 1].toLowerCase(Locale.ROOT);
          return choices.stream().filter(value -> value.startsWith(partial)).toList();

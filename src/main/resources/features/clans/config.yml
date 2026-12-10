@@ -1,8 +1,9 @@
 enabled: true
 
 # ---------------------------------------------------------------------------
-# Datenbank (PFLICHT). Alle Paper-Server, die dieselbe Datenbank nutzen, teilen sich
-# dieselben Clans. Trag deine Zugangsdaten ein und setze enabled auf true.
+# Datenbank (OPTIONAL).
+# - enabled: false -> Clans und Clan-Homes werden lokal in features/clans/clans.yml gespeichert.
+# - enabled: true  -> Alle Paper-Server, die dieselbe Datenbank nutzen, teilen sich Clans & Clan-Homes.
 # Tabellen (werden automatisch angelegt): <table-prefix>clans, clan_members, clan_roles, clan_homes
 # ---------------------------------------------------------------------------
 database:
@@ -21,10 +22,19 @@ database:
 # ---------------------------------------------------------------------------
 # Wie viele Homes ein Clan haben darf.
 max-homes: 3
+# Wie viele Chunks ein Clan per /clan chunk claim sichern darf (0 = unendlich, Zahl > 0 = Limit).
+max-chunks: 0
+# Wie viele Seiten der Clan-Tresor hat (Standard: 3, einstellbar von 1 bis 10).
+tresor-pages: 3
 # Name DIESES Servers, genau so wie in Velocity (zum Beispiel citybuild). Damit funktioniert
-# /clan home auch von einem anderen Server aus (braucht GreenAttack-System-Velocity ab 1.1.17).
-# Leer lassen = Homes gelten nur auf dem Server, auf dem sie gesetzt wurden.
+# /clan home auch von einem anderen Server aus (braucht database.enabled: true).
+# Leer lassen = uebernimmt automatisch database.server-id aus features/home/config.yml (falls gesetzt).
 server-id: ""
+# Wenn true, wird eine lokal vorhandene aber noch nicht geladene Zielwelt beim Teleport automatisch geladen.
+world-fallback: true
+# Optionaler Konsolen-Befehl für Serverwechsel; leer lassen für Velocitys integrierten BungeeCord-Connect.
+# Danach teleportiert der Zielserver den Spieler beim Join automatisch über die Datenbank zum Clan-Home.
+server-switch-command: ""
 
 # ---------------------------------------------------------------------------
 # Rollen (liegen in der Datenbank, nicht in LuckPerms)
@@ -36,7 +46,7 @@ member-weight: 1
 max-roles: 10                 # eigene Rollen pro Clan
 # Rechte der Standardrolle Member fuer NEUE Clans. Moeglich:
 # roles_view, roles_edit, members_view, invite, kick, role_assign, home_use, home_set,
-# plot, tasks, color, rename, tag, settings
+# chunks, color, rename, tag, settings
 default-member-permissions:
   - members_view
   - roles_view
@@ -98,6 +108,7 @@ messages:
   all-permissions: "alle Rechte"
   already-in-clan: "&cDu bist bereits in einem Clan."
   chat-format: "&8[&dClan&8] &7%role% &f%player%&8: &f%message%"
+  chat-usage: "&7Verwendung: &f@clan <Nachricht>"
   chat-off: "&7Clan-Chat &causgeschaltet&7. Du schreibst wieder im normalen Chat."
   chat-on: "&7Clan-Chat &aeingeschaltet&7. Alles, was du schreibst, sieht nur dein Clan. Wieder aus mit &f/clan chat&7."
   chat-toggle-unavailable: "&cDer Umschalter ist nicht verfügbar. Nutze &f/cc <Nachricht>&c."
@@ -139,7 +150,7 @@ messages:
   homes-line: "&8- &e%home% &7(%server%)"
   homes-use: "&7Teleportiere mit &f/clan home <Name>&7."
   info-header: "&aClan &e%clan% &7[%tag%&7]"
-  info-members: "&7Mitglieder: &f%online%&7/&f%count% &7online"
+  info-members: "&7Mitglieder (&f%online%&7/&f%count% &7online): &f%members%"
   info-owner: "&7Owner: &f%owner%"
   info-status: "&7Gegründet: &f%created% &8| &7Beitritt: &f%mode%"
   invalid-color: "&cUnbekannte Farbe. Erlaubt sind Namen, #RRGGBB oder Verläufe wie #ff0000:#0000ff."
@@ -162,8 +173,6 @@ messages:
   kick-target: "&cDu wurdest aus dem Clan geworfen."
   kristall-missing: "&cDas Kristall-System ist nicht verfügbar."
   kristall-save-failed: "&cDein Kristallkonto konnte nicht gespeichert werden."
-  left: "&aDu hast den Clan &e%clan% &averlassen."
-  left-notify: "&e%player% &7hat den Clan verlassen."
   list-empty: "&7Es gibt noch keine Clans."
   list-line: "&8#%rank% &e%clan% &8- &f%count% &7Mitglieder &8(%mode%&8)"
   member-not-found: "&cIn deinem Clan gibt es keinen Spieler &e%player%&c."
@@ -230,4 +239,4 @@ messages:
   usage-role: "&7Verwendung: &f/clan role <create <Name> <Gewicht> | delete <Name> | weight <Name> <Gewicht> | perm <Name> <Recht> [on|off] | info <Name>>"
   list-header: "&aAlle Clans:"
   top-header: "&aGrößte Clans:"
-  usage-admin: "&7Verwendung: &f/clanadmin <disband <Clan> [confirm] | kick <Spieler> | settag <Clan> <Tag> | setcolor <Clan> <Farbe>>"
+  usage-admin: "&7Verwendung: &f/clanadmin <disband <Clan> [confirm] | kick <Spieler> | settag <Clan> <Tag> | setcolor <Clan> <Farbe> | tresor <Clan> [Seite] | chunk <unclaim|title|list> | home <Clan> [Home] | homes <Clan> | delhome <Clan> <Home>>"

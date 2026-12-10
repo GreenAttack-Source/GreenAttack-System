@@ -3,12 +3,14 @@ package de.greenattack.system.economy;
 import de.greenattack.system.GreenAttackSystemPlugin;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import net.milkbowl.vault.economy.AbstractEconomy;
 import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
 import net.milkbowl.vault.economy.EconomyResponse.ResponseType;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.ServicePriority;
 
 public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
@@ -58,8 +60,23 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
       return this.economy.currencySingular();
    }
 
+   private OfflinePlayer resolvePlayer(String playerName) {
+      if (playerName == null || playerName.isBlank()) {
+         return null;
+      }
+      Player online = Bukkit.getPlayerExact(playerName);
+      if (online != null) {
+         return online;
+      }
+      UUID knownUuid = this.economy.findUuidByName(playerName);
+      if (knownUuid != null) {
+         return Bukkit.getOfflinePlayer(knownUuid);
+      }
+      return Bukkit.getOfflinePlayerIfCached(playerName);
+   }
+
    public boolean hasAccount(OfflinePlayer player) {
-      return this.economy.hasAccount(player);
+      return this.isEnabled() && this.economy.hasAccount(player);
    }
 
    public boolean hasAccount(OfflinePlayer player, String worldName) {
@@ -67,7 +84,7 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public boolean hasAccount(String playerName) {
-      return this.economy.hasAccount(Bukkit.getOfflinePlayer(playerName));
+      return this.hasAccount(this.resolvePlayer(playerName));
    }
 
    public boolean hasAccount(String playerName, String worldName) {
@@ -75,7 +92,10 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public double getBalance(OfflinePlayer player) {
-      return this.economy.balance(player);
+      if (!this.isEnabled() || player == null) {
+         return 0.0;
+      }
+      return this.economy.balanceReadOnly(player);
    }
 
    public double getBalance(OfflinePlayer player, String worldName) {
@@ -83,7 +103,7 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public double getBalance(String playerName) {
-      return this.getBalance(Bukkit.getOfflinePlayer(playerName));
+      return this.getBalance(this.resolvePlayer(playerName));
    }
 
    public double getBalance(String playerName, String worldName) {
@@ -91,7 +111,7 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public boolean has(OfflinePlayer player, double amount) {
-      return this.economy.has(player, amount);
+      return this.isEnabled() && player != null && this.economy.has(player, amount);
    }
 
    public boolean has(OfflinePlayer player, String worldName, double amount) {
@@ -99,7 +119,7 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public boolean has(String playerName, double amount) {
-      return this.has(Bukkit.getOfflinePlayer(playerName), amount);
+      return this.has(this.resolvePlayer(playerName), amount);
    }
 
    public boolean has(String playerName, String worldName, double amount) {
@@ -107,8 +127,11 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public EconomyResponse withdrawPlayer(OfflinePlayer player, double amount) {
+      if (!this.isEnabled() || player == null) {
+         return this.response(0.0, player, false, "Economy deaktiviert oder Spieler unbekannt.");
+      }
       boolean success = this.economy.withdraw(player, amount);
-      return this.response(amount, player, success, success ? null : "Nicht genug Guthaben oder ungültiger Betrag.");
+      return this.response(success ? amount : 0.0, player, success, success ? null : "Nicht genug Guthaben oder ungültiger Betrag.");
    }
 
    public EconomyResponse withdrawPlayer(OfflinePlayer player, String worldName, double amount) {
@@ -116,7 +139,7 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public EconomyResponse withdrawPlayer(String playerName, double amount) {
-      return this.withdrawPlayer(Bukkit.getOfflinePlayer(playerName), amount);
+      return this.withdrawPlayer(this.resolvePlayer(playerName), amount);
    }
 
    public EconomyResponse withdrawPlayer(String playerName, String worldName, double amount) {
@@ -124,8 +147,11 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public EconomyResponse depositPlayer(OfflinePlayer player, double amount) {
+      if (!this.isEnabled() || player == null) {
+         return this.response(0.0, player, false, "Economy deaktiviert oder Spieler unbekannt.");
+      }
       boolean success = this.economy.deposit(player, amount);
-      return this.response(amount, player, success, success ? null : "Ungültiger Betrag oder maximales Guthaben erreicht.");
+      return this.response(success ? amount : 0.0, player, success, success ? null : "Ungültiger Betrag oder maximales Guthaben erreicht.");
    }
 
    public EconomyResponse depositPlayer(OfflinePlayer player, String worldName, double amount) {
@@ -133,7 +159,7 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public EconomyResponse depositPlayer(String playerName, double amount) {
-      return this.depositPlayer(Bukkit.getOfflinePlayer(playerName), amount);
+      return this.depositPlayer(this.resolvePlayer(playerName), amount);
    }
 
    public EconomyResponse depositPlayer(String playerName, String worldName, double amount) {
@@ -177,6 +203,9 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public boolean createPlayerAccount(OfflinePlayer player) {
+      if (!this.isEnabled() || player == null) {
+         return false;
+      }
       this.economy.balance(player);
       return true;
    }
@@ -186,7 +215,7 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    public boolean createPlayerAccount(String playerName) {
-      return this.createPlayerAccount(Bukkit.getOfflinePlayer(playerName));
+      return this.createPlayerAccount(this.resolvePlayer(playerName));
    }
 
    public boolean createPlayerAccount(String playerName, String worldName) {
@@ -194,7 +223,7 @@ public final class GreenAttackVaultEconomyProvider extends AbstractEconomy {
    }
 
    private EconomyResponse response(double amount, OfflinePlayer player, boolean success, String error) {
-      double balance = player == null ? 0.0 : this.economy.balance(player);
+      double balance = player == null ? 0.0 : this.economy.balanceReadOnly(player);
       return new EconomyResponse(amount, balance, success ? ResponseType.SUCCESS : ResponseType.FAILURE, error);
    }
 

@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------------------
+# GreenAttack RealTime & RealWeather (Echtzeit & Echtwetter)
+# Alles wird komplett über diese Datei gesteuert (/greenattack reload).
+# Standard: Deutschland (Europe/Berlin + Mittelpunkt Deutschlands).
+# Andere Server-Betreiber (z. B. USA) können einfach timezone & location/Koordinaten ändern.
+# ---------------------------------------------------------------------------
+enabled: true
+
+# Haupt-Zeitzone des Servers (IANA-Zeitzone oder Kurzform).
+# Beispiele:
+#   Deutschland / Österreich / Schweiz: "Europe/Berlin", "Europe/Vienna", "Europe/Zurich"
+#   USA: "America/New_York" (Ostküste), "America/Chicago" (Central),
+#        "America/Denver" (Mountain), "America/Los_Angeles" (Westküste)
+#   Großbritannien: "Europe/London" | Japan: "Asia/Tokyo" | Australien: "Australia/Sydney"
+timezone: "Europe/Berlin"
+
+# Echtzeit-Uhrzeit mit Sonne/Mond synchronisieren (06:00 = Sonnenaufgang, 12:00 = Mittag, 18:00 = Sonnenuntergang, 00:00 = Mitternacht).
+sync-time: true
+
+# Wie oft (in Sekunden) die Ingame-Uhrzeit nachgeführt wird (1-60).
+time-sync-interval-seconds: 5
+
+# Optional: Nur bestimmte Overworld-Welten synchronisieren.
+# Leer lassen ([]), um automatisch ALLE normalen Welten (außer excluded-worlds) zu synchronisieren.
+worlds: []
+
+# Welten, die NIE von Echtzeit/Echtwetter beeinflusst werden (z. B. Duel-Arena).
+excluded-worlds:
+  - "duel_arena"
+
+# Echtwetter-Synchronisation (kostenlos & ohne API-Key über Open-Meteo, komplett asynchron im Hintergrund).
+weather:
+  enabled: true
+  # Anzeige-/Ortsname (wird bei auto-geocode: true automatisch in Koordinaten aufgelöst,
+  # wenn der Name geändert wird; bei "Deutschland" werden direkt die Standard-Koordinaten genutzt).
+  location: "Deutschland"
+  # Fallback / feste Koordinaten (Standard: Geographischer Mittelpunkt Deutschlands).
+  # Beispiele: Berlin (52.52, 13.405), New York (40.7128, -74.0060), Los Angeles (34.0522, -118.2437)
+  latitude: 51.1657
+  longitude: 10.4515
+  # Wenn true und location != "Deutschland", sucht das Plugin die Koordinaten automatisch per Open-Meteo Geocoding.
+  auto-geocode: true
+  # Wie oft das aktuelle Echtwetter im Hintergrund abgerufen wird (in Minuten, mind. 2).
+  refresh-minutes: 10
+  # Wetterwechsel in der Server-Konsole protokollieren.
+  log-changes: true
+
+# Optional: Einzelnen Spielern (Name oder UUID) eine eigene Echtzeit-Zeitzone zuweisen.
+# Diese Spieler sehen dann live ihre eigene lokale Uhrzeit am Himmel (z. B. USA),
+# während die Weltzeit auf der Haupt-Zeitzone (Deutschland) läuft.
+# Beispiel:
+# player-timezones:
+#   SpielerAusUSA: "America/New_York"
+#   "550e8400-e29b-41d4-a716-446655440000": "America/Los_Angeles"
+player-timezones: {}
+
+# Natives Minecraft-Bett-Menü im ESC-Menü-Look (Paper 1.21.6+ / 26.3, KEIN Resourcepack nötig!):
+# Wenn es Nacht ist und ein Spieler sich schlafen legt, erscheint die Auswahl "Nur schlafen?" / "Offline gehen?".
+bed-menu:
+  enabled: true
+  # Verhindert, dass Schlafen die Echtzeit-Nacht überspringt.
+  prevent-night-skip: true
+  # Setzt den Schlaflosigkeits-Timer zurück, damit keine Phantome spawnen.
+  reset-insomnia: true
+  title: "&e&lGute Nacht!"
+  description: "&7Auf diesem Server läuft die &eEchtzeit&7.\n&7Dein Spawnpunkt wurde gespeichert – was möchtest du tun?"
+  sleep-only-button: "&aNur schlafen?"
+  sleep-only-tooltip: "&7Bleibe entspannt im Bett liegen (kein Nacht-Überspringen)."
+  sleep-only-message: "&aDu ruhst dich aus. Dein Spawnpunkt wurde gespeichert!"
+  go-offline-button: "&cOffline gehen?"
+  go-offline-tooltip: "&7Trennt dich sicher vom Server – bis zum nächsten Mal!"
+  go-offline-kick-message: "&a&lGute Nacht!\n&7Dein Spawnpunkt wurde gespeichert.\n&7Bis zum nächsten Mal auf &2GreenAttack&7!"

@@ -23,12 +23,19 @@ import org.bukkit.inventory.meta.BookMeta;
 
 public final class NewsFeature extends FeatureModule implements CommandExecutor, TabCompleter {
    private static final int MAX_BOOK_PAGES = 100;
-   private static final int MAX_PAGE_CHARACTERS = 1024;
+   private static final int MAX_PAGE_LINES = 14;
+   private static final int APPROX_CHARS_PER_LINE = 19;
+   private static final int MAX_PAGE_CHARACTERS = 256;
    private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
    private static final PlainTextComponentSerializer PLAIN_TEXT = PlainTextComponentSerializer.plainText();
 
    public NewsFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "news");
+      this.mergeBookDefaults();
+   }
+
+   public void reloadFeature() {
+      this.reload();
       this.mergeBookDefaults();
    }
 
@@ -63,8 +70,10 @@ public final class NewsFeature extends FeatureModule implements CommandExecutor,
       if (!this.isEnabled()) {
          this.sendPath(sender, "messages.disabled", "&cDieses Feature ist deaktiviert.");
          return true;
+      } else if (command.getName().equalsIgnoreCase("newsconfig")) {
+         return this.configureNews(sender, args);
       } else {
-         return !command.getName().equalsIgnoreCase("newsconfig") && args.length <= 0 ? this.showNews(sender) : this.configureNews(sender, args);
+         return this.showNews(sender);
       }
    }
 
@@ -97,8 +106,14 @@ public final class NewsFeature extends FeatureModule implements CommandExecutor,
    private ItemStack createBook(List<String> news) {
       ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
       if (book.getItemMeta() instanceof BookMeta meta) {
-         meta.title(Component.text(this.config.getString("book.title", "GreenAttack News")));
-         meta.author(Component.text(this.config.getString("book.author", "GreenAttack")));
+         String rawTitle = this.config.getString("book.title", "GreenAttack News");
+         String plainTitle = PLAIN_TEXT.serialize(LEGACY.deserialize(rawTitle));
+         if (plainTitle.length() > 32) {
+            meta.title(Component.text(plainTitle.substring(0, 32)));
+         } else {
+            meta.title(LEGACY.deserialize(rawTitle));
+         }
+         meta.author(LEGACY.deserialize(this.config.getString("book.author", "GreenAttack")));
          meta.pages(this.createPages(news));
          book.setItemMeta(meta);
          return book;
@@ -108,49 +123,83 @@ public final class NewsFeature extends FeatureModule implements CommandExecutor,
    }
 
    private List<Component> createPages(List<String> news) {
-      List<String> pageTexts = new ArrayList<>();
       String header = this.config.getString("book.header", this.config.getString("messages.header", "&a&lGreenAttack Neuigkeiten:"));
-      if (this.visibleLength(header) > 1024) {
+      if (estimateVisualLines(header) > MAX_PAGE_LINES || visibleLengthStatic(header) > MAX_PAGE_CHARACTERS) {
          throw new NewsFeature.NewsBookException("messages.book-error", "&cDie konfigurierte News-Überschrift ist zu lang.");
       }
 
-      pageTexts.add(header);
-
+      List<String> formatted = new ArrayList<>(news.size());
       for (int i = 0; i < news.size(); i++) {
          String item = this.config
             .getString("book.entry-format", "&7%number%. &r%text%")
             .replace("%number%", Integer.toString(i + 1))
             .replace("%text%", news.get(i));
-         if (this.visibleLength(item) > 1024) {
+         if (estimateVisualLines(item) > MAX_PAGE_LINES || visibleLengthStatic(item) > MAX_PAGE_CHARACTERS) {
             throw new NewsFeature.NewsBookException(
                "messages.entry-too-long", "&cDieser News-Eintrag ist zu lang für eine Buchseite und wurde nicht gespeichert."
             );
          }
-
-         int last = pageTexts.size() - 1;
-         String separator = pageTexts.get(last).isEmpty() ? "" : this.config.getString("book.entry-separator", "\n\n");
-         if (this.visibleLength(pageTexts.get(last) + separator + item) <= 1024) {
-            pageTexts.set(last, pageTexts.get(last) + separator + item);
-         } else {
-            pageTexts.add(item);
-         }
-
-         if (pageTexts.size() > 100) {
-            throw new NewsFeature.NewsBookException("messages.too-many-pages", "&cDie Neuigkeiten passen nicht in ein Minecraft-Buch (maximal 100 Seiten).");
-         }
+         formatted.add(item);
       }
 
-      List<Component> pages = new ArrayList<>();
+      String separator = this.config.getString("book.entry-separator", "\n\n");
+      List<String> pageTexts = paginateBook(header, formatted, separator, MAX_BOOK_PAGES);
+      if (pageTexts == null) {
+         throw new NewsFeature.NewsBookException("messages.too-many-pages", "&cDie Neuigkeiten passen nicht in ein Minecraft-Buch (maximal 100 Seiten).");
+      }
 
+      List<Component> pages = new ArrayList<>(pageTexts.size());
       for (String pageText : pageTexts) {
          pages.add(LEGACY.deserialize(pageText));
       }
-
       return pages;
    }
 
-   private int visibleLength(String legacyText) {
-      return PLAIN_TEXT.serialize(LEGACY.deserialize(legacyText)).length();
+   public static List<String> paginateBook(String header, List<String> entries, String separator, int maxPages) {
+      List<String> pages = new ArrayList<>();
+      String sep = separator == null ? "\n\n" : separator;
+      pages.add(header == null ? "" : header);
+
+      for (String entry : entries) {
+         int last = pages.size() - 1;
+         String current = pages.get(last);
+         String join = current.isEmpty() ? "" : sep;
+         String candidate = current + join + entry;
+         if (fitsOnBookPage(candidate)) {
+            pages.set(last, candidate);
+         } else {
+            pages.add(entry);
+         }
+         if (pages.size() > maxPages) {
+            return null;
+         }
+      }
+      return pages;
+   }
+
+   public static boolean fitsOnBookPage(String legacyText) {
+      return visibleLengthStatic(legacyText) <= MAX_PAGE_CHARACTERS && estimateVisualLines(legacyText) <= MAX_PAGE_LINES;
+   }
+
+   public static int estimateVisualLines(String legacyText) {
+      if (legacyText == null || legacyText.isEmpty()) {
+         return 0;
+      }
+      String plain = PLAIN_TEXT.serialize(LEGACY.deserialize(legacyText));
+      String[] rawLines = plain.split("\n", -1);
+      int totalLines = 0;
+      for (String line : rawLines) {
+         if (line.isEmpty()) {
+            totalLines += 1;
+         } else {
+            totalLines += (line.length() + APPROX_CHARS_PER_LINE - 1) / APPROX_CHARS_PER_LINE;
+         }
+      }
+      return totalLines;
+   }
+
+   private static int visibleLengthStatic(String legacyText) {
+      return legacyText == null ? 0 : PLAIN_TEXT.serialize(LEGACY.deserialize(legacyText)).length();
    }
 
    private boolean configureNews(CommandSender sender, String[] args) {
@@ -183,7 +232,11 @@ public final class NewsFeature extends FeatureModule implements CommandExecutor,
             }
 
             this.config.set("news.lines", List.of());
-            this.save();
+            if (!this.save()) {
+               this.reload();
+               this.sendPath(sender, "messages.save-failed", "&cDie Neuigkeiten konnten nicht gespeichert werden.");
+               return true;
+            }
             this.sendPath(sender, "messages.cleared", "&aAlle Neuigkeiten wurden gelöscht.");
             break;
          default:
@@ -202,7 +255,11 @@ public final class NewsFeature extends FeatureModule implements CommandExecutor,
          updated.add(message);
          if (this.isBookValid(sender, updated)) {
             this.config.set("news.lines", updated);
-            this.save();
+            if (!this.save()) {
+               this.reload();
+               this.sendPath(sender, "messages.save-failed", "&cDie Neuigkeiten konnten nicht gespeichert werden.");
+               return;
+            }
             this.sendPath(sender, "messages.added", "&aNeuigkeit wurde hinzugefügt.");
          }
       }
@@ -219,7 +276,11 @@ public final class NewsFeature extends FeatureModule implements CommandExecutor,
             updated.set(index, message);
             if (this.isBookValid(sender, updated)) {
                this.config.set("news.lines", updated);
-               this.save();
+               if (!this.save()) {
+                  this.reload();
+                  this.sendPath(sender, "messages.save-failed", "&cDie Neuigkeiten konnten nicht gespeichert werden.");
+                  return;
+               }
                this.send(
                   sender, this.config.getString("messages.updated", "&aNeuigkeit &e%index% &awurde geändert.").replace("%index%", Integer.toString(index + 1))
                );
@@ -238,7 +299,11 @@ public final class NewsFeature extends FeatureModule implements CommandExecutor,
          if (index >= 0 && index < news.size()) {
             news.remove(index);
             this.config.set("news.lines", news);
-            this.save();
+            if (!this.save()) {
+               this.reload();
+               this.sendPath(sender, "messages.save-failed", "&cDie Neuigkeiten konnten nicht gespeichert werden.");
+               return;
+            }
             this.send(
                sender,
                this.config.getString("messages.deleted", "&aNeuigkeit Nummer &e%index% &awurde gelöscht.").replace("%index%", Integer.toString(index + 1))
@@ -272,7 +337,9 @@ public final class NewsFeature extends FeatureModule implements CommandExecutor,
    }
 
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-      if (this.isEnabled() && this.hasFeaturePermission(sender, this.config.getString("permissions.config", "system.news.config"))) {
+      if (command.getName().equalsIgnoreCase("newsconfig")
+         && this.isEnabled()
+         && this.hasFeaturePermission(sender, this.config.getString("permissions.config", "system.news.config"))) {
          if (args.length == 1) {
             String partial = args[0].toLowerCase(Locale.ROOT);
             return List.of("add", "set", "delete", "clear").stream().filter(valuex -> valuex.startsWith(partial)).toList();

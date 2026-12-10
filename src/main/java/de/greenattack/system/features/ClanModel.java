@@ -20,7 +20,7 @@ final class ClanModel {
    /** Rechte, die einer Rolle zugewiesen werden können. Der Owner hat immer alle. */
    static final List<String> PERMISSIONS = List.of(
       "roles_view", "roles_edit", "members_view", "invite", "kick", "role_assign", "home_use", "home_set",
-      "plot", "tasks", "color", "rename", "tag", "settings");
+      "chunks", "color", "rename", "tag", "settings");
 
    private ClanModel() {
    }
@@ -43,10 +43,8 @@ final class ClanModel {
             return "Clan-Home nutzen";
          case "home_set":
             return "Clan-Homes setzen/löschen";
-         case "plot":
-            return "Clan-Plot";
-         case "tasks":
-            return "Clan-Aufgaben";
+         case "chunks":
+            return "Clan-Chunks verwalten";
          case "color":
             return "Tag-Farbe ändern";
          case "rename":
@@ -242,6 +240,9 @@ final class ClanModel {
          this.pitch = pitch;
          this.createdBy = createdBy == null ? "" : createdBy;
       }
+   }
+
+   record PendingHomeTeleport(String clanKey, String homeName, String targetServer) {
    }
 
    /** Unveränderlicher Schnappschuss aller Clans. Owner steht immer über allen eigenen Rollen, Member immer darunter. */

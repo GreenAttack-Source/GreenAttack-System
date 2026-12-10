@@ -24,7 +24,7 @@ public final class RespawnBugFix implements Listener {
       bedRespawns.put(id, location.clone());
    }
 
-   @EventHandler(priority = EventPriority.MONITOR)
+   @EventHandler(priority = EventPriority.HIGHEST)
    public void onRespawnLate(PlayerRespawnEvent event) {
       Location bed = bedRespawns.remove(event.getPlayer().getUniqueId());
       if (bed != null) event.setRespawnLocation(bed);

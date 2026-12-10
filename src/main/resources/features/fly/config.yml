@@ -22,4 +22,3 @@ messages:
   disabled-fly: "&cFliegen wurde ausgeschaltet."
   enabled-other: "&aFly wurde für &e%player% &aeingeschaltet."
   disabled-other: "&cFly wurde für &e%player% &causgeschaltet."
-  disabled-booster-active: "&eDein persönliches /fly ist ausgeschaltet; der Fly Booster gewährt aber weiterhin Flug."

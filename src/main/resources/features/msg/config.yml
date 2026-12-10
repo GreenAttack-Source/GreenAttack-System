@@ -30,6 +30,8 @@ messages:
   no-permission: "&cDafür hast du keine Berechtigung."
   player-only: "&cDiesen Befehl können nur Spieler verwenden."
   usage: "&7Verwendung: &f/msg <Spieler> <Nachricht>"
+  reply-usage: "&7Verwendung: &f/r <Nachricht>"
+  no-reply-target: "&cDu hast noch niemandem geschrieben, dem du antworten könntest."
   logs-usage: "&7Verwendung: &f/msglogs [Seite]"
   player-not-found: "&cDieser Spieler ist auf diesem Server nicht online."
   player-not-found-network: "&cDieser Spieler ist im Netzwerk nicht online."

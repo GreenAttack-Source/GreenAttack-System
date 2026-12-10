@@ -1,0 +1,83 @@
+enabled: true
+
+# ---------------------------------------------------------------------------
+# Speicher fuer Duel-Kits (OPTIONAL: MySQL / MariaDB).
+# - enabled: false -> Duel-Kits werden lokal in features/duel/kits.yml gespeichert.
+# - enabled: true  -> Alle Paper-Server mit derselben Datenbank teilen sich alle Duel-Kits.
+# Tabelle (wird automatisch angelegt): <table-prefix>duel_kits
+# ---------------------------------------------------------------------------
+database:
+  enabled: false
+  type: mysql          # mysql oder mariadb
+  host: localhost
+  port: 3306
+  name: greenattack
+  user: ""
+  password: ""
+  table-prefix: ga_
+  jdbc-url: ""         # optional, ersetzt host/port/name komplett
+  sync-interval-seconds: 30
+
+world-name: "duel_arena"
+invite-timeout-seconds: 60
+countdown-seconds: 3
+arena-radius: 22
+standard-loot-seconds: 5
+broadcast-result-serverwide: true
+
+permissions:
+  use: "system.duel"
+  watch: "system.duel.watch"
+  admin: "system.duel.admin"
+  setkit: "system.duel.admin.setkit"
+  delkit: "system.duel.admin.delkit"
+
+messages:
+  disabled: "&cDas Duel-System ist derzeit deaktiviert."
+  no-permission: "&cDafür hast du keine Berechtigung."
+  player-only: "&cDiesen Befehl können nur Spieler verwenden."
+  usage: "&7Verwendung: &f/duel <Spieler> &7oder &f/duel <accept|deny|leave|watch|unwatch>"
+  admin-usage: "&7Verwendung: &f/dueladmin <setkit <Kitname> | delkit <Kitname> | migrate <yml-to-db|db-to-yml> [replace] | reload>"
+  player-not-found: "&cSpieler &e%player% &cist nicht online."
+  cannot-duel-self: "&cDu kannst dich nicht selbst zu einem Duel herausfordern."
+  already-in-duel: "&cDu befindest dich bereits in einem aktiven Duel."
+  target-in-duel: "&e%player% &cbefindet sich bereits in einem aktiven Duel."
+  kit-not-set: "&cEs wurde noch kein Duel-Kit gespeichert. Ein Admin muss zuerst &e/dueladmin setkit <Kitname> &causführen."
+  kit-invalid-name: "&cUngültiger Kitname. Erlaubt sind Buchstaben, Zahlen, _ und - (1–32 Zeichen)."
+  kit-saved: "&aDein Inventar inklusive Rüstung und Off-Hand wurde als Duel-Kit &e%kit% &agespeichert."
+  kit-deleted: "&eDas Duel-Kit &f%kit% &ewurde gelöscht."
+  kit-not-found: "&cDuel-Kit &e%kit% &cwurde nicht gefunden."
+  reloaded: "&aDuel-Konfiguration wurde neu geladen."
+  migrate-usage: "&7Verwendung: &f/dueladmin migrate <yml-to-db|db-to-yml> [replace]"
+  migrate-already-running: "&eEine Duel-Kit-Migration läuft bereits. Bitte warte einen Moment."
+  migrate-db-not-configured: "&cIn &efeatures/duel/config.yml &cist keine gültige Datenbank konfiguriert."
+  migrate-yml-empty: "&cIn &efeatures/duel/kits.yml &cwurden keine Duel-Kits zum Importieren gefunden."
+  migrate-db-empty: "&cIn der Datenbank-Tabelle &e%table% &cwurden keine Duel-Kits zum Exportieren gefunden."
+  migrate-yml-to-db-done: "&a%count% Duel-Kit(s) wurden aus &ekits.yml &ain die Datenbank (&f%table%&a) importiert."
+  migrate-yml-to-db-replaced: "&a%count% Duel-Kit(s) wurden aus &ekits.yml &ain die Datenbank (&f%table%&a) importiert &7(alte DB-Kits ersetzt)&a."
+  migrate-db-to-yml-done: "&a%count% Duel-Kit(s) wurden aus der Datenbank (&f%table%&a) nach &ekits.yml &aexportiert."
+  migrate-db-to-yml-hint: "&7Du kannst &ekits.yml &7jetzt bearbeiten und mit &f/dueladmin migrate yml-to-db &7wieder in die Datenbank importieren."
+  migrate-failed: "&cDuel-Kit-Migration fehlgeschlagen: &f%error%"
+  invite-sent: "&aDuel-Anfrage (&e%mode%&a) an &e%player% &agesendet."
+  invite-expired: "&7Deine Duel-Anfrage mit &e%player% &7ist abgelaufen."
+  no-pending-invite: "&cDu hast keine offene Duel-Anfrage."
+  invite-denied-target: "&eDu hast die Duel-Anfrage von &f%player% &eabgelehnt."
+  invite-denied-challenger: "&c%player% &chat deine Duel-Anfrage abgelehnt."
+  duel-started: "&a&lDUEL GESTARTET! &7Modus: &e%mode% &8| &7Gegner: &f%opponent%"
+  duel-broadcast: "&a%winner% &7hat das Duell gewonnen &8• &c%loser% &7hat das Duell verloren."
+  duel-won: "&a&lSIEG! &7Du hast das Duel gegen &e%loser% &7gewonnen!"
+  duel-lost: "&c&lNIEDERLAGE! &7Du hast das Duel gegen &e%winner% &7verloren."
+  standard-loot-hint: "&eDu hast &f%seconds% Sekunden &eZeit, die Items von &f%loser% &eaufzusammeln!"
+  kit-restored: "&aDein ursprüngliches Inventar wurde vollständig wiederhergestellt."
+  drop-blocked: "&cDu kannst während eines Duels keine Items droppen."
+  command-blocked: "&cDieser Befehl ist während eines Duels gesperrt. Nutze &e/duel leave &czum Aufgeben."
+  watch-command-blocked: "&cDieser Befehl ist im Zuschauer-Modus gesperrt. Nutze &e/duel unwatch &czum Verlassen."
+  not-in-duel: "&cDu befindest dich aktuell in keinem Duel."
+  watch-no-active: "&7Aktuell läuft kein aktives Duell zum Zuschauen."
+  watch-not-found: "&cKein aktives Duell für &e%query% &cgefunden."
+  watch-already-in-duel: "&cDu kannst während deines eigenen Duels nicht zuschauen."
+  watch-leave-first: "&cVerlasse zuerst den Zuschauer-Modus mit &e/duel unwatch&c."
+  watch-started: "&aDu schaust jetzt dem Duell &e%player1% &7vs &e%player2% &aim Spectator-Modus zu. Verlassen mit &f/duel unwatch&a."
+  watch-ended: "&7Du hast den Zuschauer-Modus verlassen und wurdest zurückteleportiert."
+  watch-duel-ended: "&7Das beobachtete Duell ist beendet. Du wurdest zurückteleportiert."
+  not-watching: "&cDu schaust aktuell keinem Duell zu."

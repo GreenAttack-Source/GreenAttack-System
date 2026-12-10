@@ -1,0 +1,25 @@
+enabled: true
+default-pvp: false
+combat-cooldown-seconds: 10
+
+PVP:
+  An:
+    Text: "&a&lPVP an"
+    Keep-Inventory: false
+  Aus:
+    Text: "&c&lPVP aus"
+    Keep-Inventory: true
+  Duel:
+    Text: "&e&lIm Duel"
+
+messages:
+  disabled: "&cDas PvP-Feature ist derzeit deaktiviert."
+  player-only: "&cDiesen Befehl können nur Spieler verwenden."
+  no-permission: "&cDafür hast du keine Berechtigung."
+  usage: "&7Verwendung: &f/pvp [an|aus]"
+  toggled-on: "&aDein PvP ist jetzt &a&lAN&a."
+  toggled-off: "&cDein PvP ist jetzt &c&lAUS&c."
+  toggled-other: "&7PvP für &e%player% &7auf %state% &7gesetzt."
+  in-combat: "&cDu bist noch im Kampf! Bitte warte noch &e%seconds%s&c, bevor du PvP ausschaltest."
+  attacker-pvp-off: "&cDein PvP ist ausgeschaltet! Nutze &e/pvp&c, um PvP zu aktivieren."
+  victim-pvp-off: "&e%player% &chat PvP ausgeschaltet."

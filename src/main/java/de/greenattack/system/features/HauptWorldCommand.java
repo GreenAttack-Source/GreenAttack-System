@@ -1,11 +1,13 @@
 package de.greenattack.system.features;
 
+import de.greenattack.system.GreenAttackSystemPlugin;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -14,29 +16,36 @@ import java.util.logging.Level;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.bukkit.ChatColor;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
-import org.bukkit.plugin.java.JavaPlugin;
 
-public final class HauptWorldCommand implements CommandExecutor {
+public final class HauptWorldCommand implements CommandExecutor, TabCompleter {
    private static final Pattern LEVEL_NAME = Pattern.compile("^(\\s*level-name\\s*[=:]\\s*).*$");
-   private final JavaPlugin plugin;
+   private final GreenAttackSystemPlugin plugin;
 
-   public HauptWorldCommand(JavaPlugin plugin) {
+   public HauptWorldCommand(GreenAttackSystemPlugin plugin) {
       this.plugin = plugin;
    }
 
+   @Override
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
       if (sender instanceof Player player) {
-         if (!player.isOp()) {
-            player.sendMessage(ChatColor.RED + "Dafür musst du OP sein.");
+         if (!player.isOp() && !this.plugin.hasSystemPermission(player, "system.admin")) {
+            player.sendMessage(ChatColor.RED + "Dafür musst du OP sein oder system.admin besitzen.");
             return true;
          }
 
          if (args.length != 0) {
             player.sendMessage(ChatColor.GRAY + "Verwendung: " + ChatColor.WHITE + "/haupt-world");
+            return true;
+         }
+
+         if (player.getWorld().getEnvironment() != World.Environment.NORMAL) {
+            player.sendMessage(ChatColor.RED + "Nur eine Overworld (NORMAL) kann als Server-Hauptwelt gesetzt werden.");
             return true;
          }
 
@@ -82,6 +91,11 @@ public final class HauptWorldCommand implements CommandExecutor {
       }
    }
 
+   @Override
+   public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+      return List.of();
+   }
+
    private Path findServerProperties() throws IOException {
       Set<Path> candidates = new LinkedHashSet<>();
       candidates.add(Path.of(System.getProperty("user.dir", ".")).toAbsolutePath().normalize().resolve("server.properties"));
@@ -103,10 +117,21 @@ public final class HauptWorldCommand implements CommandExecutor {
    }
 
    private void writeAtomically(Path target, List<String> lines) throws IOException {
+      Set<PosixFilePermission> originalPerms = null;
+      try {
+         originalPerms = Files.getPosixFilePermissions(target);
+      } catch (UnsupportedOperationException | IOException ignored) {
+      }
       Path temporary = Files.createTempFile(target.getParent(), "server.properties-", ".tmp");
 
       try {
          Files.write(temporary, lines, StandardCharsets.UTF_8);
+         if (originalPerms != null) {
+            try {
+               Files.setPosixFilePermissions(temporary, originalPerms);
+            } catch (UnsupportedOperationException | IOException ignored) {
+            }
+         }
 
          try {
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

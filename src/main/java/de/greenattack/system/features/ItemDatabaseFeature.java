@@ -15,6 +15,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -61,7 +62,11 @@ public final class ItemDatabaseFeature extends FeatureModule implements CommandE
                   } else {
                      items.add(item);
                      this.config.set("items", items);
-                     this.save();
+                     if (!this.save()) {
+                        this.reload();
+                        this.sendPath(player, "messages.save-failed", "&cDie Item-Datenbank konnte nicht gespeichert werden.");
+                        return true;
+                     }
                      this.send(player, this.config.getString("messages.added", "&aItem &e%item% &awurde hinzugefügt.").replace("%item%", item.getType().name()));
                      return true;
                   }
@@ -132,38 +137,55 @@ public final class ItemDatabaseFeature extends FeatureModule implements CommandE
    private ItemStack named(Material material, String name) {
       ItemStack item = new ItemStack(material);
       ItemMeta meta = item.getItemMeta();
-      meta.setDisplayName(color(name));
-      item.setItemMeta(meta);
+      if (meta != null) {
+         meta.setDisplayName(color(name));
+         item.setItemMeta(meta);
+      }
       return item;
+   }
+
+   @EventHandler
+   public void onDatabaseDrag(InventoryDragEvent event) {
+      if (event.getView().getTopInventory().getHolder() instanceof ItemDatabaseFeature.DatabaseHolder) {
+         event.setCancelled(true);
+      }
    }
 
    @EventHandler
    public void onDatabaseClick(InventoryClickEvent event) {
       if (event.getView().getTopInventory().getHolder() instanceof ItemDatabaseFeature.DatabaseHolder holder) {
          event.setCancelled(true);
-         if (event.getWhoClicked() instanceof Player player && event.getClickedInventory() == event.getView().getTopInventory()) {
-            int slot = event.getRawSlot();
-            if (slot == 48 && holder.page > 0) {
-               this.openPage(player, holder.page - 1);
-            } else if (slot == 50) {
-               this.openPage(player, holder.page + 1);
-            } else if (slot >= 0 && slot < 45) {
-               ItemStack clicked = event.getCurrentItem();
-               if (clicked != null && !clicked.getType().isAir()) {
-                  if (player.isSneaking()) {
-                     if (this.hasPermission(player, "permissions.admin", "system.db.admin")) {
-                        List<ItemStack> items = this.items();
-                        int absoluteIndex = holder.page * 45 + slot;
-                        if (absoluteIndex < items.size() && items.get(absoluteIndex).isSimilar(clicked)) {
-                           items.remove(absoluteIndex);
-                           this.config.set("items", items);
-                           this.save();
-                           this.sendPath(player, "messages.deleted", "&cItem aus der Datenbank gelöscht.");
-                           this.openPage(player, holder.page);
+         if (event.getWhoClicked() instanceof Player player) {
+            if (!this.isEnabled() || !this.hasFeaturePermission(player, this.config.getString("permissions.use", "system.db.use"))) {
+               player.closeInventory();
+               return;
+            }
+            if (event.getClickedInventory() == event.getView().getTopInventory()) {
+               int slot = event.getRawSlot();
+               if (slot == 48 && holder.page > 0) {
+                  this.openPage(player, holder.page - 1);
+               } else if (slot == 50) {
+                  this.openPage(player, holder.page + 1);
+               } else if (slot >= 0 && slot < 45) {
+                  ItemStack clicked = event.getCurrentItem();
+                  if (clicked != null && !clicked.getType().isAir()) {
+                     if (event.isShiftClick()) {
+                        if (this.hasPermission(player, "permissions.admin", "system.db.admin")) {
+                           List<ItemStack> items = this.items();
+                           int absoluteIndex = holder.page * 45 + slot;
+                           if (absoluteIndex < items.size() && items.get(absoluteIndex).isSimilar(clicked)) {
+                              items.remove(absoluteIndex);
+                              this.config.set("items", items);
+                              if (!this.save()) {
+                                 this.reload();
+                                 this.sendPath(player, "messages.save-failed", "&cDie Item-Datenbank konnte nicht gespeichert werden.");
+                                 return;
+                              }
+                              this.sendPath(player, "messages.deleted", "&cItem aus der Datenbank gelöscht.");
+                              this.openPage(player, holder.page);
+                           }
                         }
-                     }
-                  } else {
-                     if (event.isRightClick()) {
+                     } else if (event.isRightClick()) {
                         ItemStack copy = clicked.clone();
                         copy.setAmount(1);
                         HashMap<Integer, ItemStack> overflow = player.getInventory().addItem(new ItemStack[]{copy});
