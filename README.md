@@ -1,8 +1,8 @@
 # GreenAttack-System
 
-**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC, Bukkit und Spigot** (nicht für Velocity, Forge, Fabric oder Bedrock). Es bündelt **32 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), Echtzeit & Echtwetter (`features/realtime/`) und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
+**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **32 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), Echtzeit & Echtwetter (`features/realtime/`) und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
-- **Kompatibilität**: PaperMC  **1.21.11 bis 26.3** (gebaut mit Paper-API `1.21.11` und **Java 21**)
+- **Kompatibilität**: **ausschließlich PaperMC** – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (gebaut mit Paper-API `1.21.11` und **Java 21**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
 - **Datenbanktreiber**: `mysql-connector-j` & `mariadb-java-client` werden über Paper-`libraries` automatisch geladen
 - **Downloads**: Die fertige `.jar`-Datei und das Source-Archiv liegen in den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases)
