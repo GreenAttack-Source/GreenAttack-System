@@ -110,7 +110,7 @@ public abstract class FeatureModule {
          this.config.set("text", null);
          changed = true;
       }
-      if (this.config.contains("messages.prefix")) {
+      if (!"discordsync".equals(this.featureName) && this.config.contains("messages.prefix")) {
          this.config.set("messages.prefix", null);
          changed = true;
       }

@@ -15,6 +15,9 @@ commands:
   slots:
     description: Ändert das Spielerlimit dieses Paper-Servers.
     usage: /slots <anzahl>
+  reset-death:
+    description: Setzt die Tode eines Spielers (Statistik & deathCount-Scoreboards) auf 0 zurück.
+    usage: /reset-death <Spieler>
   isign:
     description: Signiert das Item in deiner Hand.
     usage: /isign [Spieler]
@@ -223,6 +226,17 @@ commands:
   dueladmin:
     description: Verwaltet benannte Duel-Kits, migriert Kits zwischen YAML und Datenbank und lädt die Duel-Konfiguration neu.
     usage: /dueladmin <setkit <Kitname>|delkit <Kitname>|migrate <yml-to-db|db-to-yml> [replace]|reload>
+  link:
+    description: Erzeugt einen Verifizierungs-Code für die Discord-Account-Verknüpfung (LuckPerms -> Discord).
+    aliases: [verify]
+    usage: /link
+  unlink:
+    description: Hebt die Verknüpfung zwischen deinem Minecraft- und Discord-Account auf.
+    aliases: [unverify]
+    usage: /unlink
+  galink:
+    description: Verwaltet das GreenAttack Discord-Sync-Modul (Reload, Sofort-Sync, Status).
+    usage: /galink <reload|sync [Spieler|all]|status>
 permissions:
   system.admin:
     description: Administrative Vollberechtigung für alle GreenAttack-System-Funktionen.
@@ -273,6 +287,33 @@ permissions:
       system.duel.admin: true
       system.duel.admin.setkit: true
       system.duel.admin.delkit: true
+      system.discordsync.link: true
+      system.discordsync.unlink: true
+      system.discordsync.admin: true
+      greenattacklink.admin: true
+      system.resetdeath: true
+  system.resetdeath:
+    description: Allows resetting a player's death count to 0 with /reset-death <player>.
+    default: op
+  system.discordsync.link:
+    description: Allows generating a Discord verification code with /link and /verify.
+    default: true
+  system.discordsync.unlink:
+    description: Allows unlinking the Discord account with /unlink and /unverify.
+    default: true
+  greenattacklink.admin:
+    description: Allows administering GreenAttack Discord-Sync with /galink.
+    default: op
+    children:
+      system.discordsync.link: true
+      system.discordsync.unlink: true
+  system.discordsync.admin:
+    description: Allows administering GreenAttack Discord-Sync with /galink.
+    default: op
+    children:
+      greenattacklink.admin: true
+      system.discordsync.link: true
+      system.discordsync.unlink: true
   system.duel:
     description: Allows challenging and accepting 1v1 duels with /duel.
     default: true

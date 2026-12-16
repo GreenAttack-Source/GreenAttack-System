@@ -2,24 +2,37 @@ package de.greenattack.system.features;
 
 import de.greenattack.system.GreenAttackSystemPlugin;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.Statistic;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
+import org.bukkit.scoreboard.Criteria;
+import org.bukkit.scoreboard.Objective;
+import org.bukkit.scoreboard.Score;
+import org.bukkit.scoreboard.Scoreboard;
+import org.bukkit.scoreboard.ScoreboardManager;
 
 /** Zentraler Einstiegspunkt für serverweite und dedizierte Admin-Befehle. */
 public final class AdminFeature extends FeatureModule implements CommandExecutor, TabCompleter {
    private static final String ADMIN_PERMISSION = "system.admin";
+   private static final String RESET_DEATH_PERMISSION = "system.resetdeath";
    private final Map<String, DelegatedCommand> delegatedCommands = new ConcurrentHashMap<>();
 
    public AdminFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "admin");
       this.config.addDefault("permissions.admin", ADMIN_PERMISSION);
+      this.config.addDefault("permissions.reset-death", RESET_DEATH_PERMISSION);
       this.config.options().copyDefaults(true);
       if (ConfigDefaults.merge(plugin, this.config, "features/admin/config.yml")) {
          this.save();
@@ -29,6 +42,7 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
    public void reloadFeature() {
       this.reload();
       this.config.addDefault("permissions.admin", ADMIN_PERMISSION);
+      this.config.addDefault("permissions.reset-death", RESET_DEATH_PERMISSION);
       this.config.options().copyDefaults(true);
       if (ConfigDefaults.merge(this.plugin, this.config, "features/admin/config.yml")) {
          this.save();
@@ -72,6 +86,21 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
          this.sendPath(sender, "messages.disabled", "&cDas Admin-Feature ist derzeit deaktiviert.");
          return true;
       }
+
+      if (command.getName().equalsIgnoreCase("reset-death")) {
+         String resetDeathPerm = this.config.getString("permissions.reset-death", RESET_DEATH_PERMISSION);
+         if (!this.hasFeaturePermission(sender, resetDeathPerm) && !this.hasFeaturePermission(sender, adminPerm)) {
+            this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
+            return true;
+         }
+         if (args.length != 1) {
+            this.sendPath(sender, "messages.usage-reset-death", "&7Verwendung: &f/reset-death <spieler>");
+            return true;
+         }
+         this.handleResetDeath(sender, args[0]);
+         return true;
+      }
+
       if (!this.hasFeaturePermission(sender, adminPerm)) {
          this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
          return true;
@@ -103,7 +132,20 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
       if (delegated != null) {
          return delegated.completer == null ? List.of() : delegated.completer.onTabComplete(sender, command, alias, args);
       }
-      if (!this.isEnabled() || !this.hasFeaturePermission(sender, this.config.getString("permissions.admin", ADMIN_PERMISSION))) {
+      if (!this.isEnabled()) {
+         return List.of();
+      }
+
+      String adminPerm = this.config.getString("permissions.admin", ADMIN_PERMISSION);
+      if (command.getName().equalsIgnoreCase("reset-death")) {
+         String resetDeathPerm = this.config.getString("permissions.reset-death", RESET_DEATH_PERMISSION);
+         if (!this.hasFeaturePermission(sender, resetDeathPerm) && !this.hasFeaturePermission(sender, adminPerm)) {
+            return List.of();
+         }
+         return args.length == 1 ? this.playerSuggestions(args[0]) : List.of();
+      }
+
+      if (!this.hasFeaturePermission(sender, adminPerm)) {
          return List.of();
       }
 
@@ -118,6 +160,92 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
          return List.of("reload", "slots").stream().filter(value -> value.startsWith(partial)).toList();
       }
       return args.length == 2 && args[0].equalsIgnoreCase("slots") ? this.numberSuggestions(args[1]) : List.of();
+   }
+
+   private void handleResetDeath(CommandSender sender, String targetName) {
+      Player online = Bukkit.getPlayerExact(targetName);
+      if (online == null) {
+         for (Player candidate : Bukkit.getOnlinePlayers()) {
+            if (candidate.getName().equalsIgnoreCase(targetName)) {
+               online = candidate;
+               break;
+            }
+         }
+      }
+
+      OfflinePlayer target = online;
+      if (target == null) {
+         for (OfflinePlayer offline : Bukkit.getOfflinePlayers()) {
+            String name = offline.getName();
+            if (name != null && name.equalsIgnoreCase(targetName)) {
+               target = offline;
+               break;
+            }
+         }
+      }
+
+      if (target == null || (!target.isOnline() && !target.hasPlayedBefore())) {
+         String notFound = this.config.getString("messages.reset-death-not-found", "&cSpieler &f{player} &cwurde nicht gefunden.")
+            .replace("{player}", targetName);
+         this.send(sender, notFound);
+         return;
+      }
+
+      String resolvedName = target.getName() != null ? target.getName() : targetName;
+      int oldDeaths;
+      if (online != null) {
+         oldDeaths = online.getStatistic(Statistic.DEATHS);
+         online.setStatistic(Statistic.DEATHS, 0);
+      } else {
+         oldDeaths = target.getStatistic(Statistic.DEATHS);
+         target.setStatistic(Statistic.DEATHS, 0);
+      }
+
+      this.resetDeathScoreboards(resolvedName);
+
+      String success = this.config.getString("messages.reset-death-success",
+         "&aTode von &f{player} &awurden von &e{old} &aauf &e0 &azurückgesetzt.")
+         .replace("{player}", resolvedName)
+         .replace("{old}", Integer.toString(oldDeaths));
+      this.send(sender, success);
+
+      if (online != null && !online.equals(sender)) {
+         this.sendPath(online, "messages.reset-death-target",
+            "&aDeine Tode wurden von einem Administrator auf &e0 &azurückgesetzt.");
+      }
+   }
+
+   private void resetDeathScoreboards(String playerName) {
+      ScoreboardManager manager = Bukkit.getScoreboardManager();
+      if (manager == null) {
+         return;
+      }
+      Scoreboard main = manager.getMainScoreboard();
+      for (Objective objective : main.getObjectives()) {
+         if (Criteria.DEATH_COUNT.equals(objective.getTrackedCriteria())) {
+            Score score = objective.getScore(playerName);
+            if (score.isScoreSet()) {
+               score.setScore(0);
+            }
+         }
+      }
+   }
+
+   private List<String> playerSuggestions(String partial) {
+      String lower = partial == null ? "" : partial.toLowerCase(Locale.ROOT);
+      Set<String> names = new LinkedHashSet<>();
+      for (Player player : Bukkit.getOnlinePlayers()) {
+         if (player.getName().toLowerCase(Locale.ROOT).startsWith(lower)) {
+            names.add(player.getName());
+         }
+      }
+      for (OfflinePlayer offline : Bukkit.getOfflinePlayers()) {
+         String name = offline.getName();
+         if (name != null && name.toLowerCase(Locale.ROOT).startsWith(lower)) {
+            names.add(name);
+         }
+      }
+      return new ArrayList<>(names);
    }
 
    private List<String> numberSuggestions(String partial) {

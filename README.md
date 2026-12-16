@@ -1,6 +1,6 @@
 # GreenAttack-System
 
-**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **32 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), Echtzeit & Echtwetter (`features/realtime/`) und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
+**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **33 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), Echtzeit & Echtwetter (`features/realtime/`), **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
 - **Kompatibilität**: **ausschließlich PaperMC** – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (gebaut mit Paper-API `1.21.11` und **Java 21**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
@@ -12,7 +12,7 @@
 ## Inhaltsverzeichnis
 
 1. [Installation & Grundkonfiguration (`config.yml`)](#installation--grundkonfiguration-configyml)
-2. [Alle 32 Feature-Module im Überblick](#alle-32-feature-module-im-überblick)
+2. [Alle 33 Feature-Module im Überblick](#alle-33-feature-module-im-überblick)
    - [Chunk-Claims & Gebietsschutz](#1-chunk-claims--gebietsschutz-featureschunks)
    - [Persönliches `/pvp`-System & `%pvp%` für TAB](#2-persönliches-pvp-system--pvp-für-tab-featurespvp)
    - [1v1-Duel-System & flache Duel-Arena-Welt](#3-1v1-duel-system--flache-duel-arena-welt-featuresduel)
@@ -23,6 +23,7 @@
    - [Spieler- & Komfort-Funktionen](#8-spieler--komfort-funktionen)
    - [Administration, Moderation, Performance & eigene Befehle](#9-administration-moderation-performance--eigene-befehle)
    - [MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)](#10-mysql-player-bridge--datenbank-ausfallsicherheit-resilientjdbc)
+   - [Discord-Account-Sync (`LuckPerms → Discord`)](#11-discord-account-sync-luckperms--discord-featuresdiscordsync)
 3. [Vollständige Befehls- & Berechtigungsübersicht](#vollständige-befehls--berechtigungsübersicht)
 4. [Platzhalter (TAB & PlaceholderAPI)](#platzhalter-tab--placeholderapi)
 5. [Selbst bauen & entwickeln](#selbst-bauen--entwickeln)
@@ -32,7 +33,7 @@
 ## Installation & Grundkonfiguration (`config.yml`)
 
 1. Lade die aktuelle `GreenAttack-System-<Version>.jar` aus den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases) herunter und lege sie in den `plugins/`-Ordner deines Paper-Servers (Java 21+ erforderlich).
-2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 32 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
+2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 33 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
 3. Jedes Feature lässt sich in seiner eigenen `config.yml` über `enabled: true` / `enabled: false` einzeln ein- oder ausschalten. Deaktivierte Features schalten automatisch auch ihre Befehle und Berechtigungen ab.
 4. Änderungen an der Haupt- oder Feature-Konfiguration können im laufenden Betrieb über **`/greenattack reload`** neu geladen werden.
 
@@ -51,7 +52,7 @@
 
 ---
 
-## Alle 32 Feature-Module im Überblick
+## Alle 33 Feature-Module im Überblick
 
 ### 1. Chunk-Claims & Gebietsschutz (`features/chunks/`)
 - **Spieler- & Clan-Claims sauber getrennt**: Einzelspieler-Chunks liegen in `features/chunks/chunks.yml`, Clan-Chunks und Clan-Chunk-Settings getrennt in `features/clans/chunks.yml`. Werden Einträge entfernt oder Clans aufgelöst, bereinigt das Plugin betroffene Chunks automatisch in **Overworld, Nether und End**.
@@ -133,7 +134,7 @@
 - **VeinMiner (`features/veinminer/`)**: Spieler-Befehl **`/veinminer`** (`system.veinminer`) schaltet Kettenabbau (Erze inkl. Deepslate-Paare sowie Holz-Logs/Stämme bis `max-blocks-per-click`, Standard `128`) direkt für das **aktuell gehaltene Werkzeug** (Axt oder Spitzhacke) ein und mit demselben Befehl wieder aus — deutlich erkennbar über eine konfigurierbare **Lore-Markierung** (`&a✦ VeinMiner &7(Aktiv)`). Löst beim Abbauen keine Fehlalarme im AntiCheat aus, während AntiCheat weiterhin normal aktiv bleibt (Sneaken baut weiterhin einzelne Blöcke ab).
 
 ### 9. Administration, Moderation, Performance & eigene Befehle
-- **Server-Verwaltung (`features/admin/`)**: `/greenattack reload`, `/greenattack slots <Anzahl>` und `/slots <Anzahl>`.
+- **Server-Verwaltung (`features/admin/`)**: `/greenattack reload`, `/greenattack slots <Anzahl>`, `/slots <Anzahl>` und `/reset-death <Spieler>` (setzt Todesstatistik & `deathCount`-Scoreboards für Online- und Offline-Spieler auf `0`).
 - **Inventar- & Endertruhen-Inspektion (`features/inventory/`)**: `/invsee` (`/inv`) und `/ecsee` mit getrennten Lese- und Bearbeitungsrechten (`system.invsee.modify` / `system.ecsee.modify`).
 - **Fliegen & Spielmodus (`features/fly/`, `features/gamemode/`)**: `/fly [Spieler]` (mit `blocked-worlds`-Liste) sowie `/gamemode` (`/gm`, `/gms`, `/gmc`, `/gma`, `/gmsp`, `/gm0`–`/gm3`) mit einzeln vergebbaren Rechten pro Modus.
 - **Item-Datenbank (`features/db/`)**: `/db` und `/db hand` zum zentralen Speichern, Durchsuchen, Herausnehmen und Löschen benutzerdefinierter Items.
@@ -146,6 +147,15 @@
 - **`ResilientJdbc` für alle 7 MySQL-/MariaDB-Module** (`Clans`, `Codes`, `Home`, `Msg`, `MySqlPlayerBridge`, `Playtime`, `Teleport`):
   - Speichert automatisch die zuletzt aufgelöste IP jedes Datenbank-Hosts und schaltet bei kurzzeitigen DNS-Störungen (z. B. `Temporary failure in name resolution`) verzögerungsfrei auf die zwischengespeicherte IP um.
   - Wiederholt transiente Verbindungsfehler automatisch und stellt die Verbindung nach einem Serverstart während einer DB-Störung selbstständig im Hintergrund wieder her.
+
+### 11. Discord-Account-Sync (`LuckPerms → Discord`, `features/discordsync/`)
+- **Strikter One-Way-Sync über HTTP/HTTPS-Web-API**: Verknüpft Minecraft-Accounts per **`/link`** (`/verify`) mit dem Discord-Server und hebt Verknüpfungen per **`/unlink`** (`/unverify`) wieder auf — komplett ohne NMS (Java 21 `HttpClient`, Gson, MiniMessage, LuckPerms API 5.x).
+- **Mehrfach-Ränge & Dashboard-Whitelist**: Das Plugin überträgt immer alle aktiven LuckPerms-Gruppen (kleingeschrieben, dedupliziert) sowie `primary_group` an die Web-API; die Whitelist-Filterung (`LuckPerms-Gruppe → Discord-Rollen-ID`) und Verifiziert-Rolle bleiben zentral im Web-Dashboard/Bot.
+- **3 Sync-Trigger ohne Doppel-Requests im Netzwerk**:
+  1. **Echtzeit**: Abonniert das LuckPerms-`UserDataRecalculateEvent` und sendet nur dann, wenn der betroffene Spieler lokal auf diesem Paper-Server online ist (inkl. 2s-Debounce).
+  2. **Join**: Sendet beim Beitritt (`PlayerJoinEvent`) asynchron den aktuellen Gruppenstand.
+  3. **Periodischer Offline-/Temp-Rang-Sync**: Läuft ausschließlich auf Servern mit `primary-sync-node: true` (z. B. SMP `true`, Lobby `false`), ruft im eingestellten Intervall `GET /api/sync/linked` ab und gleicht alle verknüpften UUIDs mit sauberem Request-Pacing ab.
+- **Admin-Steuerung**: `/galink reload`, `/galink sync [Spieler|all]` und `/galink status` (`greenattacklink.admin` / `system.discordsync.admin`).
 
 ---
 
@@ -227,7 +237,10 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/db [hand]` | `system.db.use`, `system.db.add`, `system.db.admin` | Öffnet die Item-Datenbank oder fügt das gehaltene Item hinzu. |
 | `/monitoring` (`/mon`) & `/performance` (`/perf`) | `system.monitoring.use`, `system.monitoring.admin` | Actionbar-Monitoring (`ping tps ram`) und Performance-Modus. |
 | `/customcmd <list\|reload\|create\|delete>` | `system.customcmd.admin` | Verwaltet eigene Befehle aus `features/create-cmds/config.yml`. |
+| `/link` (`/verify`) & `/unlink` (`/unverify`) | `system.discordsync.link`, `system.discordsync.unlink` | Erzeugt einen klickbaren Discord-Verifizierungs-Code (Click-to-Copy) bzw. hebt die Verknüpfung wieder auf. |
+| `/galink <reload\|sync [Spieler\|all]\|status>` | `greenattacklink.admin`, `system.discordsync.admin` | Lädt `features/discordsync/config.yml` neu, startet einen Sofort-Sync oder zeigt den Sync-Status an. |
 | `/greenattack <reload\|slots <Anzahl>>` & `/slots <Anzahl>` | `system.admin` | Lädt alle Konfigurationen neu oder ändert das Spielerlimit des Backends. |
+| `/reset-death <Spieler>` | `system.resetdeath` | Setzt die Tode eines Spielers (Minecraft-Todesstatistik & `deathCount`-Scoreboards, online & offline) auf `0` zurück. |
 | Voller-Server-Bypass & AntiCheat-Alerts | `system.playerlimitbreak`, `system.playerlimitbreak.admin`, `system.anticheat.alerts`, `system.mysqlplayerbridge.admin` | Join-Bypass bei vollem Server, AntiCheat-Teamhinweise und Bridge-Verwaltung. |
 
 ---

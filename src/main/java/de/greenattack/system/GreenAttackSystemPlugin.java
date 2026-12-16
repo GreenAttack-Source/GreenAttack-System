@@ -10,6 +10,7 @@ import de.greenattack.system.features.AdminFeature;
 import de.greenattack.system.features.ClanFeature;
 import de.greenattack.system.features.ClaimFeature;
 import de.greenattack.system.features.CodeFeature;
+import de.greenattack.system.features.DiscordSyncFeature;
 import de.greenattack.system.features.ECFeature;
 import de.greenattack.system.features.EconomyFeature;
 import de.greenattack.system.features.FlyFeature;
@@ -83,7 +84,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class GreenAttackSystemPlugin extends JavaPlugin implements Listener {
    private static final int FEATURE_FOLDER_LAYOUT_VERSION = 3;
    private static final Set<String> CURRENT_FEATURE_FOLDERS = Set.of(
-      "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "create-cmds", "db", "duel", "economy", "enderchest",
+      "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "create-cmds", "db", "discordsync", "duel", "economy", "enderchest",
       "fly", "gamemode", "home", "inventory", "isign", "kit", "kristall", "market",
       "monitoring", "msg", "mysqlplayerbridge", "news", "playtime", "pvp", "rank", "realtime", "rtp", "sell", "spawn", "teleportsystem", "veinminer"
    );
@@ -121,6 +122,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private PvpFeature pvpFeature;
    private DuelFeature duelFeature;
    private RealTimeFeature realTimeFeature;
+   private DiscordSyncFeature discordSyncFeature;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
    private final Map<String, Command> savedFeatureCommands = new ConcurrentHashMap<>();
    private final Map<String, Command> displacedCommands = new ConcurrentHashMap<>();
@@ -169,6 +171,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.adminFeature = new AdminFeature(this);
       this.registerFeatureCommand("greenattack", this.adminFeature, this.adminFeature);
       this.registerFeatureCommand("slots", this.adminFeature, this.adminFeature);
+      this.registerFeatureCommand("reset-death", this.adminFeature, this.adminFeature);
       try {
          HauptWorldCommand hauptWorld = new HauptWorldCommand(this);
          this.registerFeatureCommand("haupt-world", hauptWorld, hauptWorld);
@@ -335,6 +338,11 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"RealTimeFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
+      try {
+         this.discordSyncFeature = new DiscordSyncFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"DiscordSyncFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
       this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
       this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
       this.registerFeatureCommand("newsconfig", this.newsFeature, this.newsFeature);
@@ -381,6 +389,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("pvp", this.pvpFeature, this.pvpFeature);
       this.registerFeatureCommand("duel", this.duelFeature, this.duelFeature);
       this.registerFeatureCommand("dueladmin", this.duelFeature, this.duelFeature);
+      this.registerFeatureCommand("link", this.discordSyncFeature, this.discordSyncFeature);
+      this.registerFeatureCommand("unlink", this.discordSyncFeature, this.discordSyncFeature);
+      this.registerFeatureCommand("galink", this.discordSyncFeature, this.discordSyncFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
@@ -552,6 +563,10 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       return this.realTimeFeature;
    }
 
+   public DiscordSyncFeature getDiscordSyncFeature() {
+      return this.discordSyncFeature;
+   }
+
    public String getHomeDatabaseServerId() {
       return this.homeFeature == null ? "" : this.homeFeature.getDatabaseServerId();
    }
@@ -651,6 +666,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
       if (this.realTimeFeature != null) {
          this.realTimeFeature.shutdownFeature();
+      }
+      if (this.discordSyncFeature != null) {
+         this.discordSyncFeature.shutdownFeature();
       }
 
       this.getServer().getMessenger().unregisterOutgoingPluginChannel(this, "BungeeCord");
@@ -925,6 +943,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.pvpFeature, List.of("pvp"), List.of("system.pvp", "system.pvp.admin")),
          new FeatureBinding(this.duelFeature, List.of("duel", "dueladmin"), List.of("system.duel", "system.duel.watch", "system.duel.admin", "system.duel.admin.setkit", "system.duel.admin.delkit")),
          new FeatureBinding(this.realTimeFeature, List.of(), List.of()),
+         new FeatureBinding(this.discordSyncFeature, List.of("link", "unlink", "galink"), List.of("system.discordsync.link", "system.discordsync.unlink", "system.discordsync.admin", "greenattacklink.admin")),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
       );
@@ -1200,6 +1219,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       count += this.reloadModule(this.pvpFeature, () -> this.pvpFeature.reloadFeature(), failed);
       count += this.reloadModule(this.duelFeature, () -> this.duelFeature.reloadFeature(), failed);
       count += this.reloadModule(this.realTimeFeature, () -> this.realTimeFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.discordSyncFeature, () -> this.discordSyncFeature.reloadFeature(), failed);
 
       this.reloadSafely("Feature-Commands", this::syncEnabledFeatures, failed);
       this.reloadSafely("Placeholders", this::syncPlaceholderExpansions, failed);

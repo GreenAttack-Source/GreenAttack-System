@@ -1,0 +1,42 @@
+# GreenAttack-System - DiscordSync (One-Way LuckPerms -> Discord via Web-API)
+# Läuft strikt auf PaperMC 1.21.11 bis 26.3 ohne NMS.
+# Hinweis: Die Whitelist (LuckPerms-Gruppe -> Discord-Rollen-ID) und die Verifiziert-Rolle
+# werden ausschließlich im externen Web-Dashboard verwaltet.
+
+enabled: true
+
+# Basis-URL der externen Web-API (abschließender Slash wird automatisch entfernt, z. B. "https://api.example.com")
+api-url: ""
+
+# Gemeinsames API_SECRET (Header: Authorization: Bearer <api-secret>)
+api-secret: "CHANGE_ME_SECRET"
+
+# Server-Kennung für den User-Agent (z. B. "smp" oder "lobby")
+server-name: "smp"
+
+# true = führt den periodischen Hintergrund-Sync für Offline-Spieler & ablaufende Temp-Ränge aus (nur auf SMP true, auf Lobby false!)
+primary-sync-node: true
+
+# Intervall in Minuten für den periodischen Hintergrund-Sync (GET /api/sync/linked -> POST /api/sync/user)
+sync-interval-minutes: 15
+
+# Cooldown in Sekunden pro Spieler für /link (/verify)
+code-cooldown-seconds: 60
+
+# HTTP-Timeout in Sekunden für Anfragen an die Web-API
+http-timeout-seconds: 5
+
+# Alle Nachrichten im MiniMessage-Format
+messages:
+  prefix: "<gradient:#7dff5a:#00b34a><bold>GreenAttack</bold></gradient> <dark_gray>» <gray>"
+  player-only: "<red>Dieser Befehl kann nur von Spielern im Spiel verwendet werden."
+  no-permission: "<red>Dazu hast du keine Berechtigung."
+  not-configured: "<red>Discord-Sync ist noch nicht konfiguriert (bitte <white>api-secret</white> in <white>features/discordsync/config.yml</white> eintragen)."
+  cooldown: "<red>Bitte warte noch <yellow><seconds/> Sekunden</yellow>, bevor du einen neuen Code anforderst."
+  code-created: "<green>Dein Verifizierungs-Code: <yellow><bold><code/></bold></yellow> <dark_gray>(<gray>klicke zum Kopieren</gray>)<newline><gray>Gib auf Discord <aqua>/verify <code/></aqua> ein. Gültig für <yellow><minutes/> Minuten</yellow>."
+  code-hover: "<yellow>Klicken, um <white><code/></white> in die Zwischenablage zu kopieren"
+  already-linked: "<red>Dein Minecraft-Account ist bereits mit Discord verknüpft. Nutze <yellow>/unlink</yellow>, um die Verknüpfung aufzuheben."
+  unlinked: "<green>Deine Discord-Verknüpfung wurde erfolgreich aufgehoben."
+  not-linked: "<red>Dein Minecraft-Account ist aktuell nicht mit Discord verknüpft."
+  api-error: "<red>Die Sync-API ist aktuell nicht erreichbar. Bitte versuche es später erneut."
+  reloaded: "<green>DiscordSync-Konfiguration und Sync-Task wurden neu geladen."
