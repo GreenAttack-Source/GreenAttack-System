@@ -5,7 +5,13 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextReplacementConfig;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.ChatColor;
+import org.bukkit.Material;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -195,6 +201,60 @@ public abstract class FeatureModule {
          this.plugin.getLogger().severe("Konnte Feature-Konfiguration " + this.configFile + " nicht speichern: " + exception.getMessage());
          return false;
       }
+   }
+
+   protected final void sendWithMaterial(CommandSender sender, String message, Material material) {
+      String raw = message == null ? "" : message;
+      String effectivePrefix = this.rawPrefix();
+      String output = raw.contains("{plugin_prefix}")
+         ? raw.replace("{plugin_prefix}", effectivePrefix)
+         : effectivePrefix + raw;
+      if (sender instanceof Player player) {
+         output = this.plugin.applyPlaceholders(player, output);
+      } else {
+         output = output.replace("{plugin_prefix}", this.rawPluginPrefix());
+      }
+      sender.sendMessage(renderLegacyWithMaterial(output, material));
+   }
+
+   public static String translationKeyFor(Material material) {
+      if (material == null) {
+         return "item.minecraft.air";
+      }
+      try {
+         String key = material.translationKey();
+         if (key != null && !key.isBlank()) {
+            return key;
+         }
+      } catch (Throwable ignored) {
+      }
+      boolean block = false;
+      try {
+         block = material.isBlock();
+      } catch (Throwable ignored) {
+      }
+      return (block ? "block.minecraft." : "item.minecraft.") + material.name().toLowerCase(Locale.ROOT);
+   }
+
+   public static Component translatableMaterial(Material material) {
+      return Component.translatable(translationKeyFor(material));
+   }
+
+   public static Component renderLegacyWithMaterial(String legacyTemplate, Material material) {
+      Component base = LegacyComponentSerializer.legacySection().deserialize(color(legacyTemplate));
+      if (material == null) {
+         return base;
+      }
+      return base.replaceText(
+         TextReplacementConfig.builder()
+            .matchLiteral("%item%")
+            .replacement(translatableMaterial(material))
+            .build()
+      );
+   }
+
+   public static Component renderGuiLoreWithMaterial(String legacyTemplate, Material material) {
+      return renderLegacyWithMaterial(legacyTemplate, material).decoration(TextDecoration.ITALIC, false);
    }
 
    protected static String color(String value) {

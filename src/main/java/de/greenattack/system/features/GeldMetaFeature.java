@@ -31,6 +31,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -242,12 +244,16 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         return Math.max(0, Math.min(53, slot));
     }
 
-    public String getBuyBlockedMessage(Material material) {
-        String name = this.resolveDisplayName(material);
+    public String getBuyBlockedTemplate() {
         return this.config.getString(
                 "messages.buy-blocked",
                 "&c%item% ist aktuell die &6Geld-Meta &cund kann währenddessen im Markt nur verkauft, nicht gekauft werden."
-        ).replace("%item%", name);
+        );
+    }
+
+    public String getBuyBlockedMessage(Material material) {
+        String name = this.resolveDisplayName(material);
+        return this.getBuyBlockedTemplate().replace("%item%", name);
     }
 
     public ItemStack buildMarketHubIcon(String normalPriceFormatted, String metaPriceFormatted) {
@@ -256,8 +262,8 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             ItemStack item = new ItemStack(Material.CLOCK);
             ItemMeta im = item.getItemMeta();
             if (im != null) {
-                im.setDisplayName(color("&6&l✦ Geld-Meta"));
-                im.setLore(List.of(color("&7Aktuell ist keine Geld-Meta aktiv.")));
+                im.displayName(renderGuiLoreWithMaterial("&6&l✦ Geld-Meta", null));
+                im.lore(List.of(renderGuiLoreWithMaterial("&7Aktuell ist keine Geld-Meta aktiv.", null)));
                 item.setItemMeta(im);
             }
             return item;
@@ -265,17 +271,17 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         ItemStack item = new ItemStack(meta.material());
         ItemMeta im = item.getItemMeta();
         if (im != null) {
-            im.setDisplayName(color("&6&l✦ Geld-Meta: &e&l" + meta.displayName()));
-            List<String> lore = new ArrayList<>();
-            lore.add(color("&7Bonus: &a&l" + meta.formattedMultiplier() + "x &8(&a+" + meta.bonusPercent() + "%&8)"));
-            lore.add(color("&7Verkaufspreis: &8&m" + normalPriceFormatted + "&r &8» &a&l" + metaPriceFormatted));
-            lore.add(color("&7Verbleibend: &f" + formatDuration(meta.remainingSeconds(System.currentTimeMillis()))));
-            lore.add("");
-            lore.add(color("&7Gilt in &a/markt &7und &a/sell&7!"));
+            im.displayName(renderLegacyWithMaterial("&6&l✦ Geld-Meta: &e&l%item%", meta.material()).decoration(TextDecoration.ITALIC, false));
+            List<Component> lore = new ArrayList<>();
+            lore.add(renderGuiLoreWithMaterial("&7Bonus: &a&l" + meta.formattedMultiplier() + "x &8(&a+" + meta.bonusPercent() + "%&8)", meta.material()));
+            lore.add(renderGuiLoreWithMaterial("&7Verkaufspreis: &8&m" + normalPriceFormatted + "&r &8» &a&l" + metaPriceFormatted, meta.material()));
+            lore.add(renderGuiLoreWithMaterial("&7Verbleibend: &f" + formatDuration(meta.remainingSeconds(System.currentTimeMillis())), meta.material()));
+            lore.add(Component.empty());
+            lore.add(renderGuiLoreWithMaterial("&7Gilt in &a/markt &7und &a/sell&7!", meta.material()));
             if (this.getArbitrageProtection() == ArbitrageProtection.BLOCK_BUY) {
-                lore.add(color("&8(Kaufen während der Meta pausiert)"));
+                lore.add(renderGuiLoreWithMaterial("&8(Kaufen während der Meta pausiert)", meta.material()));
             }
-            im.setLore(lore);
+            im.lore(lore);
             im.addEnchant(Enchantment.UNBREAKING, 1, true);
             im.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ATTRIBUTES);
             item.setItemMeta(im);
@@ -582,8 +588,8 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         String soundKey = resolveSoundKey(this.config.getString("broadcast.sound", "entity.experience_orb.pickup"));
         for (Player player : Bukkit.getOnlinePlayers()) {
             for (String line : lines) {
-                String formatted = applyPlaceholders(line, meta, normalStr, metaStr, remaining);
-                player.sendMessage(color(formatted));
+                String formatted = applyPlaceholdersKeepItem(line, meta, normalStr, metaStr, remaining);
+                player.sendMessage(renderLegacyWithMaterial(formatted, meta.material()));
             }
             if (soundKey != null && !soundKey.isBlank()) {
                 player.playSound(player.getLocation(), soundKey, 0.8f, 1.15f);
@@ -609,9 +615,13 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     }
 
     private static String applyPlaceholders(String template, ActiveMeta meta, String normalPrice, String metaPrice, String remaining) {
+        return applyPlaceholdersKeepItem(template, meta, normalPrice, metaPrice, remaining)
+                .replace("%item%", meta.displayName());
+    }
+
+    private static String applyPlaceholdersKeepItem(String template, ActiveMeta meta, String normalPrice, String metaPrice, String remaining) {
         if (template == null) return "";
         return template
-                .replace("%item%", meta.displayName())
                 .replace("%material%", meta.material().name())
                 .replace("%material_lower%", meta.material().name().toLowerCase(Locale.ROOT))
                 .replace("%multiplier%", meta.formattedMultiplier())
@@ -728,7 +738,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 );
             }
             for (String line : lines) {
-                this.send(sender, applyPlaceholders(line, meta, normalStr, metaStr, remaining));
+                this.sendWithMaterial(sender, applyPlaceholdersKeepItem(line, meta, normalStr, metaStr, remaining), meta.material());
             }
             return true;
         }
@@ -752,10 +762,9 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             ActiveMeta meta = this.getActiveMeta();
             int minutes = Math.max(1, this.config.getInt("rotation.duration-minutes", 60));
             if (meta != null) {
-                this.send(sender, this.config.getString("messages.rotated", "&aNeue Geld-Meta gestartet: &e%item% &8(&a%multiplier%x&7, &f%minutes% Min.&8)")
-                        .replace("%item%", meta.displayName())
+                this.sendWithMaterial(sender, this.config.getString("messages.rotated", "&aNeue Geld-Meta gestartet: &e%item% &8(&a%multiplier%x&7, &f%minutes% Min.&8)")
                         .replace("%multiplier%", meta.formattedMultiplier())
-                        .replace("%minutes%", Integer.toString(minutes)));
+                        .replace("%minutes%", Integer.toString(minutes)), meta.material());
             }
             return true;
         }
@@ -796,10 +805,9 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.activateMeta(material, null, mult, minutes, true);
             ActiveMeta meta = this.getActiveMeta();
             if (meta != null) {
-                this.send(sender, this.config.getString("messages.rotated", "&aNeue Geld-Meta gestartet: &e%item% &8(&a%multiplier%x&7, &f%minutes% Min.&8)")
-                        .replace("%item%", meta.displayName())
+                this.sendWithMaterial(sender, this.config.getString("messages.rotated", "&aNeue Geld-Meta gestartet: &e%item% &8(&a%multiplier%x&7, &f%minutes% Min.&8)")
                         .replace("%multiplier%", meta.formattedMultiplier())
-                        .replace("%minutes%", Integer.toString(minutes)));
+                        .replace("%minutes%", Integer.toString(minutes)), meta.material());
             }
             return true;
         }

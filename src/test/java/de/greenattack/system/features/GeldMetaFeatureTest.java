@@ -21,6 +21,9 @@ import java.util.Random;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TranslatableComponent;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Material;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.AfterEach;
@@ -172,6 +175,33 @@ class GeldMetaFeatureTest {
         assertEquals("POST", lastMethod.get());
         assertEquals("msg-999", recreated.messageId());
         assertNotEquals(1, patchCalls.get());
+    }
+
+    @Test
+    void rendersItemsAndBlocksAsClientTranslatableComponents() {
+        String oakKey = FeatureModule.translationKeyFor(Material.OAK_LOG);
+        String diamondKey = FeatureModule.translationKeyFor(Material.DIAMOND);
+        assertTrue(oakKey.endsWith(".minecraft.oak_log"), "Unexpected key: " + oakKey);
+        assertTrue(diamondKey.endsWith(".minecraft.diamond"), "Unexpected key: " + diamondKey);
+
+        Component chat = FeatureModule.renderLegacyWithMaterial("&aDu hast &e64x %item% &averkauft.", Material.OAK_LOG);
+        assertTrue(containsTranslatableKey(chat, oakKey), "Expected " + oakKey + " in " + chat);
+
+        Component lore = FeatureModule.renderGuiLoreWithMaterial("&6&l✦ Geld-Meta: &e&l%item%", Material.DIAMOND);
+        assertEquals(TextDecoration.State.FALSE, lore.decoration(TextDecoration.ITALIC));
+        assertTrue(containsTranslatableKey(lore, diamondKey), "Expected " + diamondKey + " in " + lore);
+    }
+
+    private static boolean containsTranslatableKey(Component component, String expectedKey) {
+        if (component instanceof TranslatableComponent tc && expectedKey.equals(tc.key())) {
+            return true;
+        }
+        for (Component child : component.children()) {
+            if (containsTranslatableKey(child, expectedKey)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void respond(HttpExchange exchange, int status, String body) throws IOException {

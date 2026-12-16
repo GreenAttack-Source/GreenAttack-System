@@ -20,6 +20,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -507,6 +510,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    private List<MarketFeature.Offer> allSearchOffers(String searchQuery) {
       if (searchQuery != null && !searchQuery.isBlank()) {
          String query = searchQuery.toLowerCase(Locale.ROOT);
+         GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
          return this.categories()
             .stream()
             .flatMap(category -> category.offers().stream())
@@ -514,6 +518,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
                offer -> offer.material().name().toLowerCase(Locale.ROOT).contains(query)
                   || plainName(offer.material()).toLowerCase(Locale.ROOT).contains(query)
                   || stripColors(offer.displayName()).toLowerCase(Locale.ROOT).contains(query)
+                  || (geldMeta != null && geldMeta.resolveDisplayName(offer.material()).toLowerCase(Locale.ROOT).contains(query))
                   || this.valueName(offer.categoryId()).toLowerCase(Locale.ROOT).contains(query)
             )
             .toList();
@@ -556,35 +561,36 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
          );
       }
 
-      List<String> formattedLore = new ArrayList<>();
+      List<Component> formattedLore = new ArrayList<>();
       if (metaActive) {
          GeldMetaFeature.ActiveMeta active = geldMeta.getActiveMeta();
          if (active != null) {
-            formattedLore.add(color("&6&l✦ GELD-META AKTIV! &8(&a&l" + active.formattedMultiplier() + "x &7/ &a+" + active.bonusPercent() + "%&8)"));
-            formattedLore.add(color("&7Restzeit: &f" + GeldMetaFeature.formatDuration(active.remainingSeconds(System.currentTimeMillis()))));
-            formattedLore.add("");
+            formattedLore.add(renderGuiLoreWithMaterial("&6&l✦ GELD-META AKTIV! &8(&a&l" + active.formattedMultiplier() + "x &7/ &a+" + active.bonusPercent() + "%&8)", offer.material()));
+            formattedLore.add(renderGuiLoreWithMaterial("&7Restzeit: &f" + GeldMetaFeature.formatDuration(active.remainingSeconds(System.currentTimeMillis())), offer.material()));
+            formattedLore.add(Component.empty());
          }
       }
       for (String line : lore) {
          if (buyBlocked && line.contains("%buy%")) {
-            formattedLore.add(color("&7Kaufpreis: &8Pausiert (Geld-Meta)"));
+            formattedLore.add(renderGuiLoreWithMaterial("&7Kaufpreis: &8Pausiert (Geld-Meta)", offer.material()));
             continue;
          }
-         formattedLore.add(color(
-            line.replace("%buy%", this.formatMoney(buyPrice))
-               .replace("%sell%", this.formatMoney(sellPrice))
-               .replace("%stock%", Long.toString(currentStock))
-               .replace("%item%", plainName(offer.material()))
-         ));
+         String substituted = line
+            .replace("%buy%", this.formatMoney(buyPrice))
+            .replace("%sell%", this.formatMoney(sellPrice))
+            .replace("%stock%", Long.toString(currentStock));
+         formattedLore.add(renderGuiLoreWithMaterial(substituted, offer.material()));
       }
-      ItemStack icon = this.named(offer.material(), offer.displayName(), formattedLore);
-      if (metaActive) {
-         ItemMeta meta = icon.getItemMeta();
-         if (meta != null) {
+      ItemStack icon = new ItemStack(offer.material());
+      ItemMeta meta = icon.getItemMeta();
+      if (meta != null) {
+         meta.displayName(translatableMaterial(offer.material()).color(NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
+         meta.lore(formattedLore);
+         if (metaActive) {
             meta.addEnchant(Enchantment.UNBREAKING, 1, true);
             meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-            icon.setItemMeta(meta);
          }
+         icon.setItemMeta(meta);
       }
       return icon;
    }
@@ -880,7 +886,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    private void buy(Player player, MarketFeature.Offer offer, int requested) {
       GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
       if (geldMeta != null && geldMeta.isBuyBlockedInMarket(offer.material())) {
-         this.send(player, geldMeta.getBuyBlockedMessage(offer.material()));
+         this.sendWithMaterial(player, geldMeta.getBuyBlockedTemplate(), offer.material());
          return;
       }
       EconomyService economy = this.plugin.getEconomyService();
@@ -889,7 +895,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       } else {
          long currentStock = this.getStock(offer);
          if (currentStock <= 0L) {
-            this.send(player, this.text("messages.out-of-stock", "&c%item% ist momentan ausverkauft.").replace("%item%", plainName(offer.material())));
+            this.sendWithMaterial(player, this.config.getString("messages.out-of-stock", "&c%item% ist momentan ausverkauft."), offer.material());
          } else {
             int capacity = this.inventoryCapacity(player.getInventory(), offer.material());
             int amount = (int)Math.min(Math.min(requested, currentStock), capacity);
@@ -919,12 +925,12 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
                   } else {
                      this.setStock(offer, Math.max(0L, currentStock - delivered));
                      this.saveStock();
-                     this.send(
+                     this.sendWithMaterial(
                         player,
-                        this.text("messages.bought", "&aDu hast &e%amount%x %item% &afür &e%price% &agekauft.")
+                        this.config.getString("messages.bought", "&aDu hast &e%amount%x %item% &afür &e%price% &agekauft.")
                            .replace("%amount%", Integer.toString(delivered))
-                           .replace("%item%", plainName(offer.material()))
-                           .replace("%price%", this.formatMoney(paid))
+                           .replace("%price%", this.formatMoney(paid)),
+                        offer.material()
                      );
                   }
                }
@@ -942,7 +948,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
          int available = this.countPlainItems(player.getInventory(), template);
          int amount = Math.min(requested, available);
          if (amount <= 0) {
-            this.send(player, this.text("messages.no-items", "&cDu hast keine normalen %item% zum Verkaufen.").replace("%item%", plainName(offer.material())));
+            this.sendWithMaterial(player, this.config.getString("messages.no-items", "&cDu hast keine normalen %item% zum Verkaufen."), offer.material());
          } else {
             long currentStock = this.getStock(offer);
             double total = this.sellTotal(offer, currentStock, amount);
@@ -955,12 +961,12 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
                long updatedStock = currentStock > Long.MAX_VALUE - amount ? Long.MAX_VALUE : currentStock + amount;
                this.setStock(offer, updatedStock);
                this.saveStock();
-               this.send(
+               this.sendWithMaterial(
                   player,
-                  this.text("messages.sold", "&aDu hast &e%amount%x %item% &afür &e%price% &averkauft.")
+                  this.config.getString("messages.sold", "&aDu hast &e%amount%x %item% &afür &e%price% &averkauft.")
                      .replace("%amount%", Integer.toString(amount))
-                     .replace("%item%", plainName(offer.material()))
-                     .replace("%price%", this.formatMoney(total))
+                     .replace("%price%", this.formatMoney(total)),
+                  offer.material()
                );
             }
          }

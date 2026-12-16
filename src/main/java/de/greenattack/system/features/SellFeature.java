@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -50,6 +51,7 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
    private static final int INPUT_SLOTS = 45;
    private static final int MENU_SIZE = 54;
    private static final int BALANCE_SLOT = 45;
+   private static final int GELD_META_SLOT = 47;
    private static final int SELL_SLOT = 49;
    private static final int CLOSE_SLOT = 53;
    private final NamespacedKey previewLinesKey;
@@ -558,6 +560,21 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
          sellButton.setItemMeta(meta);
       }
       topInventory.setItem(SELL_SLOT, sellButton);
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null && geldMeta.isEnabled() && geldMeta.getActiveMeta() != null) {
+         GeldMetaFeature.ActiveMeta active = geldMeta.getActiveMeta();
+         MarketFeature market = this.plugin.getMarketFeature();
+         double normalVal;
+         double metaVal;
+         if (market != null && market.isEnabled() && market.hasOffer(active.material())) {
+            normalVal = market.previewBaseUnitSellPrice(active.material());
+            metaVal = market.previewUnitSellPrice(active.material());
+         } else {
+            normalVal = this.previewBaseUnitPrice(active.material());
+            metaVal = this.previewEffectiveUnitPrice(active.material());
+         }
+         topInventory.setItem(GELD_META_SLOT, geldMeta.buildMarketHubIcon(economy.format(normalVal), economy.format(metaVal)));
+      }
    }
 
    private void applyPreviewLore(ItemStack item, EconomyService economy, Set<Material> protectedMaterials, int decimalPlaces) {
@@ -571,33 +588,29 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
       }
       BigDecimal unitValue = (protectedMaterials.contains(item.getType()) || this.hasContainerContents(item)) ? BigDecimal.ZERO : this.unitValue(item);
       unitValue = unitValue.setScale(decimalPlaces, RoundingMode.HALF_UP);
-      String line;
+      String rawLine;
       if (unitValue.signum() <= 0) {
-         line = color(this.config.getString("gui.item-unsellable-lore", "&cNicht verkaufbar"));
+         rawLine = this.config.getString("gui.item-unsellable-lore", "&cNicht verkaufbar");
       } else if (item.getMaxStackSize() > 1) {
-         line = color(
-            this.config.getString("gui.item-price-unit-lore", "&7Verkaufswert: &e%price% &8/ Stk.")
-               .replace("%price%", economy.format(unitValue.doubleValue()))
-         );
+         rawLine = this.config.getString("gui.item-price-unit-lore", "&7Verkaufswert: &e%price% &8/ Stk.")
+            .replace("%price%", economy.format(unitValue.doubleValue()));
       } else {
-         line = color(
-            this.config.getString("gui.item-price-lore", "&7Verkaufswert: &e%price%")
-               .replace("%price%", economy.format(unitValue.doubleValue()))
-         );
+         rawLine = this.config.getString("gui.item-price-lore", "&7Verkaufswert: &e%price%")
+            .replace("%price%", economy.format(unitValue.doubleValue()));
       }
 
-      List<String> lore = meta.hasLore() && meta.getLore() != null ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
-      lore.add(line);
+      List<Component> lore = meta.hasLore() && meta.lore() != null ? new ArrayList<>(meta.lore()) : new ArrayList<>();
+      lore.add(renderGuiLoreWithMaterial(rawLine, item.getType()));
       int addedLines = 1;
       GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
       if (unitValue.signum() > 0 && geldMeta != null && geldMeta.isActiveForSell(item.getType())) {
          GeldMetaFeature.ActiveMeta active = geldMeta.getActiveMeta();
          if (active != null) {
-            lore.add(color("&6&l✦ GELD-META &a&l" + active.formattedMultiplier() + "x &8(&a+" + active.bonusPercent() + "%&8)"));
+            lore.add(renderGuiLoreWithMaterial("&6&l✦ GELD-META &a&l" + active.formattedMultiplier() + "x &8(&a+" + active.bonusPercent() + "%&8)", item.getType()));
             addedLines++;
          }
       }
-      meta.setLore(lore);
+      meta.lore(lore);
       meta.getPersistentDataContainer().set(this.previewLinesKey, PersistentDataType.INTEGER, addedLines);
       item.setItemMeta(meta);
    }
@@ -630,13 +643,13 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
       }
       Integer added = meta.getPersistentDataContainer().get(this.previewLinesKey, PersistentDataType.INTEGER);
       if (added != null && added > 0) {
-         if (meta.hasLore() && meta.getLore() != null) {
-            List<String> lore = new ArrayList<>(meta.getLore());
+         if (meta.hasLore() && meta.lore() != null) {
+            List<Component> lore = new ArrayList<>(meta.lore());
             int removeCount = Math.min(added, lore.size());
             if (removeCount >= lore.size()) {
-               meta.setLore(null);
+               meta.lore(null);
             } else {
-               meta.setLore(new ArrayList<>(lore.subList(0, lore.size() - removeCount)));
+               meta.lore(new ArrayList<>(lore.subList(0, lore.size() - removeCount)));
             }
          }
          meta.getPersistentDataContainer().remove(this.previewLinesKey);
