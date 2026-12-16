@@ -237,6 +237,10 @@ commands:
   galink:
     description: Verwaltet das GreenAttack Discord-Sync-Modul (Reload, Sofort-Sync, Status).
     usage: /galink <reload|sync [Spieler|all]|status>
+  geldmeta:
+    description: Zeigt oder verwaltet die aktuelle Geld-Meta für /markt und /sell.
+    aliases: [meta]
+    usage: /geldmeta [next|set <Material> [Multiplikator] [Minuten]|stop|reload]
 permissions:
   system.admin:
     description: Administrative Vollberechtigung für alle GreenAttack-System-Funktionen.
@@ -292,6 +296,16 @@ permissions:
       system.discordsync.admin: true
       greenattacklink.admin: true
       system.resetdeath: true
+      system.geldmeta.use: true
+      system.geldmeta.admin: true
+  system.geldmeta.use:
+    description: Allows viewing the current Geld-Meta item and bonus with /geldmeta (/meta).
+    default: true
+  system.geldmeta.admin:
+    description: Allows rotating, setting, stopping and reloading Geld-Meta with /geldmeta.
+    default: op
+    children:
+      system.geldmeta.use: true
   system.resetdeath:
     description: Allows resetting a player's death count to 0 with /reset-death <player>.
     default: op

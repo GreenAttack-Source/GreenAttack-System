@@ -15,6 +15,7 @@ import de.greenattack.system.features.ECFeature;
 import de.greenattack.system.features.EconomyFeature;
 import de.greenattack.system.features.FlyFeature;
 import de.greenattack.system.features.GamemodeFeature;
+import de.greenattack.system.features.GeldMetaFeature;
 import de.greenattack.system.features.CustomCommandsFeature;
 import de.greenattack.system.features.HauptWorldCommand;
 import de.greenattack.system.features.HomeFeature;
@@ -35,7 +36,6 @@ import de.greenattack.system.features.PvpFeature;
 import de.greenattack.system.features.InventoryFeature;
 import de.greenattack.system.features.PlaytimeFeature;
 import de.greenattack.system.features.RankFeature;
-import de.greenattack.system.features.RealTimeFeature;
 import de.greenattack.system.features.RtpFeature;
 import de.greenattack.system.features.SellFeature;
 import de.greenattack.system.features.SpawnFeature;
@@ -82,11 +82,11 @@ import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class GreenAttackSystemPlugin extends JavaPlugin implements Listener {
-   private static final int FEATURE_FOLDER_LAYOUT_VERSION = 3;
+   private static final int FEATURE_FOLDER_LAYOUT_VERSION = 4;
    private static final Set<String> CURRENT_FEATURE_FOLDERS = Set.of(
       "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "create-cmds", "db", "discordsync", "duel", "economy", "enderchest",
-      "fly", "gamemode", "home", "inventory", "isign", "kit", "kristall", "market",
-      "monitoring", "msg", "mysqlplayerbridge", "news", "playtime", "pvp", "rank", "realtime", "rtp", "sell", "spawn", "teleportsystem", "veinminer"
+      "fly", "gamemode", "geldmeta", "home", "inventory", "isign", "kit", "kristall", "market",
+      "monitoring", "msg", "mysqlplayerbridge", "news", "playtime", "pvp", "rank", "rtp", "sell", "spawn", "teleportsystem", "veinminer"
    );
    private static final String DEFAULT_BYPASS_PERMISSION = "system.playerlimitbreak";
    private static final String ADMIN_BYPASS_PERMISSION = "system.playerlimitbreak.admin";
@@ -121,8 +121,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private ClanFeature clanFeature;
    private PvpFeature pvpFeature;
    private DuelFeature duelFeature;
-   private RealTimeFeature realTimeFeature;
    private DiscordSyncFeature discordSyncFeature;
+   private GeldMetaFeature geldMetaFeature;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
    private final Map<String, Command> savedFeatureCommands = new ConcurrentHashMap<>();
    private final Map<String, Command> displacedCommands = new ConcurrentHashMap<>();
@@ -334,14 +334,14 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"DuelFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
       try {
-         this.realTimeFeature = new RealTimeFeature(this);
-      } catch (Throwable throwable) {
-         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"RealTimeFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
-      }
-      try {
          this.discordSyncFeature = new DiscordSyncFeature(this);
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"DiscordSyncFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.geldMetaFeature = new GeldMetaFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"GeldMetaFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
       this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
       this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
@@ -392,6 +392,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("link", this.discordSyncFeature, this.discordSyncFeature);
       this.registerFeatureCommand("unlink", this.discordSyncFeature, this.discordSyncFeature);
       this.registerFeatureCommand("galink", this.discordSyncFeature, this.discordSyncFeature);
+      this.registerFeatureCommand("geldmeta", this.geldMetaFeature, this.geldMetaFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
@@ -559,12 +560,16 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       return this.duelFeature;
    }
 
-   public RealTimeFeature getRealTimeFeature() {
-      return this.realTimeFeature;
-   }
-
    public DiscordSyncFeature getDiscordSyncFeature() {
       return this.discordSyncFeature;
+   }
+
+   public GeldMetaFeature getGeldMetaFeature() {
+      return this.geldMetaFeature;
+   }
+
+   public SellFeature getSellFeature() {
+      return this.sellFeature;
    }
 
    public String getHomeDatabaseServerId() {
@@ -664,11 +669,11 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       if (this.duelFeature != null) {
          this.duelFeature.shutdownFeature();
       }
-      if (this.realTimeFeature != null) {
-         this.realTimeFeature.shutdownFeature();
-      }
       if (this.discordSyncFeature != null) {
          this.discordSyncFeature.shutdownFeature();
+      }
+      if (this.geldMetaFeature != null) {
+         this.geldMetaFeature.shutdownFeature();
       }
 
       this.getServer().getMessenger().unregisterOutgoingPluginChannel(this, "BungeeCord");
@@ -942,8 +947,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.clanFeature, List.of("clan", "clanadmin"), List.of("system.clan.use", "system.clan.create", "system.clan.color", "system.clan.admin", "clan.delete.confirm.bypass")),
          new FeatureBinding(this.pvpFeature, List.of("pvp"), List.of("system.pvp", "system.pvp.admin")),
          new FeatureBinding(this.duelFeature, List.of("duel", "dueladmin"), List.of("system.duel", "system.duel.watch", "system.duel.admin", "system.duel.admin.setkit", "system.duel.admin.delkit")),
-         new FeatureBinding(this.realTimeFeature, List.of(), List.of()),
          new FeatureBinding(this.discordSyncFeature, List.of("link", "unlink", "galink"), List.of("system.discordsync.link", "system.discordsync.unlink", "system.discordsync.admin", "greenattacklink.admin")),
+         new FeatureBinding(this.geldMetaFeature, List.of("geldmeta"), List.of("system.geldmeta.use", "system.geldmeta.admin")),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
       );
@@ -1218,8 +1223,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       count += this.reloadModule(this.clanFeature, () -> this.clanFeature.reloadFeature(), failed);
       count += this.reloadModule(this.pvpFeature, () -> this.pvpFeature.reloadFeature(), failed);
       count += this.reloadModule(this.duelFeature, () -> this.duelFeature.reloadFeature(), failed);
-      count += this.reloadModule(this.realTimeFeature, () -> this.realTimeFeature.reloadFeature(), failed);
       count += this.reloadModule(this.discordSyncFeature, () -> this.discordSyncFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.geldMetaFeature, () -> this.geldMetaFeature.reloadFeature(), failed);
 
       this.reloadSafely("Feature-Commands", this::syncEnabledFeatures, failed);
       this.reloadSafely("Placeholders", this::syncPlaceholderExpansions, failed);

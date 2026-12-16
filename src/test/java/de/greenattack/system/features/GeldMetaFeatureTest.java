@@ -1,0 +1,185 @@
+package de.greenattack.system.features;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.bukkit.Material;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+class GeldMetaFeatureTest {
+
+    private HttpServer server;
+
+    @AfterEach
+    void tearDown() {
+        if (this.server != null) {
+            this.server.stop(0);
+            this.server = null;
+        }
+    }
+
+    @Test
+    void defaultConfigHasSafeDefaultsAndNoPrivateUrls() {
+        YamlConfiguration cfg = YamlConfiguration.loadConfiguration(
+                Path.of("src", "main", "resources", "features", "geldmeta", "config.yml").toFile()
+        );
+        assertTrue(cfg.getBoolean("enabled", false));
+        assertEquals("market", cfg.getString("rotation.pool-mode"));
+        assertEquals(60, cfg.getInt("rotation.duration-minutes"));
+        assertEquals("block-buy", cfg.getString("bonus.arbitrage-protection"));
+        assertFalse(cfg.getBoolean("discord.enabled", true));
+        assertEquals("", cfg.getString("discord.webhook-url"));
+        assertEquals("post", cfg.getString("discord.mode"));
+    }
+
+    @Test
+    void arbitrageProtectionPreventsInfiniteMoneyExploit() {
+        // Normaler Verkaufspreis = 35.0, Normaler Kaufpreis = 100.0, Meta = 4.0x -> 140.0 > 100.0!
+        double blockBuySell = GeldMetaFeature.applySellMeta(35.0, 4.0, 100.0, GeldMetaFeature.ArbitrageProtection.BLOCK_BUY, 2);
+        assertEquals(140.0, blockBuySell, 0.001);
+
+        // CAP_BELOW_BUY deckelt knapp unter dem Kaufpreis (99.99)
+        double cappedSell = GeldMetaFeature.applySellMeta(35.0, 4.0, 100.0, GeldMetaFeature.ArbitrageProtection.CAP_BELOW_BUY, 2);
+        assertEquals(99.99, cappedSell, 0.001);
+
+        // SCALE_BUY erhöht den Kaufpreis proportional mit (400.0), sodass Verkauf (140.0) darunter bleibt
+        double scaledBuy = GeldMetaFeature.applyBuyMeta(100.0, 4.0, GeldMetaFeature.ArbitrageProtection.SCALE_BUY, 2);
+        assertEquals(400.0, scaledBuy, 0.001);
+        assertTrue(blockBuySell < scaledBuy);
+
+        // BLOCK_BUY lässt Kaufpreis unverändert (Kauf ist stattdessen im Markt blockiert)
+        assertEquals(100.0, GeldMetaFeature.applyBuyMeta(100.0, 4.0, GeldMetaFeature.ArbitrageProtection.BLOCK_BUY, 2), 0.001);
+    }
+
+    @Test
+    void rotationAvoidsRecentRepeatsAndRespectsStepMultiplier() {
+        List<GeldMetaFeature.PoolEntry> pool = List.of(
+                new GeldMetaFeature.PoolEntry(Material.DIAMOND, 2.0, 10, "Diamant"),
+                new GeldMetaFeature.PoolEntry(Material.OAK_LOG, 2.5, 10, "Eichenstamm"),
+                new GeldMetaFeature.PoolEntry(Material.SUGAR_CANE, 2.0, 10, "Zuckerrohr"),
+                new GeldMetaFeature.PoolEntry(Material.COBBLESTONE, 3.0, 10, "Bruchstein")
+        );
+        List<Material> recent = List.of(Material.DIAMOND, Material.OAK_LOG, Material.SUGAR_CANE);
+        Random rng = new Random(42L);
+        for (int i = 0; i < 20; i++) {
+            GeldMetaFeature.PoolEntry picked = GeldMetaFeature.pickNextCandidate(pool, recent, 3, rng);
+            assertNotNull(picked);
+            assertEquals(Material.COBBLESTONE, picked.material());
+        }
+
+        // Multiplikator mit Schrittweite 0.25 liegt immer im Bereich [1.5, 2.5]
+        for (int i = 0; i < 50; i++) {
+            double mult = GeldMetaFeature.pickMultiplier(1.5, 2.5, 0.25, rng);
+            assertTrue(mult >= 1.5 && mult <= 2.5, "Out of range: " + mult);
+            double steps = (mult - 1.5) / 0.25;
+            assertEquals(Math.round(steps), steps, 1e-6);
+        }
+
+        assertEquals("2.0", GeldMetaFeature.formatMultiplierValue(2.0));
+        assertEquals("2.25", GeldMetaFeature.formatMultiplierValue(2.25));
+        assertEquals("1h 15m", GeldMetaFeature.formatDuration(4500L));
+        assertEquals("5m 30s", GeldMetaFeature.formatDuration(330L));
+        assertEquals(0x2ECC71, GeldMetaFeature.parseHexColor("#2ECC71", 0));
+    }
+
+    @Test
+    void discordWebhookPostAndEditSingleWorkAgainstHttpServer() throws Exception {
+        AtomicReference<String> lastMethod = new AtomicReference<>();
+        AtomicReference<String> lastPath = new AtomicReference<>();
+        AtomicReference<String> lastQuery = new AtomicReference<>();
+        AtomicReference<String> lastBody = new AtomicReference<>();
+        AtomicInteger patchCalls = new AtomicInteger();
+
+        this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        this.server.createContext("/api/webhooks/123/token", exchange -> {
+            lastMethod.set(exchange.getRequestMethod());
+            lastPath.set(exchange.getRequestURI().getPath());
+            lastQuery.set(exchange.getRequestURI().getQuery());
+            lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            if ("PATCH".equalsIgnoreCase(exchange.getRequestMethod())) {
+                patchCalls.incrementAndGet();
+                if (exchange.getRequestURI().getPath().endsWith("/messages/deleted-id")) {
+                    respond(exchange, 404, "{\"message\": \"Unknown Message\"}");
+                } else {
+                    respond(exchange, 200, "{\"id\": \"msg-999\"}");
+                }
+            } else {
+                respond(exchange, 200, "{\"id\": \"msg-999\"}");
+            }
+        });
+        this.server.start();
+
+        String webhookUrl = "http://127.0.0.1:" + this.server.getAddress().getPort() + "/api/webhooks/123/token";
+        GeldMetaFeature.DiscordWebhookClient client = new GeldMetaFeature.DiscordWebhookClient(webhookUrl, 5, null);
+
+        long now = 1_765_900_000_000L;
+        GeldMetaFeature.ActiveMeta meta = new GeldMetaFeature.ActiveMeta(Material.DIAMOND, "Diamant", 2.5, now, now + 3_600_000L);
+        JsonObject payload = GeldMetaFeature.DiscordWebhookClient.buildActiveMetaPayload(
+                "GreenAttack Geld-Meta", "", "987654321", 0x2ECC71,
+                "💰 Neue Geld-Meta aktiv!", "Verkaufe jetzt **Diamant** für **2.5x**!",
+                "GreenAttack-System • Geld-Meta", "", meta, "210,00 $", "525,00 $"
+        );
+
+        // 1) post-Modus
+        GeldMetaFeature.WebhookResult postRes = client.sendOrEditAsync(payload, false, "").get(5, TimeUnit.SECONDS);
+        assertTrue(postRes.ok());
+        assertEquals("POST", lastMethod.get());
+        JsonObject sent = JsonParser.parseString(lastBody.get()).getAsJsonObject();
+        assertEquals("<@&987654321>", sent.get("content").getAsString());
+        JsonArray embeds = sent.getAsJsonArray("embeds");
+        assertEquals(1, embeds.size());
+        JsonObject embed = embeds.get(0).getAsJsonObject();
+        assertEquals(0x2ECC71, embed.get("color").getAsInt());
+        assertEquals(4, embed.getAsJsonArray("fields").size());
+        assertTrue(embed.getAsJsonArray("fields").get(3).getAsJsonObject().get("value").getAsString().contains("<t:"));
+
+        // 2) edit-single beim ersten Mal (ohne ID -> POST ?wait=true liefert msg-999)
+        GeldMetaFeature.WebhookResult firstEdit = client.sendOrEditAsync(payload, true, "").get(5, TimeUnit.SECONDS);
+        assertTrue(firstEdit.ok());
+        assertEquals("msg-999", firstEdit.messageId());
+        assertEquals("wait=true", lastQuery.get());
+
+        // 3) edit-single mit vorhandener ID -> PATCH /messages/msg-999
+        GeldMetaFeature.WebhookResult patched = client.sendOrEditAsync(payload, true, "msg-999").get(5, TimeUnit.SECONDS);
+        assertTrue(patched.ok());
+        assertEquals("PATCH", lastMethod.get());
+        assertTrue(lastPath.get().endsWith("/messages/msg-999"));
+        assertEquals(1, patchCalls.get());
+
+        // 4) edit-single mit gelöschter Nachricht (404) -> automatischer Fallback auf POST ?wait=true
+        GeldMetaFeature.WebhookResult recreated = client.sendOrEditAsync(payload, true, "deleted-id").get(5, TimeUnit.SECONDS);
+        assertTrue(recreated.ok());
+        assertEquals("POST", lastMethod.get());
+        assertEquals("msg-999", recreated.messageId());
+        assertNotEquals(1, patchCalls.get());
+    }
+
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+}

@@ -1,6 +1,6 @@
 # GreenAttack-System
 
-**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **33 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), Echtzeit & Echtwetter (`features/realtime/`), **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
+**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **33 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
 - **Kompatibilität**: **ausschließlich PaperMC** – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (gebaut mit Paper-API `1.21.11` und **Java 21**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
@@ -16,7 +16,7 @@
    - [Chunk-Claims & Gebietsschutz](#1-chunk-claims--gebietsschutz-featureschunks)
    - [Persönliches `/pvp`-System & `%pvp%` für TAB](#2-persönliches-pvp-system--pvp-für-tab-featurespvp)
    - [1v1-Duel-System & flache Duel-Arena-Welt](#3-1v1-duel-system--flache-duel-arena-welt-featuresduel)
-   - [Echtzeit, Echtwetter & natives Bett-Menü](#4-echtzeit-echtwetter--natives-bett-menü-featuresrealtime)
+   - [Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)](#4-geld-meta-für-markt--sell-featuresgeldmeta)
    - [Clan-System & Clan-Settings-GUI](#5-clan-system--clan-settings-gui-featuresclans)
    - [Economy, 8-Kategorien-SMP-Markt, Verkaufsmenü, Auktionshaus & Orders, Kristalle & Ränge](#6-economy-8-kategorien-smp-markt-verkaufsmenü-aktionshaus--orders-kristalle--ränge)
    - [Teleport, Homes, Spawn & Random-Teleport (RTP)](#7-teleport-homes-spawn--random-teleport-rtp)
@@ -89,10 +89,11 @@
 - **Duel-Spectator-Modus (`/duel watch` & `/duel unwatch`)**: Spieler mit `system.duel.watch` können laufenden Duellen per `/duel watch <Spieler1-vs-Spieler2>` direkt im Arena-Zentrum im Spectator-Modus zuschauen und mit `/duel unwatch` sicher zurückkehren.
 - **Dedizierte flache Duel-Welt (`duel_arena`) & saubere Ergebnis-Meldung**: Automatisch erzeugte flache Welt ohne Strukturen, **ohne Kreaturen**, **immer Tag** und **ohne Regen**. Nach dem Duel wird ein eigenes Ergebnis (`<Sieger> hat das Duell gewonnen • <Verlierer> hat das Duell verloren.`) ohne Waffennamen und ohne Vanilla-Todesmeldung angezeigt.
 
-### 4. Echtzeit, Echtwetter & natives Bett-Menü (`features/realtime/`)
-- **Echtzeit-Tag-/Nacht-Zyklus rein per Config**: Synchronisiert Sonne, Mond und Tageszeit automatisch mit der echten Uhrzeit (Standard: **Deutschland / `Europe/Berlin`** inkl. Sommer-/Winterzeit). Andere Zeitzonen (z. B. `America/New_York`, `America/Los_Angeles`) sind einfach in `features/realtime/config.yml` konfigurierbar; über `player-timezones` lassen sich einzelnen Spielern zusätzlich eigene lokale Zeitzonen am Himmel zuweisen.
-- **Echtwetter ohne API-Key**: Ruft asynchron über Open-Meteo das echte Wetter (**Klar**, **Regen**, **Gewitter**) für Deutschland oder jeden beliebigen Ort/Koordinaten ab (`duel_arena` bleibt ausgeschlossen).
-- **Natives Bett-Menü im ESC-Look (ohne Resourcepack)**: Legt sich ein Spieler nachts schlafen, öffnet die native Paper-Dialog-API das Auswahlmenü **„Nur schlafen?“** (legt den Spieler sauber ins Bett und hält ihn über `playersSleepingPercentage = 101` liegen, ohne die Echtzeit-Nacht zu überspringen) oder **„Offline gehen?“** (trennt über `BungeeCord` → `KickPlayer` vollständig vom gesamten Proxy-Netzwerk, mit Fallback für Standalone-Server).
+### 4. Geld-Meta für `/markt` & `/sell` (`features/geldmeta/`)
+- **Zeitlich begrenzter Verkaufs-Bonus**: Ein zufällig oder gezielt gewähltes Item bzw. ein Block bringt für eine konfigurierbare Zeit (z. B. 60 Minuten) einen einstellbaren Multiplikator (z. B. `1.5x`–`2.5x`) in **`/markt`** und **`/sell`**.
+- **Flexible Pools & Neustart-Persistenz**: Unterstützt automatische Rotation aus allen `/markt`-Items (`pool-mode: "market"`, mit `blacklist`) oder einer eigenen Liste (`pool-mode: "custom"` mit individuellem Multiplikator, Gewicht & Anzeigename) sowie `avoid-repeat-last` und automatischer Speicherung in `features/geldmeta/state.yml`.
+- **Exploit-/Arbitrage-Schutz**: Konfigurierbar über `bonus.arbitrage-protection` (`block-buy` sperrt Kaufen des aktiven Meta-Items im Markt, `scale-buy` erhöht Kaufpreis proportional mit, `cap-below-buy` deckelt knapp unter dem Kaufpreis).
+- **GUI-Highlight & Discord-Embed**: Hebt das aktive Meta-Item in `/markt` (Glint + Infobox im Hauptmenü mit Schnellklick zur Kategorie) und `/sell` (Live-Bonus-Badge) hervor und postet bzw. aktualisiert optional automatisch ein **Discord-Webhook-Embed** (`mode: "post"` oder `"edit-single"`, inkl. `<t:UNIX:R>`-Countdown und optionalem Rollen-Ping).
 
 ### 5. Clan-System & Clan-Settings-GUI (`features/clans/`)
 - **Vollständige Clan-Verwaltung (`/clan`)**: Übersichtliches Menü für Mitglieder, eigene Rollen & Rechte, Einladungen, Name/Tag, Clan-Chat (`@clan <Nachricht>` direkt im normalen Chat), Clan-Homes, Clan-Chunks und Clan-Tresor.
@@ -199,6 +200,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/eco <give\|take\|set\|reset\|balance> <Spieler> [Betrag]` | `system.eco` | Administrative Guthaben-Verwaltung. |
 | `/sell` | `system.sell` | Öffnet das Item-Verkaufsmenü. |
 | `/market [reload\|reset [Kategorie]]` (`/markt`) | `system.market.use`, `system.market.admin` | Öffnet den dynamischen Kategorien-Markt oder verwaltet dessen Lagerbestand. |
+| `/geldmeta [next\|set <Material> [Multiplikator] [Minuten]\|stop\|reload]` (`/meta`) | `system.geldmeta.use`, `system.geldmeta.admin` | Zeigt die aktive Geld-Meta für `/markt` & `/sell` an oder rotiert, setzt, stoppt bzw. lädt sie neu. |
 | `/ah [sell <Preis> \| mine \| claim \| search <Text> \| reload]` (`/aktionshaus`, `/auktionshaus`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet das Auktionshaus, stellt Items aus der Hand ein und verwaltet Angebote & Abholfach. |
 | `/order [create <Item\|hand> <Menge> <Stückpreis> \| mine \| claim \| search <Text>]` (`/orders`, `/bestellung`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet und erstellt Kaufgesuche (Orders) inkl. Lieferung aus Inventar & Shulkerkisten. |
 | `/ka`, `/kristall`, `/kristalle <give\|set\|take\|reset> <Spieler> [Menge]` | `system.kristall.admin` (Legacy: `kristallsystem.admin`) | Verwaltet Kristall-Guthaben. |

@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import de.greenattack.system.features.ClaimFeature;
 import de.greenattack.system.features.CompactAmountParser;
 import de.greenattack.system.features.DuelFeature;
-import de.greenattack.system.features.RealTimeFeature;
 import de.greenattack.system.features.ah.AhMsg;
 import de.greenattack.system.features.EconomyFeature;
 import de.greenattack.system.features.MarketFeature;
@@ -527,55 +526,6 @@ class ReleaseVerificationTest {
       assertNull(DuelFeature.parseMigrateDirection(""));
       assertFalse(cfg.getString("messages.migrate-yml-to-db-done", "").isBlank());
       assertFalse(cfg.getString("messages.migrate-db-to-yml-done", "").isBlank());
-   }
-
-   @Test
-   void realTimeFeatureSyncsTimeWeatherAndNativeBedMenu() throws Exception {
-      org.bukkit.configuration.file.YamlConfiguration cfg = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
-         Path.of("src", "main", "resources", "features", "realtime", "config.yml").toFile()
-      );
-      assertTrue(cfg.getBoolean("enabled", false));
-      assertEquals("Europe/Berlin", cfg.getString("timezone"));
-      assertTrue(cfg.getBoolean("sync-time", false));
-      assertTrue(cfg.getBoolean("weather.enabled", false));
-      assertEquals("Deutschland", cfg.getString("weather.location"));
-      assertTrue(cfg.getStringList("excluded-worlds").contains("duel_arena"));
-      assertTrue(cfg.getBoolean("bed-menu.enabled", false));
-      assertTrue(cfg.getString("bed-menu.sleep-only-button", "").contains("Nur schlafen"));
-      assertTrue(cfg.getString("bed-menu.go-offline-button", "").contains("Offline gehen"));
-
-      // Zeit-Umrechnung: 06:00 = 0, 12:00 = 6000, 18:00 = 12000, 00:00 = 18000
-      assertEquals(0L, RealTimeFeature.localTimeToMinecraftTicks(java.time.LocalTime.of(6, 0)));
-      assertEquals(6000L, RealTimeFeature.localTimeToMinecraftTicks(java.time.LocalTime.of(12, 0)));
-      assertEquals(12000L, RealTimeFeature.localTimeToMinecraftTicks(java.time.LocalTime.of(18, 0)));
-      assertEquals(18000L, RealTimeFeature.localTimeToMinecraftTicks(java.time.LocalTime.of(0, 0)));
-
-      // Zeitzonen (Deutschland & weltweit inkl. USA)
-      assertEquals(java.time.ZoneId.of("Europe/Berlin"), RealTimeFeature.parseZoneId("Europe/Berlin"));
-      assertEquals(java.time.ZoneId.of("Europe/Berlin"), RealTimeFeature.parseZoneId("Deutschland"));
-      assertEquals(java.time.ZoneId.of("America/New_York"), RealTimeFeature.parseZoneId("America/New_York"));
-      assertEquals(java.time.ZoneId.of("America/Los_Angeles"), RealTimeFeature.parseZoneId("USA-West"));
-      assertNull(RealTimeFeature.parseZoneId("Not/A_Timezone"));
-
-      // Open-Meteo WMO-Wettercodes & JSON-Parsing
-      assertEquals(RealTimeFeature.RealWeather.CLEAR, RealTimeFeature.mapWmoWeatherCode(0));
-      assertEquals(RealTimeFeature.RealWeather.CLEAR, RealTimeFeature.mapWmoWeatherCode(3));
-      assertEquals(RealTimeFeature.RealWeather.RAIN, RealTimeFeature.mapWmoWeatherCode(61));
-      assertEquals(RealTimeFeature.RealWeather.RAIN, RealTimeFeature.mapWmoWeatherCode(73));
-      assertEquals(RealTimeFeature.RealWeather.THUNDER, RealTimeFeature.mapWmoWeatherCode(95));
-      assertEquals(63, RealTimeFeature.parseOpenMeteoWeatherCode("{\"current\":{\"time\":\"2026-12-09T19:00\",\"weather_code\":63}}"));
-      double[] coords = RealTimeFeature.parseOpenMeteoGeocoding("{\"results\":[{\"name\":\"New York\",\"latitude\":40.71427,\"longitude\":-74.00597}]}");
-      assertNotNull(coords);
-      assertEquals(40.71427, coords[0], 0.0001);
-      assertEquals(-74.00597, coords[1], 0.0001);
-
-      // Proxy KickPlayer Payload (Velocity / BungeeCord kompletter Disconnect)
-      byte[] payload = RealTimeFeature.buildProxyKickPayload("Steve", "§aGute Nacht!");
-      try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(payload))) {
-         assertEquals("KickPlayer", in.readUTF());
-         assertEquals("Steve", in.readUTF());
-         assertEquals("§aGute Nacht!", in.readUTF());
-      }
    }
 
    @Test

@@ -1,0 +1,106 @@
+# GreenAttack-System - Geld-Meta (/markt & /sell)
+# Erhöht für eine einstellbare Zeit den Verkaufspreis eines ausgewählten Items oder Blocks
+# in /markt und /sell und kann den Wechsel automatisch als Discord-Embed posten.
+
+enabled: true
+
+permissions:
+  use: "system.geldmeta.use"
+  admin: "system.geldmeta.admin"
+
+# Automatische Rotation
+rotation:
+  auto-rotate: true
+  # Dauer einer Geld-Meta in Minuten
+  duration-minutes: 60
+  # Verhindert, dass die letzten N Items direkt wieder gezogen werden
+  avoid-repeat-last: 3
+  # "market" = nutzt automatisch alle aktiven /markt-Items
+  # "custom" = nutzt ausschließlich die Liste unter custom-items
+  pool-mode: "market"
+  # Materialien, die im "market"-Modus niemals als Geld-Meta gezogen werden
+  blacklist:
+    - ANCIENT_DEBRIS
+    - NETHERITE_SCRAP
+
+# Bonus-Einstellungen & Exploit-Schutz
+bonus:
+  # Zufälliger Multiplikator-Bereich im "market"-Modus (oder wenn bei custom-items kein eigener Wert steht)
+  min-multiplier: 1.5
+  max-multiplier: 2.5
+  step: 0.25
+  apply-to-market: true
+  apply-to-sell: true
+  # Schutz gegen Unendlich-Geld-Exploit (Kaufen -> teurer Verkaufen im /markt):
+  #   block-buy     = Kaufen des aktiven Meta-Items im /markt gesperrt (Empfohlen)
+  #   scale-buy     = Kaufpreis skaliert um denselben Multiplikator mit
+  #   cap-below-buy = Verkaufspreis wird knapp unter dem Kaufpreis gedeckelt
+  arbitrage-protection: "block-buy"
+
+# Eigene Item-Liste (wird bei rotation.pool-mode: "custom" genutzt; display-name gilt auch im market-Modus!)
+custom-items:
+  DIAMOND: { multiplier: 2.0, weight: 10, display-name: "Diamant" }
+  EMERALD: { multiplier: 2.0, weight: 12, display-name: "Smaragd" }
+  GOLD_INGOT: { multiplier: 2.25, weight: 15, display-name: "Goldbarren" }
+  IRON_INGOT: { multiplier: 2.25, weight: 18, display-name: "Eisenbarren" }
+  OAK_LOG: { multiplier: 2.5, weight: 20, display-name: "Eichenstamm" }
+  SPRUCE_LOG: { multiplier: 2.5, weight: 20, display-name: "Fichtenstamm" }
+  SUGAR_CANE: { multiplier: 2.0, weight: 25, display-name: "Zuckerrohr" }
+  WHEAT: { multiplier: 2.5, weight: 25, display-name: "Weizen" }
+  COBBLESTONE: { multiplier: 3.0, weight: 25, display-name: "Bruchstein" }
+  NETHER_WART: { multiplier: 2.0, weight: 18, display-name: "Netherwarze" }
+
+# Ingame-Ankündigung & Anzeige im /markt-Hauptmenü
+broadcast:
+  enabled: true
+  sound: "entity.experience_orb.pickup"
+  show-in-market-hub: true
+  market-hub-slot: 4
+  lines:
+    - "&8&m----------------------------------------"
+    - "&6&l✦ NEUE GELD-META AKTIV! &8(&e&l%multiplier%x&8 / &a+%percent%%&8)"
+    - "&7Item / Block: &e&l%item%"
+    - "&7Verkaufspreis: &8&m%normal_price%&r &8» &a&l%meta_price% &7pro Stück"
+    - "&7Laufzeit: &f%remaining% &8• &7Gilt in &a/markt &7& &a/sell"
+    - "&8&m----------------------------------------"
+
+# Discord-Embed über Webhook (URL standardmäßig leer lassen!)
+discord:
+  enabled: false
+  webhook-url: ""
+  # "post" = postet bei jedem Wechsel ein neues Embed
+  # "edit-single" = aktualisiert immer dieselbe Embed-Nachricht im Channel
+  mode: "post"
+  timeout-seconds: 5
+  username: "GreenAttack Geld-Meta"
+  avatar-url: ""
+  # Optional: Discord-Rollen-ID für Ping bei neuer Geld-Meta (leer = kein Ping)
+  ping-role-id: ""
+  embed:
+    color: "#2ECC71"
+    title: "💰 Neue Geld-Meta aktiv!"
+    description: "Verkaufe jetzt **%item%** im `/markt` oder `/sell` für **%multiplier%x** (**+%percent%%**) mehr Geld!"
+    footer: "GreenAttack-System • Geld-Meta"
+    # Optionales Icon-URL-Template (z. B. mit %material_lower%), leer = kein Thumbnail
+    thumbnail-url: ""
+    ended-color: "#95A5A6"
+    ended-title: "⏸️ Geld-Meta pausiert"
+    ended-description: "Aktuell ist keine Geld-Meta aktiv. Schau bald wieder vorbei!"
+
+messages:
+  disabled: "&cDas Geld-Meta-Feature ist derzeit deaktiviert."
+  no-permission: "&cDazu hast du keine Berechtigung."
+  usage: "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|reload>"
+  none-active: "&7Aktuell ist keine Geld-Meta aktiv."
+  info:
+    - "&6&l✦ Aktuelle Geld-Meta:"
+    - "&7Item / Block: &e&l%item% &8(&a%multiplier%x &7/ &a+%percent%%&8)"
+    - "&7Verkaufspreis: &8&m%normal_price%&r &8» &a&l%meta_price% &7pro Stück"
+    - "&7Verbleibende Zeit: &f%remaining%"
+  buy-blocked: "&c%item% ist aktuell die &6Geld-Meta &cund kann währenddessen im Markt nur verkauft, nicht gekauft werden."
+  invalid-material: "&cUnbekanntes Material: &f%material%"
+  invalid-number: "&cUngültiger Zahlenwert: &f%value%"
+  no-pool-items: "&cEs wurden keine gültigen Items im Geld-Meta-Pool gefunden."
+  rotated: "&aNeue Geld-Meta gestartet: &e%item% &8(&a%multiplier%x&7, &f%minutes% Min.&8)"
+  stopped: "&eDie aktuelle Geld-Meta wurde gestoppt und pausiert."
+  reloaded: "&aGeld-Meta-Konfiguration wurde neu geladen."

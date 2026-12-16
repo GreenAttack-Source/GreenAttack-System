@@ -24,6 +24,8 @@ import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -167,7 +169,30 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       return this.isEnabled() && material != null && this.offersByMaterial.containsKey(material);
    }
 
-   public double previewUnitSellPrice(Material material) {
+   public List<Material> availableMaterials() {
+      List<Material> materials = new ArrayList<>();
+      for (MarketFeature.Category category : this.categories()) {
+         for (MarketFeature.Offer offer : category.offers()) {
+            if (!materials.contains(offer.material())) {
+               materials.add(offer.material());
+            }
+         }
+      }
+      return materials;
+   }
+
+   public double previewBaseUnitSellPrice(Material material) {
+      if (!this.isEnabled() || material == null) {
+         return 0.0;
+      }
+      MarketFeature.Offer offer = this.offersByMaterial.get(material);
+      if (offer == null) {
+         return 0.0;
+      }
+      return this.baseSellTotal(offer, this.getStock(offer), 1);
+   }
+
+   public double previewMarketUnitSellPrice(Material material) {
       if (!this.isEnabled() || material == null) {
          return 0.0;
       }
@@ -178,6 +203,17 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       return this.sellTotal(offer, this.getStock(offer), 1);
    }
 
+   public double previewUnitSellPrice(Material material) {
+      if (!this.isEnabled() || material == null) {
+         return 0.0;
+      }
+      MarketFeature.Offer offer = this.offersByMaterial.get(material);
+      if (offer == null) {
+         return 0.0;
+      }
+      return this.sellTotalForContext(offer, this.getStock(offer), 1, true);
+   }
+
    public double previewSellTotal(Material material, int amount) {
       if (!this.isEnabled() || material == null || amount <= 0) {
          return 0.0;
@@ -186,7 +222,7 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       if (offer == null) {
          return 0.0;
       }
-      return this.sellTotal(offer, this.getStock(offer), amount);
+      return this.sellTotalForContext(offer, this.getStock(offer), amount, true);
    }
 
    public void recordExternalSales(Map<Material, Integer> soldAmounts) {
@@ -330,6 +366,22 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
          )
       );
       inventory.setItem(BALANCE_SLOT, this.balanceIcon(player));
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null && geldMeta.shouldShowInMarketHub()) {
+         GeldMetaFeature.ActiveMeta active = geldMeta.getActiveMeta();
+         String normalStr = "-";
+         String metaStr = "-";
+         if (active != null) {
+            if (this.hasOffer(active.material())) {
+               normalStr = this.formatMoney(this.previewBaseUnitSellPrice(active.material()));
+               metaStr = this.formatMoney(this.previewMarketUnitSellPrice(active.material()));
+            } else if (this.sellFeature != null && this.sellFeature.isEnabled()) {
+               normalStr = this.formatMoney(this.sellFeature.previewBaseUnitPrice(active.material()));
+               metaStr = this.formatMoney(this.sellFeature.previewEffectiveUnitPrice(active.material()));
+            }
+         }
+         inventory.setItem(geldMeta.getMarketHubSlot(), geldMeta.buildMarketHubIcon(normalStr, metaStr));
+      }
       if (this.sellFeature != null && this.sellFeature.isEnabled()) {
          inventory.setItem(
             MAIN_SELL_SLOT,
@@ -487,6 +539,9 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       long currentStock = this.getStock(offer);
       double buyPrice = this.unitBuyPrice(offer, currentStock);
       double sellPrice = this.sellTotal(offer, currentStock, 1);
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      boolean metaActive = geldMeta != null && geldMeta.isActiveForMarket(offer.material());
+      boolean buyBlocked = geldMeta != null && geldMeta.isBuyBlockedInMarket(offer.material());
       List<String> lore = this.config.getStringList("gui.offer-lore");
       if (lore.isEmpty()) {
          lore = List.of(
@@ -501,17 +556,37 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
          );
       }
 
-      List<String> formattedLore = lore.stream()
-         .map(
-            line -> color(
-               line.replace("%buy%", this.formatMoney(buyPrice))
-                  .replace("%sell%", this.formatMoney(sellPrice))
-                  .replace("%stock%", Long.toString(currentStock))
-                  .replace("%item%", plainName(offer.material()))
-            )
-         )
-         .toList();
-      return this.named(offer.material(), offer.displayName(), formattedLore);
+      List<String> formattedLore = new ArrayList<>();
+      if (metaActive) {
+         GeldMetaFeature.ActiveMeta active = geldMeta.getActiveMeta();
+         if (active != null) {
+            formattedLore.add(color("&6&l✦ GELD-META AKTIV! &8(&a&l" + active.formattedMultiplier() + "x &7/ &a+" + active.bonusPercent() + "%&8)"));
+            formattedLore.add(color("&7Restzeit: &f" + GeldMetaFeature.formatDuration(active.remainingSeconds(System.currentTimeMillis()))));
+            formattedLore.add("");
+         }
+      }
+      for (String line : lore) {
+         if (buyBlocked && line.contains("%buy%")) {
+            formattedLore.add(color("&7Kaufpreis: &8Pausiert (Geld-Meta)"));
+            continue;
+         }
+         formattedLore.add(color(
+            line.replace("%buy%", this.formatMoney(buyPrice))
+               .replace("%sell%", this.formatMoney(sellPrice))
+               .replace("%stock%", Long.toString(currentStock))
+               .replace("%item%", plainName(offer.material()))
+         ));
+      }
+      ItemStack icon = this.named(offer.material(), offer.displayName(), formattedLore);
+      if (metaActive) {
+         ItemMeta meta = icon.getItemMeta();
+         if (meta != null) {
+            meta.addEnchant(Enchantment.UNBREAKING, 1, true);
+            meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+            icon.setItemMeta(meta);
+         }
+      }
+      return icon;
    }
 
    private ItemStack balanceIcon(Player player) {
@@ -716,6 +791,17 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
                         this.sendPath(player, "messages.sell-unavailable", "&cDas Verkaufsmenü ist derzeit nicht verfügbar.");
                      }
                   } else {
+                     GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+                     if (geldMeta != null && geldMeta.shouldShowInMarketHub() && slot == geldMeta.getMarketHubSlot()) {
+                        GeldMetaFeature.ActiveMeta active = geldMeta.getActiveMeta();
+                        if (active != null) {
+                           MarketFeature.Offer metaOffer = this.offersByMaterial.get(active.material());
+                           if (metaOffer != null) {
+                              this.openCategory(player, metaOffer.categoryId(), 0);
+                              return;
+                           }
+                        }
+                     }
                      MarketFeature.Category selectedCategory = holder.categoriesBySlot.get(slot);
                      if (selectedCategory != null) {
                         this.openCategory(player, selectedCategory.id(), 0);
@@ -792,6 +878,11 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    }
 
    private void buy(Player player, MarketFeature.Offer offer, int requested) {
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null && geldMeta.isBuyBlockedInMarket(offer.material())) {
+         this.send(player, geldMeta.getBuyBlockedMessage(offer.material()));
+         return;
+      }
       EconomyService economy = this.plugin.getEconomyService();
       if (economy == null) {
          this.sendPath(player, "messages.economy-unavailable", "&cDer Markt ist momentan nicht verfügbar.");
@@ -970,14 +1061,39 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       double min = Math.max(0.01, this.config.getDouble("pricing.minimum-multiplier", 0.5));
       double max = Math.max(min, this.config.getDouble("pricing.maximum-multiplier", 2.0));
       int places = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
-      return calculateBuyTotal(offer.basePrice(), offer.initialStock(), currentStock, amount, min, max, places);
+      double baseBuy = calculateBuyTotal(offer.basePrice(), offer.initialStock(), currentStock, amount, min, max, places);
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null && geldMeta.isActiveForMarket(offer.material())) {
+         return GeldMetaFeature.applyBuyMeta(baseBuy, geldMeta.getBuyMultiplierForMarket(offer.material()), geldMeta.getArbitrageProtection(), places);
+      }
+      return baseBuy;
    }
 
-   private double sellTotal(MarketFeature.Offer offer, long currentStock, int amount) {
+   private double baseSellTotal(MarketFeature.Offer offer, long currentStock, int amount) {
       double min = Math.max(0.01, this.config.getDouble("pricing.minimum-multiplier", 0.5));
       double max = Math.max(min, this.config.getDouble("pricing.maximum-multiplier", 2.0));
       int places = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
       return calculateSellTotal(offer.basePrice(), offer.initialStock(), currentStock, amount, offer.sellRatio(), min, max, places);
+   }
+
+   private double sellTotal(MarketFeature.Offer offer, long currentStock, int amount) {
+      return this.sellTotalForContext(offer, currentStock, amount, false);
+   }
+
+   private double sellTotalForContext(MarketFeature.Offer offer, long currentStock, int amount, boolean fromSellGui) {
+      int places = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
+      double baseSell = this.baseSellTotal(offer, currentStock, amount);
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta == null) {
+         return baseSell;
+      }
+      boolean apply = fromSellGui ? geldMeta.isActiveForSell(offer.material()) : geldMeta.isActiveForMarket(offer.material());
+      if (!apply) {
+         return baseSell;
+      }
+      double mult = fromSellGui ? geldMeta.getSellMultiplierForSell(offer.material()) : geldMeta.getSellMultiplierForMarket(offer.material());
+      double effectiveBuy = this.buyTotal(offer, currentStock, amount);
+      return GeldMetaFeature.applySellMeta(baseSell, mult, effectiveBuy, geldMeta.getArbitrageProtection(), places);
    }
 
    public static double calculateUnitBuyPrice(double basePrice, long initialStock, long stockLevel, double minMultiplier, double maxMultiplier, int scale) {
@@ -1020,7 +1136,12 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       double min = Math.max(0.01, this.config.getDouble("pricing.minimum-multiplier", 0.5));
       double max = Math.max(min, this.config.getDouble("pricing.maximum-multiplier", 2.0));
       int places = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
-      return calculateUnitBuyPrice(offer.basePrice(), offer.initialStock(), currentStock, min, max, places);
+      double baseBuy = calculateUnitBuyPrice(offer.basePrice(), offer.initialStock(), currentStock, min, max, places);
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null && geldMeta.isActiveForMarket(offer.material())) {
+         return GeldMetaFeature.applyBuyMeta(baseBuy, geldMeta.getBuyMultiplierForMarket(offer.material()), geldMeta.getArbitrageProtection(), places);
+      }
+      return baseBuy;
    }
 
    private double roundMoney(double amount) {

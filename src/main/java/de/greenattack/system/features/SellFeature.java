@@ -588,8 +588,17 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
 
       List<String> lore = meta.hasLore() && meta.getLore() != null ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
       lore.add(line);
+      int addedLines = 1;
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (unitValue.signum() > 0 && geldMeta != null && geldMeta.isActiveForSell(item.getType())) {
+         GeldMetaFeature.ActiveMeta active = geldMeta.getActiveMeta();
+         if (active != null) {
+            lore.add(color("&6&l✦ GELD-META &a&l" + active.formattedMultiplier() + "x &8(&a+" + active.bonusPercent() + "%&8)"));
+            addedLines++;
+         }
+      }
       meta.setLore(lore);
-      meta.getPersistentDataContainer().set(this.previewLinesKey, PersistentDataType.INTEGER, 1);
+      meta.getPersistentDataContainer().set(this.previewLinesKey, PersistentDataType.INTEGER, addedLines);
       item.setItemMeta(meta);
    }
 
@@ -711,6 +720,33 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
       return new SellFeature.SellEvaluation(sellItems, marketSoldCounts, total, itemCount);
    }
 
+   public double previewBaseUnitPrice(Material material) {
+      if (!this.isEnabled() || material == null || material.isAir()) {
+         return 0.0;
+      }
+      BigDecimal defaultPrice = this.safePrice(this.config.getDouble("default-price", 0.05));
+      BigDecimal unitPrice = this.safePrice(this.config.getDouble("prices." + material.name(), defaultPrice.doubleValue()));
+      if (unitPrice.signum() <= 0) {
+         return 0.0;
+      }
+      BigDecimal multiplier = this.safePrice(this.config.getDouble("price-multiplier", 1.5));
+      int decimalPlaces = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
+      return unitPrice.multiply(multiplier).setScale(decimalPlaces, RoundingMode.HALF_UP).doubleValue();
+   }
+
+   public double previewEffectiveUnitPrice(Material material) {
+      double base = this.previewBaseUnitPrice(material);
+      if (base <= 0.0) {
+         return 0.0;
+      }
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null && geldMeta.isActiveForSell(material)) {
+         int decimalPlaces = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
+         return GeldMetaFeature.applySellMeta(base, geldMeta.getSellMultiplierForSell(material), 0.0, GeldMetaFeature.ArbitrageProtection.BLOCK_BUY, decimalPlaces);
+      }
+      return base;
+   }
+
    private BigDecimal unitValue(ItemStack item) {
       MarketFeature market = this.plugin.getMarketFeature();
       if (market != null && market.isEnabled() && market.hasOffer(item.getType())) {
@@ -742,6 +778,10 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
 
       BigDecimal multiplier = this.safePrice(this.config.getDouble("price-multiplier", 1.5));
       itemValue = itemValue.multiply(multiplier);
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null && geldMeta.isActiveForSell(item.getType())) {
+         itemValue = itemValue.multiply(BigDecimal.valueOf(geldMeta.getSellMultiplierForSell(item.getType())));
+      }
       return itemValue.signum() > 0 ? itemValue : BigDecimal.ZERO;
    }
 
@@ -766,6 +806,10 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
 
       BigDecimal multiplier = this.safePrice(this.config.getDouble("price-multiplier", 1.5));
       itemValue = itemValue.multiply(multiplier);
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null && geldMeta.isActiveForSell(item.getType())) {
+         itemValue = itemValue.multiply(BigDecimal.valueOf(geldMeta.getSellMultiplierForSell(item.getType())));
+      }
       return itemValue.signum() > 0 ? itemValue : BigDecimal.ZERO;
    }
 

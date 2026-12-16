@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'de.greenattack'
-version = '5.3-Beta'
+version = '5.4'
 
 repositories {
     mavenCentral()
