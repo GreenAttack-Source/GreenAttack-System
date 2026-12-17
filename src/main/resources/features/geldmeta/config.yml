@@ -40,6 +40,8 @@ rotation:
   auto-rotate: true
   # Dauer einer Geld-Meta in Minuten
   duration-minutes: 60
+  # Cooldown-Pause in Minuten, nachdem eine Geld-Meta abgelaufen ist (0 = sofort nächste Meta)
+  cooldown-minutes: 0
   # Verhindert, dass die letzten N Items direkt wieder gezogen werden
   avoid-repeat-last: 3
   # "market" = nutzt automatisch alle aktiven /markt-Items
@@ -90,6 +92,14 @@ broadcast:
     - "&7Verkaufspreis: &8&m%normal_price%&r &8» &a&l%meta_price% &7pro Stück"
     - "&7Laufzeit: &f%remaining% &8• &7Gilt in &a/markt &7& &a/sell"
     - "&8&m----------------------------------------"
+  # Ankündigung, wenn eine Geld-Meta endet und in den Cooldown geht (nur wenn cooldown-minutes > 0)
+  ended-enabled: true
+  ended-lines:
+    - "&8&m----------------------------------------"
+    - "&e&l⏳ GELD-META BEENDET!"
+    - "&7Die Geld-Meta für &e%item% &7ist abgelaufen."
+    - "&7Nächste Geld-Meta startet in: &f%remaining%"
+    - "&8&m----------------------------------------"
 
 # Discord-Embed über Webhook (URL standardmäßig leer lassen!)
 discord:
@@ -119,6 +129,7 @@ messages:
   no-permission: "&cDazu hast du keine Berechtigung."
   usage: "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|status|reload>"
   none-active: "&7Aktuell ist keine Geld-Meta aktiv."
+  cooldown-active: "&7Aktuell läuft der Geld-Meta-Cooldown. Nächste Geld-Meta in &f%remaining%&7."
   info:
     - "&6&l✦ Aktuelle Geld-Meta:"
     - "&7Item / Block: &e&l%item% &8(&a%multiplier%x &7/ &a+%percent%%&8)"

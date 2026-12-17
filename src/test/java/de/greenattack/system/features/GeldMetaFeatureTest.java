@@ -49,6 +49,7 @@ class GeldMetaFeatureTest {
         assertTrue(cfg.getBoolean("enabled", false));
         assertEquals("market", cfg.getString("rotation.pool-mode"));
         assertEquals(60, cfg.getInt("rotation.duration-minutes"));
+        assertEquals(0, cfg.getInt("rotation.cooldown-minutes"));
         assertEquals("block-buy", cfg.getString("bonus.arbitrage-protection"));
         assertFalse(cfg.getBoolean("discord.enabled", true));
         assertEquals("", cfg.getString("discord.webhook-url"));
@@ -233,8 +234,8 @@ class GeldMetaFeatureTest {
         // 1) Zwei Server versuchen gleichzeitig bei Version 0 zu rotieren -> nur EINER gewinnt!
         GeldMetaFeature.ActiveMeta smpPick = new GeldMetaFeature.ActiveMeta(Material.DIAMOND, "Diamant", 2.0, now, now + 3_600_000L);
         GeldMetaFeature.ActiveMeta lobbyPick = new GeldMetaFeature.ActiveMeta(Material.OAK_LOG, "Eichenstamm", 2.5, now, now + 3_600_000L);
-        assertTrue(shared.tryCompareAndSetState(0L, new GeldMetaFeature.SyncedState(1L, smpPick, false, List.of(Material.DIAMOND), "", "smp")));
-        assertFalse(shared.tryCompareAndSetState(0L, new GeldMetaFeature.SyncedState(1L, lobbyPick, false, List.of(Material.OAK_LOG), "", "lobby")));
+        assertTrue(shared.tryCompareAndSetState(0L, new GeldMetaFeature.SyncedState(1L, smpPick, 0L, false, List.of(Material.DIAMOND), "", "smp")));
+        assertFalse(shared.tryCompareAndSetState(0L, new GeldMetaFeature.SyncedState(1L, lobbyPick, 0L, false, List.of(Material.OAK_LOG), "", "lobby")));
 
         GeldMetaFeature.SyncedState synced = shared.loadState();
         assertEquals(1L, synced.version());
@@ -256,7 +257,7 @@ class GeldMetaFeatureTest {
         assertFalse(shared.tryClaimWebhookDelivery("uuid-smp", 1L)); // kein Doppel-Post!
 
         // 5) "lobby" (z. B. mit discord.enabled: false) triggert /geldmeta next -> Version 2 in DB, "smp" liefert genau einmal aus
-        long v2 = shared.forceSetState(new GeldMetaFeature.SyncedState(0L, lobbyPick, false, List.of(Material.DIAMOND, Material.OAK_LOG), "", "lobby"));
+        long v2 = shared.forceSetState(new GeldMetaFeature.SyncedState(0L, lobbyPick, 0L, false, List.of(Material.DIAMOND, Material.OAK_LOG), "", "lobby"));
         assertEquals(2L, v2);
         assertFalse(shared.tryClaimWebhookDelivery("uuid-lobby", v2));
         assertTrue(shared.tryClaimWebhookDelivery("uuid-smp", v2));
@@ -271,6 +272,36 @@ class GeldMetaFeatureTest {
         GeldMetaFeature.WebhookLockDecision crashFailover = shared.tryAcquireOrRenewWebhookLock("uuid-smp", "smp", hash, now + 10_000L + ttl + 1_000L, ttl);
         assertTrue(crashFailover.granted());
         assertEquals("smp", crashFailover.ownerLabel());
+    }
+
+    @Test
+    void postMetaCooldownComputesSyncsAndRendersDiscordCountdown() {
+        long metaEnds = 1_766_000_000_000L;
+        assertEquals(0L, GeldMetaFeature.computeCooldownEndMillis(metaEnds, 0));
+        long cdEnd = GeldMetaFeature.computeCooldownEndMillis(metaEnds, 15);
+        assertEquals(metaEnds + 900_000L, cdEnd);
+        assertTrue(GeldMetaFeature.isInCooldown(cdEnd, metaEnds + 1_000L));
+        assertFalse(GeldMetaFeature.isInCooldown(cdEnd, cdEnd));
+        assertFalse(GeldMetaFeature.isInCooldown(cdEnd, cdEnd + 1_000L));
+
+        GeldMetaFeature.InMemoryMetaSyncStore store = new GeldMetaFeature.InMemoryMetaSyncStore();
+        assertTrue(store.tryCompareAndSetState(0L, new GeldMetaFeature.SyncedState(1L, null, cdEnd, false, List.of(Material.DIAMOND), "", "smp")));
+        GeldMetaFeature.SyncedState loaded = store.loadState();
+        assertEquals(cdEnd, loaded.cooldownUntilMillis());
+        assertEquals(null, loaded.activeMeta());
+
+        JsonObject stoppedWithCd = GeldMetaFeature.DiscordWebhookClient.buildStoppedPayload(
+                "GreenAttack Geld-Meta", "", 0x95A5A6, "⏳ Cooldown", "Pause", "Footer", cdEnd
+        );
+        JsonObject embed = stoppedWithCd.getAsJsonArray("embeds").get(0).getAsJsonObject();
+        assertTrue(embed.has("fields"));
+        String fieldVal = embed.getAsJsonArray("fields").get(0).getAsJsonObject().get("value").getAsString();
+        assertTrue(fieldVal.contains("<t:" + (cdEnd / 1000L) + ":R>"), "Expected Discord relative timestamp in " + fieldVal);
+
+        JsonObject stoppedNoCd = GeldMetaFeature.DiscordWebhookClient.buildStoppedPayload(
+                "GreenAttack Geld-Meta", "", 0x95A5A6, "⏸️ Pausiert", "Pause", "Footer", 0L
+        );
+        assertFalse(stoppedNoCd.getAsJsonArray("embeds").get(0).getAsJsonObject().has("fields"));
     }
 
     private static boolean containsTranslatableKey(Component component, String expectedKey) {

@@ -87,6 +87,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
     private volatile String serverId = "";
     private volatile ActiveMeta activeMeta;
+    private volatile long cooldownUntilMillis;
     private volatile boolean paused;
     private volatile String discordMessageId = "";
     private final List<Material> recentHistory = Collections.synchronizedList(new ArrayList<>());
@@ -154,6 +155,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     public record SyncedState(
             long version,
             ActiveMeta activeMeta,
+            long cooldownUntilMillis,
             boolean paused,
             List<Material> recent,
             String discordMessageId,
@@ -328,7 +330,25 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             return;
         }
         if (current != null && !current.isActiveAt(now)) {
+            int cooldownMin = Math.max(0, this.config.getInt("rotation.cooldown-minutes", 0));
+            long cdEnd = computeCooldownEndMillis(current.endsAtMillis(), cooldownMin);
             this.activeMeta = null;
+            if (isInCooldown(cdEnd, now)) {
+                this.cooldownUntilMillis = cdEnd;
+                this.saveState();
+                this.broadcastMetaEnded(current, cdEnd);
+                this.sendDiscordStoppedAsync(cdEnd);
+                return;
+            }
+            this.cooldownUntilMillis = 0L;
+            this.saveState();
+        }
+        if (isInCooldown(this.cooldownUntilMillis, now)) {
+            return;
+        }
+        if (this.cooldownUntilMillis > 0L) {
+            this.cooldownUntilMillis = 0L;
+            this.saveState();
         }
         if (this.paused || !this.config.getBoolean("rotation.auto-rotate", true)) {
             return;
@@ -346,6 +366,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         final List<PoolEntry> poolSnapshot = this.buildPool();
         final boolean autoRotate = this.config.getBoolean("rotation.auto-rotate", true);
         final int durationMinutes = Math.max(1, this.config.getInt("rotation.duration-minutes", 60));
+        final int cooldownMinutes = Math.max(0, this.config.getInt("rotation.cooldown-minutes", 0));
         final int avoidRepeat = Math.max(0, this.config.getInt("rotation.avoid-repeat-last", 3));
         final double minMult = this.config.getDouble("bonus.min-multiplier", 1.5);
         final double maxMult = this.config.getDouble("bonus.max-multiplier", 2.5);
@@ -358,7 +379,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         this.dbExecutor.submit(() -> {
             try {
                 this.runDatabaseSyncCycle(
-                        store, poolSnapshot, autoRotate, durationMinutes, avoidRepeat,
+                        store, poolSnapshot, autoRotate, durationMinutes, cooldownMinutes, avoidRepeat,
                         minMult, maxMult, stepMult, wantsWebhook, webhookHash, label, leaseTtlMs
                 );
             } finally {
@@ -372,6 +393,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             List<PoolEntry> poolSnapshot,
             boolean autoRotate,
             int durationMinutes,
+            int cooldownMinutes,
             int avoidRepeat,
             double minMult,
             double maxMult,
@@ -422,26 +444,51 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 this.applyRemoteStateLocally(remote, !wasInitial);
             }
 
-            // 3. Falls keine aktive Meta (oder abgelaufen) & nicht pausiert & autoRotate: atomare Rotation versuchen
+            // 3. Abgelaufene Meta -> ggf. atomar in Cooldown wechseln ODER nächste Meta ziehen
             ActiveMeta remoteActive = remote.activeMeta();
-            boolean expiredOrEmpty = remoteActive == null || !remoteActive.isActiveAt(now);
-            if (expiredOrEmpty && !remote.paused() && autoRotate && !poolSnapshot.isEmpty()) {
-                PoolEntry chosen = pickNextCandidate(poolSnapshot, remote.recent(), avoidRepeat, RANDOM);
-                if (chosen != null) {
-                    double mult = chosen.fixedMultiplier() > 1.0
-                            ? chosen.fixedMultiplier()
-                            : pickMultiplier(minMult, maxMult, stepMult, RANDOM);
-                    long endsAt = now + durationMinutes * 60_000L;
-                    ActiveMeta nextMeta = new ActiveMeta(chosen.material(), chosen.displayName(), mult, now, endsAt);
-                    List<Material> updatedRecent = appendRecentCopy(remote.recent(), chosen.material(), Math.max(10, avoidRepeat + 2));
-                    SyncedState candidate = new SyncedState(remote.version() + 1L, nextMeta, false, updatedRecent, remote.discordMessageId(), label);
-                    if (store.tryCompareAndSetState(remote.version(), candidate)) {
-                        remote = candidate;
-                        this.applyRemoteStateLocally(remote, true);
-                    } else {
-                        // Ein anderer Server war schneller -> Gewinner-Stand übernehmen
-                        remote = store.loadState();
-                        this.applyRemoteStateLocally(remote, true);
+            boolean activeRunning = remoteActive != null && remoteActive.isActiveAt(now);
+            if (!activeRunning && !remote.paused()) {
+                if (remoteActive != null && !remoteActive.isActiveAt(now)) {
+                    long cdEnd = computeCooldownEndMillis(remoteActive.endsAtMillis(), cooldownMinutes);
+                    if (isInCooldown(cdEnd, now)) {
+                        SyncedState cdCandidate = new SyncedState(
+                                remote.version() + 1L, null, cdEnd, false, remote.recent(), remote.discordMessageId(), label
+                        );
+                        if (store.tryCompareAndSetState(remote.version(), cdCandidate)) {
+                            remote = cdCandidate;
+                            final ActiveMeta endedMeta = remoteActive;
+                            this.applyRemoteStateLocally(remote, false);
+                            if (this.plugin.isEnabled()) {
+                                Bukkit.getScheduler().runTask(this.plugin, () -> this.broadcastMetaEnded(endedMeta, cdEnd));
+                            }
+                        } else {
+                            remote = store.loadState();
+                            this.applyRemoteStateLocally(remote, true);
+                        }
+                    }
+                }
+
+                // Nur rotieren, wenn kein Cooldown aktiv ist
+                boolean inCooldownNow = isInCooldown(remote.cooldownUntilMillis(), now);
+                ActiveMeta afterCdCheck = remote.activeMeta();
+                boolean stillExpired = afterCdCheck == null || !afterCdCheck.isActiveAt(now);
+                if (stillExpired && !inCooldownNow && autoRotate && !poolSnapshot.isEmpty()) {
+                    PoolEntry chosen = pickNextCandidate(poolSnapshot, remote.recent(), avoidRepeat, RANDOM);
+                    if (chosen != null) {
+                        double mult = chosen.fixedMultiplier() > 1.0
+                                ? chosen.fixedMultiplier()
+                                : pickMultiplier(minMult, maxMult, stepMult, RANDOM);
+                        long endsAt = now + durationMinutes * 60_000L;
+                        ActiveMeta nextMeta = new ActiveMeta(chosen.material(), chosen.displayName(), mult, now, endsAt);
+                        List<Material> updatedRecent = appendRecentCopy(remote.recent(), chosen.material(), Math.max(10, avoidRepeat + 2));
+                        SyncedState candidate = new SyncedState(remote.version() + 1L, nextMeta, 0L, false, updatedRecent, remote.discordMessageId(), label);
+                        if (store.tryCompareAndSetState(remote.version(), candidate)) {
+                            remote = candidate;
+                            this.applyRemoteStateLocally(remote, true);
+                        } else {
+                            remote = store.loadState();
+                            this.applyRemoteStateLocally(remote, true);
+                        }
                     }
                 }
             }
@@ -454,7 +501,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                     if (this.plugin.isEnabled()) {
                         Bukkit.getScheduler().runTask(this.plugin, () -> {
                             if (toNotify.paused() || toNotify.activeMeta() == null || !toNotify.activeMeta().isActiveAt(System.currentTimeMillis())) {
-                                this.sendDiscordStoppedAsync();
+                                this.sendDiscordStoppedAsync(toNotify.cooldownUntilMillis());
                             } else {
                                 this.sendDiscordMetaAsync(toNotify.activeMeta());
                             }
@@ -473,9 +520,11 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     }
 
     private void applyRemoteStateLocally(SyncedState remote, boolean broadcastIfActive) {
+        ActiveMeta previousActive = this.activeMeta;
         this.initialDbLoaded = true;
         this.appliedDbVersion = remote.version();
         this.paused = remote.paused();
+        this.cooldownUntilMillis = remote.cooldownUntilMillis();
         if (remote.discordMessageId() != null && !remote.discordMessageId().isBlank()) {
             this.discordMessageId = remote.discordMessageId();
         }
@@ -485,14 +534,19 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 this.recentHistory.addAll(remote.recent());
             }
         }
+        long now = System.currentTimeMillis();
         ActiveMeta meta = remote.activeMeta();
-        if (meta != null && meta.isActiveAt(System.currentTimeMillis()) && !remote.paused()) {
+        if (meta != null && meta.isActiveAt(now) && !remote.paused()) {
             this.activeMeta = meta;
             if (broadcastIfActive && this.plugin.isEnabled()) {
                 Bukkit.getScheduler().runTask(this.plugin, () -> this.broadcastMetaStart(meta));
             }
         } else {
             this.activeMeta = null;
+            if (broadcastIfActive && previousActive != null && isInCooldown(remote.cooldownUntilMillis(), now) && this.plugin.isEnabled()) {
+                long cdEnd = remote.cooldownUntilMillis();
+                Bukkit.getScheduler().runTask(this.plugin, () -> this.broadcastMetaEnded(previousActive, cdEnd));
+            }
         }
         if (this.plugin.isEnabled()) {
             Bukkit.getScheduler().runTask(this.plugin, this::saveState);
@@ -587,8 +641,18 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             ItemStack item = new ItemStack(Material.CLOCK);
             ItemMeta im = item.getItemMeta();
             if (im != null) {
-                im.displayName(renderGuiLoreWithMaterial("&6&l✦ Geld-Meta", null));
-                im.lore(List.of(renderGuiLoreWithMaterial("&7Aktuell ist keine Geld-Meta aktiv.", null)));
+                long now = System.currentTimeMillis();
+                if (isInCooldown(this.cooldownUntilMillis, now)) {
+                    long remSec = Math.max(0L, (this.cooldownUntilMillis - now + 999L) / 1000L);
+                    im.displayName(renderGuiLoreWithMaterial("&e&l⏳ Geld-Meta Cooldown", null));
+                    im.lore(List.of(
+                            renderGuiLoreWithMaterial("&7Aktuell ist keine Geld-Meta aktiv.", null),
+                            renderGuiLoreWithMaterial("&7Nächste Geld-Meta in: &f" + formatDuration(remSec), null)
+                    ));
+                } else {
+                    im.displayName(renderGuiLoreWithMaterial("&6&l✦ Geld-Meta", null));
+                    im.lore(List.of(renderGuiLoreWithMaterial("&7Aktuell ist keine Geld-Meta aktiv.", null)));
+                }
                 item.setItemMeta(im);
             }
             return item;
@@ -710,6 +774,17 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         return bd.toPlainString();
     }
 
+    public static long computeCooldownEndMillis(long metaEndsAtMillis, int cooldownMinutes) {
+        if (cooldownMinutes <= 0 || metaEndsAtMillis <= 0L) {
+            return 0L;
+        }
+        return metaEndsAtMillis + cooldownMinutes * 60_000L;
+    }
+
+    public static boolean isInCooldown(long cooldownUntilMillis, long nowMillis) {
+        return cooldownUntilMillis > nowMillis;
+    }
+
     public static String formatDuration(long totalSeconds) {
         long clamped = Math.max(0L, totalSeconds);
         long hours = clamped / 3600L;
@@ -783,6 +858,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 : this.resolveDisplayName(material);
 
         this.paused = false;
+        this.cooldownUntilMillis = 0L;
         ActiveMeta meta = new ActiveMeta(material, displayName, safeMult, now, endsAt);
         this.activeMeta = meta;
         this.recordHistory(material);
@@ -795,7 +871,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 recentCopy = new ArrayList<>(this.recentHistory);
             }
             String label = this.resolveServerLabel();
-            SyncedState next = new SyncedState(0L, meta, false, recentCopy, this.discordMessageId, label);
+            SyncedState next = new SyncedState(0L, meta, 0L, false, recentCopy, this.discordMessageId, label);
             if (announce) {
                 this.broadcastMetaStart(meta);
             }
@@ -828,6 +904,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
     public void stopMeta(boolean notifyDiscord) {
         this.activeMeta = null;
+        this.cooldownUntilMillis = 0L;
         this.paused = true;
         this.saveState();
 
@@ -838,7 +915,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 recentCopy = new ArrayList<>(this.recentHistory);
             }
             String label = this.resolveServerLabel();
-            SyncedState next = new SyncedState(0L, null, true, recentCopy, this.discordMessageId, label);
+            SyncedState next = new SyncedState(0L, null, 0L, true, recentCopy, this.discordMessageId, label);
             this.dbExecutor.submit(() -> {
                 try {
                     long newVersion = store.forceSetState(next);
@@ -848,7 +925,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                     this.dbLastError = "";
                     if (notifyDiscord && this.wantsLocalWebhook() && this.webhookOwner && !this.webhookBlockedByConflict) {
                         if (store.tryClaimWebhookDelivery(this.serverId, newVersion) && this.plugin.isEnabled()) {
-                            Bukkit.getScheduler().runTask(this.plugin, this::sendDiscordStoppedAsync);
+                            Bukkit.getScheduler().runTask(this.plugin, () -> this.sendDiscordStoppedAsync(0L));
                         }
                     }
                 } catch (Exception ex) {
@@ -861,7 +938,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         }
 
         if (notifyDiscord) {
-            this.sendDiscordStoppedAsync();
+            this.sendDiscordStoppedAsync(0L);
         }
     }
 
@@ -984,6 +1061,26 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         }
     }
 
+    private void broadcastMetaEnded(ActiveMeta endedMeta, long cooldownUntilMillis) {
+        if (!this.config.getBoolean("broadcast.enabled", true)) return;
+        if (!this.config.getBoolean("broadcast.ended-enabled", true)) return;
+        long remSec = Math.max(0L, (cooldownUntilMillis - System.currentTimeMillis() + 999L) / 1000L);
+        String remaining = formatDuration(remSec);
+        List<String> lines = this.config.getStringList("broadcast.ended-lines");
+        if (lines.isEmpty()) {
+            lines = List.of("&e&l⏳ GELD-META BEENDET! &7Nächste Geld-Meta in &f%remaining%&7.");
+        }
+        Material mat = endedMeta == null ? null : endedMeta.material();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            for (String line : lines) {
+                String formatted = line
+                        .replace("%remaining%", remaining)
+                        .replace("%cooldown%", remaining);
+                player.sendMessage(renderLegacyWithMaterial(formatted, mat));
+            }
+        }
+    }
+
     private static String resolveSoundKey(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String trimmed = raw.trim();
@@ -1079,7 +1176,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         });
     }
 
-    private void sendDiscordStoppedAsync() {
+    private void sendDiscordStoppedAsync(long cooldownUntilMillis) {
         if (!this.wantsLocalWebhook()) return;
         if (this.dbEnabled && (!this.webhookOwner || this.webhookBlockedByConflict)) return;
         String webhookUrl = this.config.getString("discord.webhook-url", "").trim();
@@ -1094,12 +1191,28 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         String desc = this.config.getString("discord.embed.ended-description", "Aktuell ist keine Geld-Meta aktiv. Schau bald wieder vorbei!");
         String footer = this.config.getString("discord.embed.footer", "GreenAttack-System • Geld-Meta");
 
-        JsonObject payload = DiscordWebhookClient.buildStoppedPayload(username, avatarUrl, colorInt, title, desc, footer);
+        JsonObject payload = DiscordWebhookClient.buildStoppedPayload(username, avatarUrl, colorInt, title, desc, footer, cooldownUntilMillis);
         boolean editSingle = "edit-single".equals(mode);
         DiscordWebhookClient client = new DiscordWebhookClient(webhookUrl, timeoutSec, this.webhookExecutor);
         client.sendOrEditAsync(payload, editSingle, this.discordMessageId).whenComplete((res, ex) -> {
             if (ex != null || res == null || !res.ok()) {
                 this.plugin.getLogger().warning("[GeldMeta] Discord-Stop-Embed fehlgeschlagen.");
+                return;
+            }
+            if (editSingle && res.messageId() != null && !res.messageId().isBlank() && !res.messageId().equals(this.discordMessageId)) {
+                this.discordMessageId = res.messageId();
+                if (this.plugin.isEnabled()) {
+                    Bukkit.getScheduler().runTask(this.plugin, this::saveState);
+                }
+                MetaSyncStore store = this.dbStore;
+                if (this.dbEnabled && store != null) {
+                    String savedMsgId = res.messageId();
+                    this.dbExecutor.submit(() -> {
+                        try {
+                            store.updateDiscordMessageId(savedMsgId);
+                        } catch (Exception ignored) {}
+                    });
+                }
             }
         });
     }
@@ -1122,6 +1235,15 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             }
             ActiveMeta meta = this.getActiveMeta();
             if (meta == null) {
+                long now = System.currentTimeMillis();
+                if (isInCooldown(this.cooldownUntilMillis, now)) {
+                    long remSec = Math.max(0L, (this.cooldownUntilMillis - now + 999L) / 1000L);
+                    String msg = this.config.getString("messages.cooldown-active",
+                            "&7Aktuell läuft der Geld-Meta-Cooldown. Nächste Geld-Meta in &f%remaining%&7.")
+                            .replace("%remaining%", formatDuration(remSec));
+                    this.send(sender, msg);
+                    return true;
+                }
                 this.sendPath(sender, "messages.none-active", "&7Aktuell ist keine Geld-Meta aktiv.");
                 return true;
             }
@@ -1186,6 +1308,9 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                                 + formatDuration(meta.remainingSeconds(System.currentTimeMillis())) + "&8)",
                         meta.material()
                 );
+            } else if (isInCooldown(this.cooldownUntilMillis, System.currentTimeMillis())) {
+                long remSec = Math.max(0L, (this.cooldownUntilMillis - System.currentTimeMillis() + 999L) / 1000L);
+                this.send(sender, "&7Aktive Meta: &eCooldown &8(&f" + formatDuration(remSec) + "&8)");
             } else {
                 this.send(sender, "&7Aktive Meta: &8" + (this.paused ? "Pausiert" : "Keine"));
             }
@@ -1304,6 +1429,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         YamlConfiguration yml = YamlConfiguration.loadConfiguration(this.stateFile);
         this.serverId = yml.getString("server-id", "");
         this.paused = yml.getBoolean("paused", false);
+        this.cooldownUntilMillis = Math.max(0L, yml.getLong("cooldown-until", 0L));
         this.discordMessageId = yml.getString("discord-message-id", "");
         this.recentHistory.clear();
         for (String name : yml.getStringList("recent")) {
@@ -1327,6 +1453,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         YamlConfiguration yml = new YamlConfiguration();
         yml.set("server-id", this.serverId == null ? "" : this.serverId);
         yml.set("paused", this.paused);
+        yml.set("cooldown-until", this.cooldownUntilMillis);
         yml.set("discord-message-id", this.discordMessageId == null ? "" : this.discordMessageId);
         List<String> recentNames = new ArrayList<>();
         synchronized (this.recentHistory) {
@@ -1442,7 +1569,8 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 int colorInt,
                 String title,
                 String description,
-                String footer
+                String footer,
+                long cooldownUntilMillis
         ) {
             JsonObject root = new JsonObject();
             if (username != null && !username.isBlank()) root.addProperty("username", username.trim());
@@ -1453,6 +1581,12 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             embed.addProperty("description", description);
             embed.addProperty("color", colorInt);
             embed.addProperty("timestamp", Instant.now().toString());
+            if (cooldownUntilMillis > 0L) {
+                long cdEpochSec = cooldownUntilMillis / 1000L;
+                JsonArray fields = new JsonArray();
+                fields.add(field("⏳ Nächste Geld-Meta", "<t:" + cdEpochSec + ":R> (<t:" + cdEpochSec + ":t>)", false));
+                embed.add("fields", fields);
+            }
             if (footer != null && !footer.isBlank()) {
                 JsonObject footerObj = new JsonObject();
                 footerObj.addProperty("text", footer);
@@ -1647,12 +1781,17 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                             + "multiplier DOUBLE NOT NULL DEFAULT 1.0,"
                             + "started_at BIGINT NOT NULL DEFAULT 0,"
                             + "ends_at BIGINT NOT NULL DEFAULT 0,"
+                            + "cooldown_until BIGINT NOT NULL DEFAULT 0,"
                             + "paused TINYINT(1) NOT NULL DEFAULT 0,"
                             + "recent_csv TEXT NULL,"
                             + "discord_message_id VARCHAR(64) NULL,"
                             + "updated_by VARCHAR(64) NULL,"
                             + "updated_at BIGINT NOT NULL DEFAULT 0"
                             + ")");
+                    // Bestehende v5.4.3-Tabellen nahtlos um cooldown_until erweitern
+                    try {
+                        st.executeUpdate("ALTER TABLE `" + this.stateTable + "` ADD COLUMN cooldown_until BIGINT NOT NULL DEFAULT 0");
+                    } catch (SQLException ignored) {}
                     st.executeUpdate("INSERT IGNORE INTO `" + this.stateTable + "` (id, version) VALUES (1, 0)");
                     st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + this.lockTable + "` ("
                             + "lock_key VARCHAR(32) NOT NULL PRIMARY KEY,"
@@ -1672,11 +1811,11 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         public SyncedState loadState() throws SQLException {
             try (Connection conn = openConnection();
                  PreparedStatement ps = conn.prepareStatement(
-                         "SELECT version, material, display_name, multiplier, started_at, ends_at, paused, recent_csv, discord_message_id, updated_by "
+                         "SELECT version, material, display_name, multiplier, started_at, ends_at, cooldown_until, paused, recent_csv, discord_message_id, updated_by "
                                  + "FROM `" + this.stateTable + "` WHERE id = 1");
                  ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return new SyncedState(0L, null, false, List.of(), "", "");
+                    return new SyncedState(0L, null, 0L, false, List.of(), "", "");
                 }
                 long version = rs.getLong("version");
                 String matName = rs.getString("material");
@@ -1684,6 +1823,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 double mult = rs.getDouble("multiplier");
                 long startedAt = rs.getLong("started_at");
                 long endsAt = rs.getLong("ends_at");
+                long cooldownUntil = Math.max(0L, rs.getLong("cooldown_until"));
                 boolean isPaused = rs.getBoolean("paused");
                 List<Material> recent = decodeRecentCsv(rs.getString("recent_csv"));
                 String msgId = rs.getString("discord_message_id");
@@ -1697,7 +1837,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                         meta = new ActiveMeta(m, safeDisplay, mult, startedAt, endsAt);
                     }
                 }
-                return new SyncedState(version, meta, isPaused, recent, msgId == null ? "" : msgId, updatedBy == null ? "" : updatedBy);
+                return new SyncedState(version, meta, cooldownUntil, isPaused, recent, msgId == null ? "" : msgId, updatedBy == null ? "" : updatedBy);
             }
         }
 
@@ -1706,10 +1846,10 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             try (Connection conn = openConnection();
                  PreparedStatement ps = conn.prepareStatement(
                          "UPDATE `" + this.stateTable + "` SET version = version + 1, material = ?, display_name = ?, multiplier = ?, "
-                                 + "started_at = ?, ends_at = ?, paused = ?, recent_csv = ?, updated_by = ?, updated_at = ? "
+                                 + "started_at = ?, ends_at = ?, cooldown_until = ?, paused = ?, recent_csv = ?, updated_by = ?, updated_at = ? "
                                  + "WHERE id = 1 AND version = ?")) {
                 bindStateParams(ps, nextState);
-                ps.setLong(10, expectedVersion);
+                ps.setLong(11, expectedVersion);
                 return ps.executeUpdate() == 1;
             }
         }
@@ -1719,7 +1859,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             try (Connection conn = openConnection()) {
                 try (PreparedStatement ps = conn.prepareStatement(
                         "UPDATE `" + this.stateTable + "` SET version = version + 1, material = ?, display_name = ?, multiplier = ?, "
-                                + "started_at = ?, ends_at = ?, paused = ?, recent_csv = ?, updated_by = ?, updated_at = ? "
+                                + "started_at = ?, ends_at = ?, cooldown_until = ?, paused = ?, recent_csv = ?, updated_by = ?, updated_at = ? "
                                 + "WHERE id = 1")) {
                     bindStateParams(ps, nextState);
                     ps.executeUpdate();
@@ -1746,10 +1886,11 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 ps.setLong(4, 0L);
                 ps.setLong(5, 0L);
             }
-            ps.setBoolean(6, nextState.paused());
-            ps.setString(7, encodeRecentCsv(nextState.recent()));
-            ps.setString(8, nextState.updatedBy() == null ? "" : nextState.updatedBy());
-            ps.setLong(9, System.currentTimeMillis());
+            ps.setLong(6, Math.max(0L, nextState.cooldownUntilMillis()));
+            ps.setBoolean(7, nextState.paused());
+            ps.setString(8, encodeRecentCsv(nextState.recent()));
+            ps.setString(9, nextState.updatedBy() == null ? "" : nextState.updatedBy());
+            ps.setLong(10, System.currentTimeMillis());
         }
 
         @Override
@@ -1840,7 +1981,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
     /** Thread-sicherer In-Memory-Store mit identischer Semantik wie JdbcMetaSyncStore für Unit-Tests. */
     public static final class InMemoryMetaSyncStore implements MetaSyncStore {
-        private SyncedState state = new SyncedState(0L, null, false, List.of(), "", "");
+        private SyncedState state = new SyncedState(0L, null, 0L, false, List.of(), "", "");
         private String lockOwnerId;
         private String lockOwnerLabel;
         private String lockWebhookHash;
@@ -1860,6 +2001,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.state = new SyncedState(
                     expectedVersion + 1L,
                     nextState.activeMeta(),
+                    Math.max(0L, nextState.cooldownUntilMillis()),
                     nextState.paused(),
                     nextState.recent() == null ? List.of() : List.copyOf(nextState.recent()),
                     this.state.discordMessageId(),
@@ -1874,6 +2016,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.state = new SyncedState(
                     nextVersion,
                     nextState.activeMeta(),
+                    Math.max(0L, nextState.cooldownUntilMillis()),
                     nextState.paused(),
                     nextState.recent() == null ? List.of() : List.copyOf(nextState.recent()),
                     this.state.discordMessageId(),
@@ -1887,6 +2030,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.state = new SyncedState(
                     this.state.version(),
                     this.state.activeMeta(),
+                    this.state.cooldownUntilMillis(),
                     this.state.paused(),
                     this.state.recent(),
                     messageId == null ? "" : messageId,
