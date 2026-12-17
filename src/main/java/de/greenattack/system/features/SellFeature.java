@@ -108,7 +108,28 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
       if (item == null || item.getType().isAir()) {
          return false;
       }
-      return this.isProtected(item.getType()) || this.hasContainerContents(item);
+      if (this.isProtected(item.getType()) || this.hasContainerContents(item)) {
+         return true;
+      }
+      int decimalPlaces = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
+      return !isSellableUnitValue(this.unitValue(item), decimalPlaces);
+   }
+
+   public static boolean isSellableUnitValue(BigDecimal unitValue, int decimalPlaces) {
+      if (unitValue == null) {
+         return false;
+      }
+      int scale = Math.max(0, Math.min(4, decimalPlaces));
+      return unitValue.setScale(scale, RoundingMode.HALF_UP).signum() > 0;
+   }
+
+   private void rejectUnsellableItem(Player player, ItemStack item) {
+      this.sendWithMaterial(
+         player,
+         this.config.getString("messages.protected-item", "&cDieses Item kann nicht verkauft werden."),
+         item == null ? null : item.getType()
+      );
+      player.playSound(player.getLocation(), "entity.villager.no", 0.5f, 1.2f);
    }
 
    public void openFromMarket(Player player) {
@@ -250,19 +271,20 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
             ItemStack cursor = event.getCursor();
             if (cursor != null && !cursor.getType().isAir() && this.isBlockedItem(cursor)) {
                event.setCancelled(true);
-               this.sendPath(player, "messages.protected-item", "&cDieses Item kann nicht verkauft werden.");
+               this.rejectUnsellableItem(player, cursor);
             } else {
                if (event.getClick() == ClickType.NUMBER_KEY) {
-                  ItemStack hotbarItem = player.getInventory().getItem(event.getHotbarButton());
-                  if (hotbarItem != null && this.isBlockedItem(hotbarItem)) {
+                  int hotbarButton = event.getHotbarButton();
+                  ItemStack hotbarItem = hotbarButton >= 0 ? player.getInventory().getItem(hotbarButton) : null;
+                  if (hotbarItem != null && !hotbarItem.getType().isAir() && this.isBlockedItem(hotbarItem)) {
                      event.setCancelled(true);
-                     this.sendPath(player, "messages.protected-item", "&cDieses Item kann nicht verkauft werden.");
+                     this.rejectUnsellableItem(player, hotbarItem);
                   }
                } else if (event.getClick() == ClickType.SWAP_OFFHAND) {
                   ItemStack offhand = player.getInventory().getItemInOffHand();
-                  if (offhand != null && this.isBlockedItem(offhand)) {
+                  if (offhand != null && !offhand.getType().isAir() && this.isBlockedItem(offhand)) {
                      event.setCancelled(true);
-                     this.sendPath(player, "messages.protected-item", "&cDieses Item kann nicht verkauft werden.");
+                     this.rejectUnsellableItem(player, offhand);
                   }
                }
             }
@@ -287,7 +309,7 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
                }
 
                if (this.isBlockedItem(clicked)) {
-                  this.sendPath(player, "messages.protected-item", "&cDieses Item kann nicht verkauft werden.");
+                  this.rejectUnsellableItem(player, clicked);
                   return;
                }
 
@@ -335,7 +357,7 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
                && !event.getOldCursor().getType().isAir()
                && this.isBlockedItem(event.getOldCursor())) {
                event.setCancelled(true);
-               this.sendPath(player, "messages.protected-item", "&cDieses Item kann nicht verkauft werden.");
+               this.rejectUnsellableItem(player, event.getOldCursor());
                return;
             }
          }

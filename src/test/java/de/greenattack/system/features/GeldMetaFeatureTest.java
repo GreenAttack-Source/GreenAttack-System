@@ -192,6 +192,16 @@ class GeldMetaFeatureTest {
         assertTrue(containsTranslatableKey(lore, diamondKey), "Expected " + diamondKey + " in " + lore);
     }
 
+    @Test
+    void sellableUnitValueRejectsZeroNegativeAndRoundedZeroItems() {
+        assertFalse(SellFeature.isSellableUnitValue(null, 2));
+        assertFalse(SellFeature.isSellableUnitValue(java.math.BigDecimal.ZERO, 2));
+        assertFalse(SellFeature.isSellableUnitValue(new java.math.BigDecimal("-1.50"), 2));
+        assertFalse(SellFeature.isSellableUnitValue(new java.math.BigDecimal("0.004"), 2));
+        assertTrue(SellFeature.isSellableUnitValue(new java.math.BigDecimal("0.005"), 2));
+        assertTrue(SellFeature.isSellableUnitValue(new java.math.BigDecimal("0.05"), 2));
+    }
+
     private static boolean containsTranslatableKey(Component component, String expectedKey) {
         if (component instanceof TranslatableComponent tc && expectedKey.equals(tc.key())) {
             return true;
