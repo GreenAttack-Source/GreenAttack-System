@@ -4,8 +4,6 @@ enabled: true
 permissions:
   use: "system.isign"
   admin: "system.isign.admin"
-  # Alter Schreibfehler aus dem Skript bleibt für bestehende LuckPerms-Gruppen gültig.
-  legacy-admin: "system.isgn.admin"
 
 protected-rank-permissions:
   - "group.supreme"

@@ -141,7 +141,6 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
    public void onEnable() {
       this.preloadPluginClasses();
-      this.migrateLegacyDataFolder();
       this.saveDefaultConfig();
       this.migrateFeatureFolderLayout();
       this.ensureGlobalPrefix();
@@ -345,23 +344,16 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
       this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
       this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
-      this.registerFeatureCommand("newsconfig", this.newsFeature, this.newsFeature);
       this.registerFeatureCommand("db", this.itemDatabaseFeature, this.itemDatabaseFeature);
       this.registerFeatureCommand("customcmd", this.customCommandsFeature, this.customCommandsFeature);
-      this.registerFeatureCommand("monitoring", this.monitoringFeature, this.monitoringFeature);
-      this.registerFeatureCommand("performance", this.monitoringFeature, this.monitoringFeature);
       this.registerFeatureCommand("aktionshaus", this.aktionshausFeature, this.aktionshausFeature);
       this.registerFeatureCommand("order", this.aktionshausFeature, this.aktionshausFeature);
-      this.registerFeatureCommand("ka", this.kristallFeature, this.kristallFeature);
       this.registerFeatureCommand("kristall", this.kristallFeature, this.kristallFeature);
-      this.registerFeatureCommand("kristalle", this.kristallFeature, this.kristallFeature);
       this.registerFeatureCommand("rank", this.rankFeature, this.rankFeature);
-      this.registerFeatureCommand("kit", this.kitFeature, this.kitFeature);
       this.registerFeatureCommand("home", this.homeFeature, this.homeFeature);
       this.registerFeatureCommand("sethome", this.homeFeature, this.homeFeature);
       this.registerFeatureCommand("delhome", this.homeFeature, this.homeFeature);
       this.registerFeatureCommand("renamehome", this.homeFeature, this.homeFeature);
-      this.registerFeatureCommand("homeadmin", this.homeFeature, this.homeFeature);
       this.registerFeatureCommand("playtime", this.playtimeFeature, this.playtimeFeature);
       this.registerFeatureCommand("veinminer", this.oneClickFeature, null);
       this.registerFeatureCommand("pay", this.payFeature, this.payFeature);
@@ -374,17 +366,14 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("fly", this.flyFeature, this.flyFeature);
       this.registerFeatureCommand("msg", this.msgFeature, this.msgFeature);
       this.registerFeatureCommand("r", this.msgFeature, this.msgFeature);
-      this.registerFeatureCommand("msglogs", this.msgFeature, null);
       this.registerFeatureCommand("ec", this.ecFeature, this.ecFeature);
       this.registerFeatureCommand("chunk", this.claimFeature, this.claimFeature);
-      this.registerFeatureCommand("chunkadmin", this.claimFeature, this.claimFeature);
 
       for (String commandName : List.of("invsee", "ecsee")) {
          this.registerFeatureCommand(commandName, this.inventoryFeature, this.inventoryFeature);
       }
 
       this.registerFeatureCommand("spawn", this.spawnFeature, this.spawnFeature);
-      this.registerFeatureCommand("setspawn", this.spawnFeature, this.spawnFeature);
       this.registerFeatureCommand("rtp", this.rtpFeature, this.rtpFeature);
       this.registerFeatureCommand("pvp", this.pvpFeature, this.pvpFeature);
       this.registerFeatureCommand("duel", this.duelFeature, this.duelFeature);
@@ -438,26 +427,6 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
             }
          }
       } catch (Throwable ignored) {
-      }
-   }
-
-   private void migrateLegacyDataFolder() {
-      Path oldFolder = this.getDataFolder().toPath().resolveSibling("GreenCraft-System");
-      Path newFolder = this.getDataFolder().toPath();
-      if (!Files.isDirectory(oldFolder) || Files.exists(newFolder)) return;
-      try (var paths = Files.walk(oldFolder)) {
-         paths.forEach(source -> {
-            try {
-               Path target = newFolder.resolve(oldFolder.relativize(source));
-               if (Files.isDirectory(source)) Files.createDirectories(target);
-               else Files.copy(source, target);
-            } catch (IOException exception) {
-               throw new java.io.UncheckedIOException(exception);
-            }
-         });
-         this.getLogger().info("Vorhandene GreenCraft-System-Daten wurden nach GreenAttack-System übernommen.");
-      } catch (IOException | java.io.UncheckedIOException exception) {
-         this.getLogger().log(java.util.logging.Level.SEVERE, "Alte Plugin-Daten konnten nicht vollständig übernommen werden.", exception);
       }
    }
 
@@ -614,8 +583,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          || current.isBlank()
          || current.equals("&8[&aGreenAttack&2-System&8] &r")
          || current.equals("&8[&aGreenAttack-System&8] &r")
-         || current.equals("&4OPSUCHT &8» &7")) {
-         this.getConfig().set("messages.prefix", "&2GreenAttack-Plugin &8» &7");
+         || current.equals("&2GreenAttack-Plugin &8» &7")) {
+         this.getConfig().set("messages.prefix", "&2GreenAttack-System &8» &7");
          this.saveConfig();
       }
    }
@@ -918,13 +887,13 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
    private void syncEnabledFeatures() {
       List<FeatureBinding> bindings = List.of(
-         new FeatureBinding(this.isignFeature, List.of("isign"), List.of("system.isign", "system.isign.admin", "system.isgn.admin")),
+         new FeatureBinding(this.isignFeature, List.of("isign"), List.of("system.isign", "system.isign.admin")),
          new FeatureBinding(this.newsFeature, List.of("news", "newsconfig"), List.of("system.news.view", "system.news.config")),
          new FeatureBinding(this.itemDatabaseFeature, List.of("db"), List.of("system.db.use", "system.db.add", "system.db.admin")),
          new FeatureBinding(this.customCommandsFeature, List.of("customcmd"), List.of("system.customcmd.admin")),
          new FeatureBinding(this.monitoringFeature, List.of("monitoring", "performance"), List.of("system.monitoring.use", "system.monitoring.admin")),
          new FeatureBinding(this.aktionshausFeature, List.of("aktionshaus", "order"), List.of("system.aktionshaus.use", "system.aktionshaus.admin")),
-         new FeatureBinding(this.kristallFeature, List.of("ka", "kristall", "kristalle"), List.of("system.kristall.admin", "kristallsystem.admin")),
+         new FeatureBinding(this.kristallFeature, List.of("kristall"), List.of("system.kristall.admin")),
          new FeatureBinding(this.rankFeature, List.of("rank"), List.of("system.rank", "system.rank.use")),
          new FeatureBinding(this.kitFeature, List.of("kit"), List.of("system.kit.admin")),
          new FeatureBinding(this.homeFeature, List.of("home", "sethome", "delhome", "renamehome", "homeadmin"), this.homePermissionsList()),
@@ -1355,7 +1324,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    }
 
    private void sendPrefixedMessage(CommandSender sender, String message) {
-      String prefix = this.getConfig().getString("messages.prefix", "&2GreenAttack-Plugin &8» &7");
+      String prefix = this.getConfig().getString("messages.prefix", "&2GreenAttack-System &8» &7");
       String raw = message == null ? "" : message;
       String output = raw.contains("{plugin_prefix}") ? raw.replace("{plugin_prefix}", prefix) : prefix + raw;
       if (sender instanceof Player player) {
@@ -1499,7 +1468,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       if (text == null) {
          return "";
       }
-      String resolved = text.replace("{plugin_prefix}", this.getConfig().getString("messages.prefix", "&2GreenAttack-Plugin &8» &7"));
+      String resolved = text.replace("{plugin_prefix}", this.getConfig().getString("messages.prefix", "&2GreenAttack-System &8» &7"));
       if (player != null
          && this.getConfig().getBoolean("placeholderapi.enabled", true)
          && this.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
@@ -1584,7 +1553,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
             event.allow(true);
             this.getLogger().info(() -> "Playerlimit-Bypass für " + playerName + " erlaubt (" + status.summary() + ").");
          } else {
-            String prefix = this.getConfig().getString("messages.prefix", "&2GreenAttack-Plugin &8» &7");
+            String prefix = this.getConfig().getString("messages.prefix", "&2GreenAttack-System &8» &7");
             String message = prefix
                + this.getConfig().getString("messages.overloaded", "&cDer Server ist derzeit stark ausgelastet. Bitte versuche es später erneut.");
             event.deny(LegacyComponentSerializer.legacyAmpersand().deserialize(message));

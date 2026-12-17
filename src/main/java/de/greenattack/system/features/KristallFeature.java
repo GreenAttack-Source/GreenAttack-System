@@ -22,7 +22,6 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
    private static final List<String> ACTIONS = List.of("give", "set", "take", "reset");
    private static final List<String> AMOUNT_SUGGESTIONS = List.of("1", "10", "64", "100", "1000", "1k", "10k", "1m");
    private static final List<String> SET_AMOUNT_SUGGESTIONS = List.of("0", "1", "10", "64", "100", "1000", "1k", "10k", "1m");
-   private static final String LEGACY_PERMISSION = "kristallsystem.admin";
    private final File balanceFile = this.featureFile("balances.yml");
    private YamlConfiguration balances = YamlConfiguration.loadConfiguration(this.balanceFile);
    private final Map<UUID, Long> balanceCache = new ConcurrentHashMap<>();
@@ -107,11 +106,6 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
 
    private void migrateLegacyBalances() {
       this.importBalances(new File(this.plugin.getDataFolder(), "kristall-balances.yml"), "alten GreenAttack-System-Datei");
-      File pluginFolder = this.plugin.getDataFolder().getParentFile();
-      if (pluginFolder != null) {
-         File legacyFile = new File(new File(pluginFolder, "KristallSystem"), "balances.yml");
-         this.importBalances(legacyFile, "alten KristallSystem-Plugin");
-      }
    }
 
    private void importBalances(File legacyFile, String sourceName) {
@@ -328,7 +322,7 @@ public final class KristallFeature extends FeatureModule implements CommandExecu
 
    private boolean hasAdminPermission(CommandSender sender) {
       String configured = this.config.getString("permissions.admin", "system.kristall.admin");
-      return this.hasFeaturePermission(sender, configured) || this.hasFeaturePermission(sender, "kristallsystem.admin");
+      return this.hasFeaturePermission(sender, configured);
    }
 
    private List<String> matching(List<String> candidates, String partial) {

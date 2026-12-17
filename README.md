@@ -203,7 +203,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/geldmeta [next\|set <Material> [Multiplikator] [Minuten]\|stop\|sync\|status\|reload]` (`/meta`) | `system.geldmeta.use`, `system.geldmeta.admin` | Zeigt die aktive Geld-Meta für `/markt` & `/sell` an oder rotiert, setzt, stoppt, synchronisiert, prüft den DB-/Webhook-Status bzw. lädt sie neu. |
 | `/ah [sell <Preis> \| mine \| claim \| search <Text> \| reload]` (`/aktionshaus`, `/auktionshaus`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet das Auktionshaus, stellt Items aus der Hand ein und verwaltet Angebote & Abholfach. |
 | `/order [create <Item\|hand> <Menge> <Stückpreis> \| mine \| claim \| search <Text>]` (`/orders`, `/bestellung`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet und erstellt Kaufgesuche (Orders) inkl. Lieferung aus Inventar & Shulkerkisten. |
-| `/ka`, `/kristall`, `/kristalle <give\|set\|take\|reset> <Spieler> [Menge]` | `system.kristall.admin` (Legacy: `kristallsystem.admin`) | Verwaltet Kristall-Guthaben. |
+| `/kristall` (`/ka`, `/kristalle`) `<give\|set\|take\|reset> <Spieler> [Menge]` | `system.kristall.admin` | Verwaltet Kristall-Guthaben. |
 | `/rank [reload]` (`/ränge`) | `system.rank.use`, `system.rank` | Öffnet den Kristall-Rangmarkt bzw. lädt dessen Konfiguration neu. |
 
 ### Teleport, Homes, Spawn & RTP
@@ -213,7 +213,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/tpa <Spieler>`, `/tpaaccept`, `/tpacancel` | `system.tpa` | Sendet, akzeptiert oder lehnt Teleport-Anfragen ab. |
 | `/tpaauto` & `/tpahere <Spieler>` (`/tpah`) | `system.tpa.auto`, `system.tpa.here` | Automatisches Annehmen umschalten bzw. Spieler zu sich anfragen. |
 | `/tpalookup` | `system.tpa.admin` | Zeigt die letzten TPA- und TP-Teleports an. |
-| `/tp <Spieler> [Ziel]` (`/gctp`) & `/tphere <Spieler>` (`/tph`) | `system.tp`, `system.tp.here` | Direktes Teleportieren zu oder von Spielern. |
+| `/tp <Spieler> [Ziel]` (`/gatp`) & `/tphere <Spieler>` (`/tph`) | `system.tp`, `system.tp.here` | Direktes Teleportieren zu oder von Spielern. |
 | `/home [Name]` (`/h`), `/sethome` (`/seth`), `/delhome` (`/delh`), `/renamehome` (`/rh`) | `system.home`, `system.home.set`, `system.home.1`..`system.home.100` | Persönliches Homesystem mit konfigurierbarem Limit. |
 | `/homeadmin [set\|remove] <Spieler> [Home]` | `system.home.admin` | Administrative Home-Verwaltung und Teleport zu fremden Homes. |
 | `/spawn [Spieler]` (`/espawn`), `/setspawn [Gruppe\|Spieler]` (`/esetspawn`) | `system.spawn`, `system.spawn.others`, `system.spawn.set`, `system.spawn.set.group`, `system.spawn.group.*`, `system.spawn.admin` | Teleportiert zum Standard-, Gruppen- oder Spieler-Spawn bzw. setzt Spawnpunkte. |

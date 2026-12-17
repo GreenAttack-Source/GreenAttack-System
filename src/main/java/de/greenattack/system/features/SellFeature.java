@@ -166,7 +166,7 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
 
             }
             if (changed && !this.save()) {
-               this.plugin.getLogger().warning("Neue Citybuild-Standardpreise konnten nicht in features/sell/config.yml übernommen werden.");
+               this.plugin.getLogger().warning("Neue GreenAttack-Standardpreise konnten nicht in features/sell/config.yml übernommen werden.");
             }
          }
       } catch (IOException exception) {

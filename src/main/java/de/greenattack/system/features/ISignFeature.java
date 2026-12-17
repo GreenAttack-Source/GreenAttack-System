@@ -95,8 +95,7 @@ public final class ISignFeature extends FeatureModule implements CommandExecutor
 
    private boolean hasAdminPermission(CommandSender sender) {
       String adminPermission = this.config.getString("permissions.admin", "system.isign.admin");
-      String legacyPermission = this.config.getString("permissions.legacy-admin", "system.isgn.admin");
-      return this.hasFeaturePermission(sender, adminPermission) || this.hasFeaturePermission(sender, legacyPermission);
+      return this.hasFeaturePermission(sender, adminPermission);
    }
 
    @Override

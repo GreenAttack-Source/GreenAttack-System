@@ -25,10 +25,8 @@ public final class OfflineTabCompleteBridge {
    public OfflineTabCompleteBridge(GreenAttackSystemPlugin plugin) {
       try {
          BooleanSupplier kristallEnabled = () -> plugin.getKristallFeature() != null && plugin.getKristallFeature().isEnabled();
-         List<String> kristallPerms = List.of("system.kristall.admin", "kristallsystem.admin");
-         this.wrap(plugin, "ka", 2, kristallEnabled, kristallPerms, KRISTALL_SUBCOMMANDS);
+         List<String> kristallPerms = List.of("system.kristall.admin");
          this.wrap(plugin, "kristall", 2, kristallEnabled, kristallPerms, KRISTALL_SUBCOMMANDS);
-         this.wrap(plugin, "kristalle", 2, kristallEnabled, kristallPerms, KRISTALL_SUBCOMMANDS);
 
          BooleanSupplier invEnabled = () -> plugin.getInventoryFeature() != null && plugin.getInventoryFeature().isEnabled();
          this.wrap(plugin, "invsee", 1, invEnabled, List.of("system.invsee"), null);

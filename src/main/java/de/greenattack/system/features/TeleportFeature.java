@@ -253,7 +253,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    private void createTeleportTables(Connection connection) throws SQLException {
       try (Statement statement = connection.createStatement()) {
          statement.executeUpdate(
-            "CREATE TABLE IF NOT EXISTS greenattack_network_players (player_uuid CHAR(36) NOT NULL PRIMARY KEY, player_name VARCHAR(32) NOT NULL, server_id VARCHAR(64) NOT NULL, is_online BOOLEAN NOT NULL, last_seen BIGINT NOT NULL, INDEX idx_gc_network_name (player_name), INDEX idx_gc_network_online (is_online,last_seen)) ENGINE=InnoDB"
+            "CREATE TABLE IF NOT EXISTS greenattack_network_players (player_uuid CHAR(36) NOT NULL PRIMARY KEY, player_name VARCHAR(32) NOT NULL, server_id VARCHAR(64) NOT NULL, is_online BOOLEAN NOT NULL, last_seen BIGINT NOT NULL, INDEX idx_ga_network_name (player_name), INDEX idx_ga_network_online (is_online,last_seen)) ENGINE=InnoDB"
          );
          statement.executeUpdate(
             "CREATE TABLE IF NOT EXISTS greenattack_tpa_requests (receiver_uuid CHAR(36) NOT NULL PRIMARY KEY, requester_uuid CHAR(36) NOT NULL, requester_name VARCHAR(32) NOT NULL, receiver_name VARCHAR(32) NOT NULL, requester_server VARCHAR(64) NOT NULL, here BOOLEAN NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL) ENGINE=InnoDB"
@@ -262,7 +262,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             "CREATE TABLE IF NOT EXISTS greenattack_tpa_auto (player_uuid CHAR(36) NOT NULL PRIMARY KEY, enabled BOOLEAN NOT NULL) ENGINE=InnoDB"
          );
          statement.executeUpdate(
-            "CREATE TABLE IF NOT EXISTS greenattack_teleport_history (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, event_time BIGINT NOT NULL, player_name VARCHAR(32) NOT NULL, by_name VARCHAR(32) NOT NULL, target_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, INDEX idx_gc_tp_history_time (event_time)) ENGINE=InnoDB"
+            "CREATE TABLE IF NOT EXISTS greenattack_teleport_history (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, event_time BIGINT NOT NULL, player_name VARCHAR(32) NOT NULL, by_name VARCHAR(32) NOT NULL, target_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, INDEX idx_ga_tp_history_time (event_time)) ENGINE=InnoDB"
          );
          statement.executeUpdate(
             "CREATE TABLE IF NOT EXISTS greenattack_tp_transfers (token CHAR(36) NOT NULL PRIMARY KEY, mover_uuid CHAR(36) NOT NULL, destination_uuid CHAR(36) NOT NULL, destination_server VARCHAR(64) NOT NULL DEFAULT '', actor_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, expires_at BIGINT NOT NULL) ENGINE=InnoDB"
@@ -405,7 +405,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             case "tpalookup" -> this.lookup(sender, args);
             case "tpahere" -> this.requestTeleport(sender, args, true);
             case "tphere" -> this.teleportHere(sender, args);
-            case "tp", "gctp" -> this.teleport(sender, args);
+            case "tp", "gatp" -> this.teleport(sender, args);
             default -> false;
          };
       } catch (TeleportFeature.TeleportStorageException exception) {
@@ -1814,7 +1814,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       int playerArgument = switch (commandName) {
          case "tpahere" -> 1;
          case "tphere" -> 1;
-         case "tp", "gctp" -> args.length <= 2 ? args.length : -1;
+         case "tp", "gatp" -> args.length <= 2 ? args.length : -1;
          default -> -1;
       };
       if (args.length == playerArgument && playerArgument >= 1) {

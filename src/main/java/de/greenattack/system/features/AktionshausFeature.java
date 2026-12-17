@@ -31,7 +31,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 /**
  * Auktionshaus (/ah, /aktionshaus, /auktionshaus) und Orders (/order, /orders, /bestellung),
- * übernommen aus dem GreenAttack-Aushilfe-Modul und direkt an die GreenAttack-System-Economy angebunden.
+ * GreenAttack-System Auktionshaus- und Order-Modul, direkt an die GreenAttack-System-Economy angebunden.
  */
 public final class AktionshausFeature extends FeatureModule implements CommandExecutor, TabCompleter, Listener {
    private final AhStore store;

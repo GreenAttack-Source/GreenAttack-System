@@ -251,7 +251,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.config.getString("database.name", ""),
          this.config.getString("database.user", ""),
          this.config.getString("database.password", ""),
-         this.config.getString("database.table-prefix", "gc_"));
+         this.config.getString("database.table-prefix", "ga_"));
       this.bracketColor = color(this.config.getString("bracket-color", "&7"));
 
       int ownerWeight = Math.max(10, this.config.getInt("owner-weight", 1000));

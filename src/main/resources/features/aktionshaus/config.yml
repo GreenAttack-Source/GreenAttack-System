@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# GreenAttack Auktionshaus & Orders (übernommen aus GreenAttack-Aushilfe)
+# GreenAttack-System Auktionshaus & Orders
 # Befehle: /ah (/aktionshaus, /auktionshaus) und /order (/orders, /bestellung)
 # Daten werden atomar in features/aktionshaus/markt-daten.yml gespeichert.
 # ---------------------------------------------------------------------------

@@ -220,11 +220,11 @@ public final class MsgFeature extends FeatureModule implements CommandExecutor, 
          try (Connection connection = this.openConnection(settings); Statement statement = connection.createStatement()) {
             statement.executeUpdate(
                "CREATE TABLE IF NOT EXISTS `" + settings.tableName()
-                  + "` (`message_id` BIGINT NOT NULL AUTO_INCREMENT, `sender_uuid` CHAR(36) NOT NULL, `sender_name` VARCHAR(32) NOT NULL, `recipient_uuid` CHAR(36) NOT NULL, `recipient_name` VARCHAR(32) NOT NULL, `message_text` TEXT NOT NULL, `server_id` VARCHAR(64) NOT NULL, `sent_at_ms` BIGINT NOT NULL, PRIMARY KEY (`message_id`), INDEX `idx_gc_msg_sent` (`sent_at_ms`), INDEX `idx_gc_msg_sender` (`sender_uuid`), INDEX `idx_gc_msg_recipient` (`recipient_uuid`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+                  + "` (`message_id` BIGINT NOT NULL AUTO_INCREMENT, `sender_uuid` CHAR(36) NOT NULL, `sender_name` VARCHAR(32) NOT NULL, `recipient_uuid` CHAR(36) NOT NULL, `recipient_name` VARCHAR(32) NOT NULL, `message_text` TEXT NOT NULL, `server_id` VARCHAR(64) NOT NULL, `sent_at_ms` BIGINT NOT NULL, PRIMARY KEY (`message_id`), INDEX `idx_ga_msg_sent` (`sent_at_ms`), INDEX `idx_ga_msg_sender` (`sender_uuid`), INDEX `idx_ga_msg_recipient` (`recipient_uuid`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
             );
             statement.executeUpdate(
                "CREATE TABLE IF NOT EXISTS `" + this.queueTable(settings)
-                  + "` (`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, `sender_uuid` CHAR(36) NOT NULL, `sender_name` VARCHAR(32) NOT NULL, `recipient_uuid` CHAR(36) NOT NULL, `recipient_name` VARCHAR(32) NOT NULL, `message_text` VARCHAR(256) NOT NULL, `expires_at` BIGINT NOT NULL, INDEX `idx_gc_msgq_rec` (`recipient_uuid`, `expires_at`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+                  + "` (`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, `sender_uuid` CHAR(36) NOT NULL, `sender_name` VARCHAR(32) NOT NULL, `recipient_uuid` CHAR(36) NOT NULL, `recipient_name` VARCHAR(32) NOT NULL, `message_text` VARCHAR(256) NOT NULL, `expires_at` BIGINT NOT NULL, INDEX `idx_ga_msgq_rec` (`recipient_uuid`, `expires_at`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
             );
          }
          this.mysqlReady = true;

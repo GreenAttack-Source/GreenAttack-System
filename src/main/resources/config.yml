@@ -84,7 +84,7 @@ end: true
 # messages.prefix ist der zentrale globale Plugin-Prefix ({plugin_prefix}) für alle Features.
 # ============================================================
 messages:
-  prefix: "&2GreenAttack-Plugin &8» &7"
+  prefix: "&2GreenAttack-System &8» &7"
   reload-success: "&aKonfiguration wurde neu geladen."
   slots-updated: "&aSpielerlimit dieses Servers auf &e%slots% &agesetzt."
   overloaded: "&cDer Server ist derzeit stark ausgelastet. Bitte versuche es später erneut."

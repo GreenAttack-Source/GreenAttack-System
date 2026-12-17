@@ -16,7 +16,7 @@ import org.bukkit.inventory.ItemStack;
 public final class AhMsg {
    private static final MiniMessage MM = MiniMessage.miniMessage();
    private static final LegacyComponentSerializer LEGACY_AMP = LegacyComponentSerializer.legacyAmpersand();
-   private static final String DEFAULT_PREFIX = "&2GreenAttack-Plugin &8» &7";
+   private static final String DEFAULT_PREFIX = "&2GreenAttack-System &8» &7";
 
    private AhMsg() {
    }

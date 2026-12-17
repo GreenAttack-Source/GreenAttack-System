@@ -14,7 +14,7 @@ database:
   name: greenattack
   user: ""
   password: ""
-  table-prefix: gc_
+  table-prefix: ga_
   jdbc-url: ""         # optional, ersetzt host/port/name komplett
 
 # ---------------------------------------------------------------------------

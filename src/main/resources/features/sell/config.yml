@@ -85,7 +85,7 @@ prices:
   AMETHYST_BLOCK: 1.8
   BUDDING_AMETHYST: 0.0
 
-  # Citybuild-Baumaterialien
+  # Baumaterialien
   STONE: 0.03
   COBBLESTONE: 0.03
   DEEPSLATE: 0.04

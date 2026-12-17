@@ -18,7 +18,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 
 public abstract class FeatureModule {
-   public static final String DEFAULT_PREFIX = "&2GreenAttack-Plugin &8» &7";
+   public static final String DEFAULT_PREFIX = "&2GreenAttack-System &8» &7";
    protected final GreenAttackSystemPlugin plugin;
    private final String featureName;
    private final String resourcePath;

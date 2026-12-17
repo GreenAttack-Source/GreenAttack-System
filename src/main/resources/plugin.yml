@@ -53,7 +53,7 @@ commands:
     usage: /tphere <Spieler>
   tp:
     description: Teleportiert dich zu einem Spieler oder einen Spieler zu einem anderen.
-    aliases: [gctp]
+    aliases: [gatp]
     usage: /tp <Spieler> [Zielspieler]
   db:
     description: Öffnet die Item-Datenbank.
@@ -161,15 +161,10 @@ commands:
     description: Öffnet die Orders (Kaufgesuche) und verwaltet Bestellungen.
     aliases: [orders, bestellung]
     usage: /order [create <Item|hand> <Menge> <Stückpreis>|mine|claim|search <Text>|help]
-  ka:
-    description: Verwaltet Kristallkonten.
-    usage: /ka <give|set|take> <Spieler> <Anzahl|1k|1m> | /ka reset <Spieler>
   kristall:
     description: Verwaltet Kristallkonten.
+    aliases: [ka, kristalle]
     usage: /kristall <give|set|take> <Spieler> <Anzahl|1k|1m> | /kristall reset <Spieler>
-  kristalle:
-    description: Verwaltet Kristallkonten.
-    usage: /kristalle <give|set|take> <Spieler> <Anzahl|1k|1m> | /kristalle reset <Spieler>
   home:
     description: Listet Homes auf oder teleportiert zu einem Home.
     usage: /home [name]
@@ -271,7 +266,6 @@ permissions:
       system.spawn.admin: true
       system.aktionshaus.admin: true
       system.kristall.admin: true
-      kristallsystem.admin: true
       system.home.admin: true
       system.playtime.admin: true
       system.kit.admin: true
@@ -652,9 +646,6 @@ permissions:
   system.kristall.admin:
     description: Allows administering player Kristall balances.
     default: op
-  kristallsystem.admin:
-    description: Legacy permission for the former KristallSystem plugin.
-    default: op
   system.playerlimitbreak:
     description: Allows joining a full server while resource usage is below the configured limits.
     default: false
@@ -672,9 +663,6 @@ permissions:
     default: op
     children:
       system.isign: true
-  system.isgn.admin:
-    description: Legacy spelling retained for existing permissions.
-    default: op
   system.news.view:
     description: Allows viewing news.
     default: op

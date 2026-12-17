@@ -574,7 +574,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
          this.config.getString("database.name", ""),
          this.config.getString("database.user", ""),
          this.config.getString("database.password", ""),
-         this.config.getString("database.table-prefix", "gc_"));
+         this.config.getString("database.table-prefix", "ga_"));
       String signature = db == null ? "file" : db.signature();
       synchronized (this.storageLock) {
          if (this.storage == null || !signature.equals(this.storageSignature)) {
@@ -936,7 +936,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
          boolean mariadb = type != null && type.trim().equalsIgnoreCase("mariadb");
          String cleanPrefix = prefix == null ? "" : prefix.trim();
          if (!cleanPrefix.matches("[A-Za-z0-9_]{0,32}")) {
-            cleanPrefix = "gc_";
+            cleanPrefix = "ga_";
          }
 
          String url = jdbcUrl == null ? "" : jdbcUrl.trim();

@@ -112,7 +112,7 @@ interface ClanStorage {
          boolean mariadb = type != null && type.trim().equalsIgnoreCase("mariadb");
          String cleanPrefix = prefix == null ? "" : prefix.trim();
          if (!cleanPrefix.matches("[A-Za-z0-9_]{0,32}")) {
-            cleanPrefix = "gc_";
+            cleanPrefix = "ga_";
          }
 
          String url = jdbcUrl == null ? "" : jdbcUrl.trim();
