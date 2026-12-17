@@ -200,7 +200,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/eco <give\|take\|set\|reset\|balance> <Spieler> [Betrag]` | `system.eco` | Administrative Guthaben-Verwaltung. |
 | `/sell` | `system.sell` | Öffnet das Item-Verkaufsmenü. |
 | `/market [reload\|reset [Kategorie]]` (`/markt`) | `system.market.use`, `system.market.admin` | Öffnet den dynamischen Kategorien-Markt oder verwaltet dessen Lagerbestand. |
-| `/geldmeta [next\|set <Material> [Multiplikator] [Minuten]\|stop\|status\|reload]` (`/meta`) | `system.geldmeta.use`, `system.geldmeta.admin` | Zeigt die aktive Geld-Meta für `/markt` & `/sell` an oder rotiert, setzt, stoppt, prüft den DB-/Webhook-Status bzw. lädt sie neu. |
+| `/geldmeta [next\|set <Material> [Multiplikator] [Minuten]\|stop\|sync\|status\|reload]` (`/meta`) | `system.geldmeta.use`, `system.geldmeta.admin` | Zeigt die aktive Geld-Meta für `/markt` & `/sell` an oder rotiert, setzt, stoppt, synchronisiert, prüft den DB-/Webhook-Status bzw. lädt sie neu. |
 | `/ah [sell <Preis> \| mine \| claim \| search <Text> \| reload]` (`/aktionshaus`, `/auktionshaus`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet das Auktionshaus, stellt Items aus der Hand ein und verwaltet Angebote & Abholfach. |
 | `/order [create <Item\|hand> <Menge> <Stückpreis> \| mine \| claim \| search <Text>]` (`/orders`, `/bestellung`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet und erstellt Kaufgesuche (Orders) inkl. Lieferung aus Inventar & Shulkerkisten. |
 | `/ka`, `/kristall`, `/kristalle <give\|set\|take\|reset> <Spieler> [Menge]` | `system.kristall.admin` (Legacy: `kristallsystem.admin`) | Verwaltet Kristall-Guthaben. |

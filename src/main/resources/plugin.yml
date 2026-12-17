@@ -240,7 +240,7 @@ commands:
   geldmeta:
     description: Zeigt oder verwaltet die aktuelle Geld-Meta für /markt und /sell.
     aliases: [meta]
-    usage: /geldmeta [next|set <Material> [Multiplikator] [Minuten]|stop|status|reload]
+    usage: /geldmeta [next|set <Material> [Multiplikator] [Minuten]|stop|sync|status|reload]
 permissions:
   system.admin:
     description: Administrative Vollberechtigung für alle GreenAttack-System-Funktionen.

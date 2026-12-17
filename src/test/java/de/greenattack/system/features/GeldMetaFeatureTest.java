@@ -304,6 +304,19 @@ class GeldMetaFeatureTest {
         assertFalse(stoppedNoCd.getAsJsonArray("embeds").get(0).getAsJsonObject().has("fields"));
     }
 
+    @Test
+    void proxySyncForwardPayloadEncodesBungeeCordAllSubchannelAndVersion() throws Exception {
+        byte[] payload = GeldMetaFeature.buildProxySyncForwardPayload(42L);
+        assertTrue(payload.length > 0);
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(payload))) {
+            assertEquals("Forward", in.readUTF());
+            assertEquals("ALL", in.readUTF());
+            assertEquals(GeldMetaFeature.PROXY_SUBCHANNEL, in.readUTF());
+            assertEquals(8, in.readShort());
+            assertEquals(42L, in.readLong());
+        }
+    }
+
     private static boolean containsTranslatableKey(Component component, String expectedKey) {
         if (component instanceof TranslatableComponent tc && expectedKey.equals(tc.key())) {
             return true;

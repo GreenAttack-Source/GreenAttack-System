@@ -529,6 +529,18 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
       Bukkit.getScheduler().runTask(this.plugin, () -> this.refreshSellView(player, topInventory));
    }
 
+   public void refreshOpenMenus() {
+      if (!this.isEnabled()) {
+         return;
+      }
+      for (Player player : Bukkit.getOnlinePlayers()) {
+         Inventory top = player.getOpenInventory().getTopInventory();
+         if (top.getHolder() instanceof SellFeature.SellMenuHolder) {
+            this.refreshSellView(player, top);
+         }
+      }
+   }
+
    private void refreshSellView(Player player, Inventory topInventory) {
       if (!player.isOnline() || !(player.getOpenInventory().getTopInventory().getHolder() instanceof SellFeature.SellMenuHolder)) {
          return;

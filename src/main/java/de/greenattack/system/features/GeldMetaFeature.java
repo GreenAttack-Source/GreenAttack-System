@@ -7,6 +7,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import de.greenattack.system.GreenAttackSystemPlugin;
 import de.greenattack.system.economy.EconomyService;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -58,16 +62,18 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.plugin.messaging.PluginMessageListener;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
  * Zeitlich begrenztes Geld-Meta-System für /markt und /sell mit konfigurierbarer Rotation,
- * Arbitrage-Schutz und asynchroner Discord-Webhook-Embed-Anbindung.
+ * Arbitrage-Schutz, Multi-Server-DB-Sync (inkl. Proxy-Sofort-Ping) und Discord-Webhook-Embed.
  */
-public final class GeldMetaFeature extends FeatureModule implements CommandExecutor, TabCompleter {
+public final class GeldMetaFeature extends FeatureModule implements CommandExecutor, TabCompleter, PluginMessageListener {
 
     public static final String DEFAULT_USE_PERMISSION = "system.geldmeta.use";
     public static final String DEFAULT_ADMIN_PERMISSION = "system.geldmeta.admin";
+    public static final String PROXY_SUBCHANNEL = "GreenAttackGeldMeta";
 
     private static final Gson GSON = new Gson();
     private static final Random RANDOM = new Random();
@@ -84,6 +90,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         return t;
     });
     private final AtomicBoolean dbSyncInProgress = new AtomicBoolean(false);
+    private final AtomicBoolean dbSyncQueued = new AtomicBoolean(false);
 
     private volatile String serverId = "";
     private volatile ActiveMeta activeMeta;
@@ -95,9 +102,12 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     private volatile BukkitTask dbPollTask;
 
     private volatile MetaSyncStore dbStore;
+    private volatile DbSettings currentDbSettings;
     private volatile boolean dbEnabled;
     private volatile boolean dbConnected;
     private volatile String dbLastError = "";
+    private volatile String dbLastUpdatedBy = "";
+    private volatile long dbClockOffsetMillis;
     private volatile long appliedDbVersion = -1L;
     private volatile boolean initialDbLoaded;
     private volatile boolean webhookOwner;
@@ -159,8 +169,21 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             boolean paused,
             List<Material> recent,
             String discordMessageId,
-            String updatedBy
-    ) {}
+            String updatedBy,
+            long dbNowMillis
+    ) {
+        public SyncedState(
+                long version,
+                ActiveMeta activeMeta,
+                long cooldownUntilMillis,
+                boolean paused,
+                List<Material> recent,
+                String discordMessageId,
+                String updatedBy
+        ) {
+            this(version, activeMeta, cooldownUntilMillis, paused, recent, discordMessageId, updatedBy, 0L);
+        }
+    }
 
     public record WebhookLockDecision(
             boolean granted,
@@ -201,6 +224,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         this.loadState();
         this.ensureServerId();
         this.configureDatabase();
+        this.plugin.getServer().getMessenger().registerIncomingPluginChannel(this.plugin, "BungeeCord", this);
         this.startScheduler();
     }
 
@@ -228,6 +252,9 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
     public void shutdownFeature() {
         this.stopScheduler();
+        try {
+            this.plugin.getServer().getMessenger().unregisterIncomingPluginChannel(this.plugin, "BungeeCord", this);
+        } catch (Throwable ignored) {}
         MetaSyncStore currentStore = this.dbStore;
         if (currentStore != null) {
             try {
@@ -273,9 +300,12 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
     private void configureDatabase() {
         DbSettings settings = parseDbSettings(this.config);
+        this.currentDbSettings = settings;
         this.dbEnabled = settings.enabled();
         this.dbConnected = false;
         this.dbLastError = "";
+        this.dbLastUpdatedBy = "";
+        this.dbClockOffsetMillis = 0L;
         this.initialDbLoaded = false;
         this.appliedDbVersion = -1L;
         this.webhookOwner = false;
@@ -295,16 +325,22 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         }
         this.dbStore = new JdbcMetaSyncStore(settings);
         this.plugin.getLogger().info("[GeldMeta] Datenbank-Sync aktiviert (" + settings.displayTarget()
+                + ", Tabelle: " + settings.tablePrefix() + "geldmeta_state"
                 + ", Server-Label: " + this.resolveServerLabel() + ", Intervall: " + settings.pollIntervalSeconds() + "s).");
+    }
+
+    private long currentSyncedNowMillis() {
+        long local = System.currentTimeMillis();
+        return (this.dbEnabled && this.dbConnected) ? (local + this.dbClockOffsetMillis) : local;
     }
 
     private void startScheduler() {
         this.stopScheduler();
         if (!this.isEnabled()) return;
         if (this.dbEnabled && this.dbStore != null) {
-            int pollSec = Math.max(2, Math.min(300, this.config.getInt("database.poll-interval-seconds", 5)));
+            int pollSec = Math.max(1, Math.min(300, this.config.getInt("database.poll-interval-seconds", 1)));
             long periodTicks = pollSec * 20L;
-            this.dbPollTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::triggerDatabaseSyncTick, 40L, periodTicks);
+            this.dbPollTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::triggerDatabaseSyncTick, 20L, periodTicks);
         } else {
             // Lokaler Modus ohne DB: verzögerter Start (40 Ticks), damit MarketFeature & Economy vollständig bereit sind
             this.rotationTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickRotationLocal, 40L, 20L);
@@ -360,7 +396,12 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         if (!this.isEnabled() || !this.dbEnabled) return;
         MetaSyncStore store = this.dbStore;
         if (store == null) return;
-        if (!this.dbSyncInProgress.compareAndSet(false, true)) return;
+        if (!this.dbSyncInProgress.compareAndSet(false, true)) {
+            // Merken, damit ein eingehender Proxy-Ping während eines laufenden Polls niemals verloren geht
+            this.dbSyncQueued.set(true);
+            return;
+        }
+        this.dbSyncQueued.set(false);
 
         // Pool-Kandidaten vorab auf dem Main-Thread sammeln, damit der DB-Thread niemals Bukkit-APIs blockiert
         final List<PoolEntry> poolSnapshot = this.buildPool();
@@ -384,6 +425,9 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 );
             } finally {
                 this.dbSyncInProgress.set(false);
+                if (this.dbSyncQueued.compareAndSet(true, false) && this.plugin.isEnabled()) {
+                    Bukkit.getScheduler().runTask(this.plugin, this::triggerDatabaseSyncTick);
+                }
             }
         });
     }
@@ -403,9 +447,19 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             String label,
             long leaseTtlMs
     ) {
-        long now = System.currentTimeMillis();
         try {
-            // 1. Webhook-Single-Owner-Lock prüfen / aktualisieren / freigeben
+            // 1. Gemeinsamen Meta-Zustand + zentrale DB-Uhrzeit laden
+            SyncedState remote = store.loadState();
+            this.dbConnected = true;
+            this.dbLastError = "";
+            this.dbLastUpdatedBy = remote.updatedBy() == null ? "" : remote.updatedBy();
+            long localNow = System.currentTimeMillis();
+            if (remote.dbNowMillis() > 0L) {
+                this.dbClockOffsetMillis = remote.dbNowMillis() - localNow;
+            }
+            long now = remote.dbNowMillis() > 0L ? remote.dbNowMillis() : localNow;
+
+            // 2. Webhook-Single-Owner-Lock prüfen / aktualisieren / freigeben (mit zentraler DB-Zeit)
             WebhookLockDecision lockDecision = null;
             if (wantsWebhook) {
                 lockDecision = store.tryAcquireOrRenewWebhookLock(this.serverId, label, webhookHash, now, leaseTtlMs);
@@ -433,15 +487,13 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 this.lastLoggedConflictOwner = "";
             }
 
-            // 2. Gemeinsamen Meta-Zustand laden
-            SyncedState remote = store.loadState();
-            this.dbConnected = true;
-            this.dbLastError = "";
-
             boolean wasInitial = !this.initialDbLoaded;
-            boolean remoteChanged = remote.version() > this.appliedDbVersion;
+            boolean stateDiffers = !Objects.equals(remote.activeMeta(), this.activeMeta)
+                    || remote.paused() != this.paused
+                    || remote.cooldownUntilMillis() != this.cooldownUntilMillis;
+            boolean remoteChanged = remote.version() != this.appliedDbVersion || stateDiffers;
             if (remoteChanged || wasInitial) {
-                this.applyRemoteStateLocally(remote, !wasInitial);
+                this.applyRemoteStateLocally(remote, !wasInitial && remote.version() != this.appliedDbVersion, now);
             }
 
             // 3. Abgelaufene Meta -> ggf. atomar in Cooldown wechseln ODER nächste Meta ziehen
@@ -452,18 +504,19 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                     long cdEnd = computeCooldownEndMillis(remoteActive.endsAtMillis(), cooldownMinutes);
                     if (isInCooldown(cdEnd, now)) {
                         SyncedState cdCandidate = new SyncedState(
-                                remote.version() + 1L, null, cdEnd, false, remote.recent(), remote.discordMessageId(), label
+                                remote.version() + 1L, null, cdEnd, false, remote.recent(), remote.discordMessageId(), label, now
                         );
                         if (store.tryCompareAndSetState(remote.version(), cdCandidate)) {
                             remote = cdCandidate;
                             final ActiveMeta endedMeta = remoteActive;
-                            this.applyRemoteStateLocally(remote, false);
+                            this.applyRemoteStateLocally(remote, false, now);
+                            this.sendProxySyncPingFromAsync(remote.version());
                             if (this.plugin.isEnabled()) {
                                 Bukkit.getScheduler().runTask(this.plugin, () -> this.broadcastMetaEnded(endedMeta, cdEnd));
                             }
                         } else {
                             remote = store.loadState();
-                            this.applyRemoteStateLocally(remote, true);
+                            this.applyRemoteStateLocally(remote, true, remote.dbNowMillis() > 0L ? remote.dbNowMillis() : now);
                         }
                     }
                 }
@@ -481,13 +534,14 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                         long endsAt = now + durationMinutes * 60_000L;
                         ActiveMeta nextMeta = new ActiveMeta(chosen.material(), chosen.displayName(), mult, now, endsAt);
                         List<Material> updatedRecent = appendRecentCopy(remote.recent(), chosen.material(), Math.max(10, avoidRepeat + 2));
-                        SyncedState candidate = new SyncedState(remote.version() + 1L, nextMeta, 0L, false, updatedRecent, remote.discordMessageId(), label);
+                        SyncedState candidate = new SyncedState(remote.version() + 1L, nextMeta, 0L, false, updatedRecent, remote.discordMessageId(), label, now);
                         if (store.tryCompareAndSetState(remote.version(), candidate)) {
                             remote = candidate;
-                            this.applyRemoteStateLocally(remote, true);
+                            this.applyRemoteStateLocally(remote, true, now);
+                            this.sendProxySyncPingFromAsync(remote.version());
                         } else {
                             remote = store.loadState();
-                            this.applyRemoteStateLocally(remote, true);
+                            this.applyRemoteStateLocally(remote, true, remote.dbNowMillis() > 0L ? remote.dbNowMillis() : now);
                         }
                     }
                 }
@@ -498,9 +552,10 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 long lastSent = lockDecision != null ? lockDecision.lastSentVersion() : 0L;
                 if (remote.version() > lastSent && store.tryClaimWebhookDelivery(this.serverId, remote.version())) {
                     final SyncedState toNotify = remote;
+                    final long notifyNow = now;
                     if (this.plugin.isEnabled()) {
                         Bukkit.getScheduler().runTask(this.plugin, () -> {
-                            if (toNotify.paused() || toNotify.activeMeta() == null || !toNotify.activeMeta().isActiveAt(System.currentTimeMillis())) {
+                            if (toNotify.paused() || toNotify.activeMeta() == null || !toNotify.activeMeta().isActiveAt(notifyNow)) {
                                 this.sendDiscordStoppedAsync(toNotify.cooldownUntilMillis());
                             } else {
                                 this.sendDiscordMetaAsync(toNotify.activeMeta());
@@ -519,12 +574,15 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         }
     }
 
-    private void applyRemoteStateLocally(SyncedState remote, boolean broadcastIfActive) {
+    private void applyRemoteStateLocally(SyncedState remote, boolean broadcastIfActive, long nowMillis) {
         ActiveMeta previousActive = this.activeMeta;
         this.initialDbLoaded = true;
         this.appliedDbVersion = remote.version();
         this.paused = remote.paused();
         this.cooldownUntilMillis = remote.cooldownUntilMillis();
+        if (remote.updatedBy() != null) {
+            this.dbLastUpdatedBy = remote.updatedBy();
+        }
         if (remote.discordMessageId() != null && !remote.discordMessageId().isBlank()) {
             this.discordMessageId = remote.discordMessageId();
         }
@@ -534,23 +592,88 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 this.recentHistory.addAll(remote.recent());
             }
         }
-        long now = System.currentTimeMillis();
         ActiveMeta meta = remote.activeMeta();
-        if (meta != null && meta.isActiveAt(now) && !remote.paused()) {
+        if (meta != null && meta.isActiveAt(nowMillis) && !remote.paused()) {
             this.activeMeta = meta;
             if (broadcastIfActive && this.plugin.isEnabled()) {
                 Bukkit.getScheduler().runTask(this.plugin, () -> this.broadcastMetaStart(meta));
             }
         } else {
             this.activeMeta = null;
-            if (broadcastIfActive && previousActive != null && isInCooldown(remote.cooldownUntilMillis(), now) && this.plugin.isEnabled()) {
+            if (broadcastIfActive && previousActive != null && isInCooldown(remote.cooldownUntilMillis(), nowMillis) && this.plugin.isEnabled()) {
                 long cdEnd = remote.cooldownUntilMillis();
                 Bukkit.getScheduler().runTask(this.plugin, () -> this.broadcastMetaEnded(previousActive, cdEnd));
             }
         }
         if (this.plugin.isEnabled()) {
-            Bukkit.getScheduler().runTask(this.plugin, this::saveState);
+            Bukkit.getScheduler().runTask(this.plugin, () -> {
+                this.saveState();
+                this.refreshOpenMarketAndSellMenus();
+            });
         }
+    }
+
+    private void refreshOpenMarketAndSellMenus() {
+        MarketFeature market = this.plugin.getMarketFeature();
+        if (market != null && market.isEnabled()) {
+            market.refreshOpenMenus();
+        }
+        SellFeature sell = this.plugin.getSellFeature();
+        if (sell != null && sell.isEnabled()) {
+            sell.refreshOpenMenus();
+        }
+    }
+
+    public static byte[] buildProxySyncForwardPayload(long version) {
+        try {
+            ByteArrayOutputStream innerBytes = new ByteArrayOutputStream();
+            try (DataOutputStream inner = new DataOutputStream(innerBytes)) {
+                inner.writeLong(version);
+            }
+            byte[] data = innerBytes.toByteArray();
+            ByteArrayOutputStream outerBytes = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(outerBytes)) {
+                out.writeUTF("Forward");
+                out.writeUTF("ALL");
+                out.writeUTF(PROXY_SUBCHANNEL);
+                out.writeShort(data.length);
+                out.write(data);
+            }
+            return outerBytes.toByteArray();
+        } catch (IOException ex) {
+            return new byte[0];
+        }
+    }
+
+    private void sendProxySyncPingFromAsync(long version) {
+        if (!this.plugin.isEnabled()) return;
+        byte[] payload = buildProxySyncForwardPayload(version);
+        if (payload.length == 0) return;
+        Bukkit.getScheduler().runTask(this.plugin, () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                player.sendPluginMessage(this.plugin, "BungeeCord", payload);
+                break;
+            }
+        });
+    }
+
+    @Override
+    public void onPluginMessageReceived(String channel, Player player, byte[] message) {
+        if (!"BungeeCord".equals(channel) || message == null || message.length == 0) return;
+        if (!this.isEnabled() || !this.dbEnabled) return;
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(message))) {
+            String subChannel = in.readUTF();
+            if (!PROXY_SUBCHANNEL.equals(subChannel)) return;
+            short len = in.readShort();
+            if (len >= 8) {
+                long remoteVersion = in.readLong();
+                if (remoteVersion != this.appliedDbVersion) {
+                    this.triggerDatabaseSyncTick();
+                }
+            } else {
+                this.triggerDatabaseSyncTick();
+            }
+        } catch (IOException ignored) {}
     }
 
     private static List<Material> appendRecentCopy(List<Material> current, Material next, int maxKeep) {
@@ -569,7 +692,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     public ActiveMeta getActiveMeta() {
         if (!this.isEnabled()) return null;
         ActiveMeta current = this.activeMeta;
-        if (current == null || !current.isActiveAt(System.currentTimeMillis())) {
+        if (current == null || !current.isActiveAt(this.currentSyncedNowMillis())) {
             return null;
         }
         return current;
@@ -636,12 +759,12 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     }
 
     public ItemStack buildMarketHubIcon(String normalPriceFormatted, String metaPriceFormatted) {
+        long now = this.currentSyncedNowMillis();
         ActiveMeta meta = this.getActiveMeta();
         if (meta == null) {
             ItemStack item = new ItemStack(Material.CLOCK);
             ItemMeta im = item.getItemMeta();
             if (im != null) {
-                long now = System.currentTimeMillis();
                 if (isInCooldown(this.cooldownUntilMillis, now)) {
                     long remSec = Math.max(0L, (this.cooldownUntilMillis - now + 999L) / 1000L);
                     im.displayName(renderGuiLoreWithMaterial("&e&l⏳ Geld-Meta Cooldown", null));
@@ -664,7 +787,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             List<Component> lore = new ArrayList<>();
             lore.add(renderGuiLoreWithMaterial("&7Bonus: &a&l" + meta.formattedMultiplier() + "x &8(&a+" + meta.bonusPercent() + "%&8)", meta.material()));
             lore.add(renderGuiLoreWithMaterial("&7Verkaufspreis: &8&m" + normalPriceFormatted + "&r &8» &a&l" + metaPriceFormatted, meta.material()));
-            lore.add(renderGuiLoreWithMaterial("&7Verbleibend: &f" + formatDuration(meta.remainingSeconds(System.currentTimeMillis())), meta.material()));
+            lore.add(renderGuiLoreWithMaterial("&7Verbleibend: &f" + formatDuration(meta.remainingSeconds(now)), meta.material()));
             lore.add(Component.empty());
             lore.add(renderGuiLoreWithMaterial("&7Gilt in &a/markt &7und &a/sell&7!", meta.material()));
             if (this.getArbitrageProtection() == ArbitrageProtection.BLOCK_BUY) {
@@ -851,7 +974,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     public void activateMeta(Material material, String customDisplayName, double multiplier, int durationMinutes, boolean announce) {
         Objects.requireNonNull(material, "material");
         double safeMult = BigDecimal.valueOf(Math.max(1.05, multiplier)).setScale(2, RoundingMode.HALF_UP).doubleValue();
-        long now = System.currentTimeMillis();
+        long now = this.currentSyncedNowMillis();
         long endsAt = now + Math.max(1, durationMinutes) * 60_000L;
         String displayName = (customDisplayName != null && !customDisplayName.isBlank())
                 ? customDisplayName
@@ -863,6 +986,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         this.activeMeta = meta;
         this.recordHistory(material);
         this.saveState();
+        this.refreshOpenMarketAndSellMenus();
 
         MetaSyncStore store = this.dbStore;
         if (this.dbEnabled && store != null) {
@@ -871,7 +995,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 recentCopy = new ArrayList<>(this.recentHistory);
             }
             String label = this.resolveServerLabel();
-            SyncedState next = new SyncedState(0L, meta, 0L, false, recentCopy, this.discordMessageId, label);
+            SyncedState next = new SyncedState(0L, meta, 0L, false, recentCopy, this.discordMessageId, label, now);
             if (announce) {
                 this.broadcastMetaStart(meta);
             }
@@ -882,6 +1006,8 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                     this.initialDbLoaded = true;
                     this.dbConnected = true;
                     this.dbLastError = "";
+                    this.dbLastUpdatedBy = label;
+                    this.sendProxySyncPingFromAsync(newVersion);
                     if (announce && this.wantsLocalWebhook() && this.webhookOwner && !this.webhookBlockedByConflict) {
                         if (store.tryClaimWebhookDelivery(this.serverId, newVersion) && this.plugin.isEnabled()) {
                             Bukkit.getScheduler().runTask(this.plugin, () -> this.sendDiscordMetaAsync(meta));
@@ -907,6 +1033,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         this.cooldownUntilMillis = 0L;
         this.paused = true;
         this.saveState();
+        this.refreshOpenMarketAndSellMenus();
 
         MetaSyncStore store = this.dbStore;
         if (this.dbEnabled && store != null) {
@@ -915,7 +1042,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 recentCopy = new ArrayList<>(this.recentHistory);
             }
             String label = this.resolveServerLabel();
-            SyncedState next = new SyncedState(0L, null, 0L, true, recentCopy, this.discordMessageId, label);
+            SyncedState next = new SyncedState(0L, null, 0L, true, recentCopy, this.discordMessageId, label, this.currentSyncedNowMillis());
             this.dbExecutor.submit(() -> {
                 try {
                     long newVersion = store.forceSetState(next);
@@ -923,6 +1050,8 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                     this.initialDbLoaded = true;
                     this.dbConnected = true;
                     this.dbLastError = "";
+                    this.dbLastUpdatedBy = label;
+                    this.sendProxySyncPingFromAsync(newVersion);
                     if (notifyDiscord && this.wantsLocalWebhook() && this.webhookOwner && !this.webhookBlockedByConflict) {
                         if (store.tryClaimWebhookDelivery(this.serverId, newVersion) && this.plugin.isEnabled()) {
                             Bukkit.getScheduler().runTask(this.plugin, () -> this.sendDiscordStoppedAsync(0L));
@@ -1041,7 +1170,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         double[] prices = this.resolveNormalAndMetaUnitPrices(meta);
         String normalStr = this.formatMoney(prices[0]);
         String metaStr = this.formatMoney(prices[1]);
-        String remaining = formatDuration(meta.remainingSeconds(System.currentTimeMillis()));
+        String remaining = formatDuration(meta.remainingSeconds(this.currentSyncedNowMillis()));
 
         List<String> lines = this.config.getStringList("broadcast.lines");
         if (lines.isEmpty()) {
@@ -1064,7 +1193,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     private void broadcastMetaEnded(ActiveMeta endedMeta, long cooldownUntilMillis) {
         if (!this.config.getBoolean("broadcast.enabled", true)) return;
         if (!this.config.getBoolean("broadcast.ended-enabled", true)) return;
-        long remSec = Math.max(0L, (cooldownUntilMillis - System.currentTimeMillis() + 999L) / 1000L);
+        long remSec = Math.max(0L, (cooldownUntilMillis - this.currentSyncedNowMillis() + 999L) / 1000L);
         String remaining = formatDuration(remSec);
         List<String> lines = this.config.getStringList("broadcast.ended-lines");
         if (lines.isEmpty()) {
@@ -1235,7 +1364,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             }
             ActiveMeta meta = this.getActiveMeta();
             if (meta == null) {
-                long now = System.currentTimeMillis();
+                long now = this.currentSyncedNowMillis();
                 if (isInCooldown(this.cooldownUntilMillis, now)) {
                     long remSec = Math.max(0L, (this.cooldownUntilMillis - now + 999L) / 1000L);
                     String msg = this.config.getString("messages.cooldown-active",
@@ -1250,7 +1379,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             double[] prices = this.resolveNormalAndMetaUnitPrices(meta);
             String normalStr = this.formatMoney(prices[0]);
             String metaStr = this.formatMoney(prices[1]);
-            String remaining = formatDuration(meta.remainingSeconds(System.currentTimeMillis()));
+            String remaining = formatDuration(meta.remainingSeconds(this.currentSyncedNowMillis()));
             List<String> lines = this.config.getStringList("messages.info");
             if (lines.isEmpty()) {
                 lines = List.of(
@@ -1274,13 +1403,26 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.sendPath(sender, "messages.reloaded", "&aGeld-Meta-Konfiguration wurde neu geladen.");
             return true;
         }
+        if ("sync".equals(sub)) {
+            if (!this.dbEnabled || this.dbStore == null) {
+                this.send(sender, "&eDatenbank-Sync ist auf diesem Server deaktiviert (&fdatabase.enabled: false&e).");
+                return true;
+            }
+            this.triggerDatabaseSyncTick();
+            this.send(sender, "&aSofort-Abgleich mit der Geld-Meta-Datenbank gestartet.");
+            return true;
+        }
         if ("status".equals(sub)) {
+            long now = this.currentSyncedNowMillis();
             ActiveMeta meta = this.getActiveMeta();
+            DbSettings settings = this.currentDbSettings;
             String dbInfo;
             if (!this.dbEnabled) {
                 dbInfo = "&7Lokal (state.yml)";
             } else if (this.dbConnected) {
-                dbInfo = "&aVerbunden &8(&7v" + Math.max(0L, this.appliedDbVersion) + "&8)";
+                String target = settings == null ? "" : (settings.displayTarget() + " / " + settings.tablePrefix() + "geldmeta_state");
+                String by = this.dbLastUpdatedBy.isEmpty() ? "" : (", zuletzt von &f" + this.dbLastUpdatedBy);
+                dbInfo = "&aVerbunden &8(&7v" + Math.max(0L, this.appliedDbVersion) + by + "&7, " + target + "&8)";
             } else {
                 dbInfo = "&cFehler &8(" + (this.dbLastError.isEmpty() ? "nicht verbunden" : this.dbLastError) + "&8)";
             }
@@ -1305,11 +1447,11 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 this.sendWithMaterial(
                         sender,
                         "&7Aktive Meta: &e%item% &8(&a" + meta.formattedMultiplier() + "x&7, &f"
-                                + formatDuration(meta.remainingSeconds(System.currentTimeMillis())) + "&8)",
+                                + formatDuration(meta.remainingSeconds(now)) + "&8)",
                         meta.material()
                 );
-            } else if (isInCooldown(this.cooldownUntilMillis, System.currentTimeMillis())) {
-                long remSec = Math.max(0L, (this.cooldownUntilMillis - System.currentTimeMillis() + 999L) / 1000L);
+            } else if (isInCooldown(this.cooldownUntilMillis, now)) {
+                long remSec = Math.max(0L, (this.cooldownUntilMillis - now + 999L) / 1000L);
                 this.send(sender, "&7Aktive Meta: &eCooldown &8(&f" + formatDuration(remSec) + "&8)");
             } else {
                 this.send(sender, "&7Aktive Meta: &8" + (this.paused ? "Pausiert" : "Keine"));
@@ -1374,7 +1516,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             return true;
         }
 
-        this.sendPath(sender, "messages.usage", "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|status|reload>");
+        this.sendPath(sender, "messages.usage", "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|sync|status|reload>");
         return true;
     }
 
@@ -1386,7 +1528,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
         if (args.length == 1) {
             String partial = args[0].toLowerCase(Locale.ROOT);
-            return List.of("next", "set", "stop", "status", "reload").stream().filter(s -> s.startsWith(partial)).toList();
+            return List.of("next", "set", "stop", "sync", "status", "reload").stream().filter(s -> s.startsWith(partial)).toList();
         }
         if (args.length == 2 && "set".equalsIgnoreCase(args[0])) {
             String partial = args[1].toUpperCase(Locale.ROOT);
@@ -1691,7 +1833,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         String rawPrefix = cfg == null ? "ga_" : cfg.getString("database.table-prefix", "ga_");
         String prefix = rawPrefix == null ? "ga_" : rawPrefix.replaceAll("[^A-Za-z0-9_]", "");
         if (prefix.isEmpty()) prefix = "ga_";
-        int pollSec = cfg == null ? 5 : Math.max(2, Math.min(300, cfg.getInt("database.poll-interval-seconds", 5)));
+        int pollSec = cfg == null ? 1 : Math.max(1, Math.min(300, cfg.getInt("database.poll-interval-seconds", 1)));
         long leaseTtlMs = Math.max(30_000L, pollSec * 4_000L);
 
         boolean mariadb;
@@ -1811,11 +1953,12 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         public SyncedState loadState() throws SQLException {
             try (Connection conn = openConnection();
                  PreparedStatement ps = conn.prepareStatement(
-                         "SELECT version, material, display_name, multiplier, started_at, ends_at, cooldown_until, paused, recent_csv, discord_message_id, updated_by "
+                         "SELECT version, material, display_name, multiplier, started_at, ends_at, cooldown_until, paused, recent_csv, discord_message_id, updated_by, "
+                                 + "(UNIX_TIMESTAMP() * 1000) AS db_now "
                                  + "FROM `" + this.stateTable + "` WHERE id = 1");
                  ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return new SyncedState(0L, null, 0L, false, List.of(), "", "");
+                    return new SyncedState(0L, null, 0L, false, List.of(), "", "", System.currentTimeMillis());
                 }
                 long version = rs.getLong("version");
                 String matName = rs.getString("material");
@@ -1828,6 +1971,8 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 List<Material> recent = decodeRecentCsv(rs.getString("recent_csv"));
                 String msgId = rs.getString("discord_message_id");
                 String updatedBy = rs.getString("updated_by");
+                long dbNow = rs.getLong("db_now");
+                if (dbNow <= 0L) dbNow = System.currentTimeMillis();
 
                 ActiveMeta meta = null;
                 if (matName != null && !matName.isBlank()) {
@@ -1837,7 +1982,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                         meta = new ActiveMeta(m, safeDisplay, mult, startedAt, endsAt);
                     }
                 }
-                return new SyncedState(version, meta, cooldownUntil, isPaused, recent, msgId == null ? "" : msgId, updatedBy == null ? "" : updatedBy);
+                return new SyncedState(version, meta, cooldownUntil, isPaused, recent, msgId == null ? "" : msgId, updatedBy == null ? "" : updatedBy, dbNow);
             }
         }
 

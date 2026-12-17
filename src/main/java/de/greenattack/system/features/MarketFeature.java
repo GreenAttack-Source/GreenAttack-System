@@ -158,6 +158,24 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
       this.loadStock();
    }
 
+   public void refreshOpenMenus() {
+      if (!this.isEnabled()) {
+         return;
+      }
+      for (Player player : Bukkit.getOnlinePlayers()) {
+         Inventory top = player.getOpenInventory().getTopInventory();
+         if (top.getHolder() instanceof MarketFeature.MarketHolder holder) {
+            if (holder.mainMenu) {
+               this.openMainMenu(player);
+            } else if (holder.searchQuery != null && !holder.searchQuery.isBlank()) {
+               this.openSearchResults(player, holder.searchQuery, holder.page);
+            } else {
+               this.openCategory(player, holder.categoryId, holder.page);
+            }
+         }
+      }
+   }
+
    private void rebuildOfferCache() {
       Map<Material, MarketFeature.Offer> lookup = new HashMap<>();
       for (MarketFeature.Category category : this.categories()) {

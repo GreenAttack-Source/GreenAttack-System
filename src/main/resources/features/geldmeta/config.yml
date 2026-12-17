@@ -32,8 +32,8 @@ database:
   jdbc-url: ""         # optional, ersetzt host/port/name komplett
   # Optionaler Server-Name für Logs & /geldmeta status (leer = automatisch eindeutige ID)
   server-name: ""
-  # Abfrage-Intervall in Sekunden für Meta-Sync & Webhook-Heartbeat (empfohlen: 5)
-  poll-interval-seconds: 5
+  # Abfrage-Intervall in Sekunden für Meta-Sync & Webhook-Heartbeat (empfohlen: 1-2; zusätzlich Sofort-Sync per Proxy-Ping)
+  poll-interval-seconds: 1
 
 # Automatische Rotation
 rotation:
@@ -127,7 +127,7 @@ discord:
 messages:
   disabled: "&cDas Geld-Meta-Feature ist derzeit deaktiviert."
   no-permission: "&cDazu hast du keine Berechtigung."
-  usage: "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|status|reload>"
+  usage: "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|sync|status|reload>"
   none-active: "&7Aktuell ist keine Geld-Meta aktiv."
   cooldown-active: "&7Aktuell läuft der Geld-Meta-Cooldown. Nächste Geld-Meta in &f%remaining%&7."
   info:
