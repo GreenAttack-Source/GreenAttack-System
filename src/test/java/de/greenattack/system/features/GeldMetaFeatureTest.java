@@ -202,6 +202,77 @@ class GeldMetaFeatureTest {
         assertTrue(SellFeature.isSellableUnitValue(new java.math.BigDecimal("0.05"), 2));
     }
 
+    @Test
+    void databaseSettingsSupportMysqlMariadbAndSafePrefixes() {
+        YamlConfiguration cfg = new YamlConfiguration();
+        cfg.set("database.enabled", true);
+        cfg.set("database.type", "mariadb");
+        cfg.set("database.host", "db.example.local");
+        cfg.set("database.port", 3307);
+        cfg.set("database.name", "meta_db");
+        cfg.set("database.table-prefix", "ga-meta;DROP TABLE");
+        cfg.set("database.poll-interval-seconds", 5);
+
+        GeldMetaFeature.DbSettings settings = GeldMetaFeature.parseDbSettings(cfg);
+        assertTrue(settings.enabled());
+        assertTrue(settings.mariadb());
+        assertEquals("org.mariadb.jdbc.Driver", settings.driverClass());
+        assertTrue(settings.jdbcUrl().startsWith("jdbc:mariadb://db.example.local:3307/meta_db"));
+        assertEquals("gametaDROPTABLE", settings.tablePrefix());
+        assertEquals(30_000L, settings.leaseTtlMillis());
+        assertEquals(64, GeldMetaFeature.sha256Hex("https://discord.com/api/webhooks/1/abc").length());
+    }
+
+    @Test
+    void sharedStorePreventsSplitRotationAndBlocksSecondServerWebhook() {
+        GeldMetaFeature.InMemoryMetaSyncStore shared = new GeldMetaFeature.InMemoryMetaSyncStore();
+        long now = 1_766_000_000_000L;
+        long ttl = 30_000L;
+        String hash = GeldMetaFeature.sha256Hex("https://discord.com/api/webhooks/123/secret");
+
+        // 1) Zwei Server versuchen gleichzeitig bei Version 0 zu rotieren -> nur EINER gewinnt!
+        GeldMetaFeature.ActiveMeta smpPick = new GeldMetaFeature.ActiveMeta(Material.DIAMOND, "Diamant", 2.0, now, now + 3_600_000L);
+        GeldMetaFeature.ActiveMeta lobbyPick = new GeldMetaFeature.ActiveMeta(Material.OAK_LOG, "Eichenstamm", 2.5, now, now + 3_600_000L);
+        assertTrue(shared.tryCompareAndSetState(0L, new GeldMetaFeature.SyncedState(1L, smpPick, false, List.of(Material.DIAMOND), "", "smp")));
+        assertFalse(shared.tryCompareAndSetState(0L, new GeldMetaFeature.SyncedState(1L, lobbyPick, false, List.of(Material.OAK_LOG), "", "lobby")));
+
+        GeldMetaFeature.SyncedState synced = shared.loadState();
+        assertEquals(1L, synced.version());
+        assertEquals(Material.DIAMOND, synced.activeMeta().material());
+
+        // 2) Server "smp" aktiviert discord.enabled: true -> erhält Webhook-Lock
+        GeldMetaFeature.WebhookLockDecision smpLock = shared.tryAcquireOrRenewWebhookLock("uuid-smp", "smp", hash, now, ttl);
+        assertTrue(smpLock.granted());
+        assertEquals("smp", smpLock.ownerLabel());
+
+        // 3) Server "lobby" hat AUCH discord.enabled: true -> wird BLOCKIERT und erkennt Owner "smp"
+        GeldMetaFeature.WebhookLockDecision lobbyLock = shared.tryAcquireOrRenewWebhookLock("uuid-lobby", "lobby", hash, now + 5_000L, ttl);
+        assertFalse(lobbyLock.granted());
+        assertEquals("smp", lobbyLock.ownerLabel());
+
+        // 4) Zustellung für Version 1 darf nur genau EINMAL durch den Owner ("smp") erfolgen
+        assertFalse(shared.tryClaimWebhookDelivery("uuid-lobby", 1L));
+        assertTrue(shared.tryClaimWebhookDelivery("uuid-smp", 1L));
+        assertFalse(shared.tryClaimWebhookDelivery("uuid-smp", 1L)); // kein Doppel-Post!
+
+        // 5) "lobby" (z. B. mit discord.enabled: false) triggert /geldmeta next -> Version 2 in DB, "smp" liefert genau einmal aus
+        long v2 = shared.forceSetState(new GeldMetaFeature.SyncedState(0L, lobbyPick, false, List.of(Material.DIAMOND, Material.OAK_LOG), "", "lobby"));
+        assertEquals(2L, v2);
+        assertFalse(shared.tryClaimWebhookDelivery("uuid-lobby", v2));
+        assertTrue(shared.tryClaimWebhookDelivery("uuid-smp", v2));
+
+        // 6) "smp" stellt auf discord.enabled: false um -> gibt Lock frei -> "lobby" kann sauber übernehmen
+        shared.releaseWebhookLock("uuid-smp");
+        GeldMetaFeature.WebhookLockDecision takeover = shared.tryAcquireOrRenewWebhookLock("uuid-lobby", "lobby", hash, now + 10_000L, ttl);
+        assertTrue(takeover.granted());
+        assertEquals("lobby", takeover.ownerLabel());
+
+        // 7) Crash-Failover: wenn "lobby" > TTL keinen Heartbeat mehr sendet, darf "smp" übernehmen
+        GeldMetaFeature.WebhookLockDecision crashFailover = shared.tryAcquireOrRenewWebhookLock("uuid-smp", "smp", hash, now + 10_000L + ttl + 1_000L, ttl);
+        assertTrue(crashFailover.granted());
+        assertEquals("smp", crashFailover.ownerLabel());
+    }
+
     private static boolean containsTranslatableKey(Component component, String expectedKey) {
         if (component instanceof TranslatableComponent tc && expectedKey.equals(tc.key())) {
             return true;

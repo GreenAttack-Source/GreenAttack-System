@@ -8,6 +8,33 @@ permissions:
   use: "system.geldmeta.use"
   admin: "system.geldmeta.admin"
 
+# ---------------------------------------------------------------------------
+# Datenbank-Synchronisation (optional, MySQL oder MariaDB).
+# Synchronisiert AUSSCHLIESSLICH die aktive Geld-Meta (Item, Multiplikator,
+# Laufzeit, Pause & Discord-Message-ID) zwischen allen verbundenen Servern.
+# Alle übrigen Optionen dieser config.yml (Pool, Preise, Broadcast,
+# Arbitrage-Schutz, Nachrichten, Discord-Einstellungen) bleiben lokal pro Server!
+#
+# Webhook-Schutz bei aktiver Datenbank:
+#   Es darf nur EIN verbundener Server gleichzeitig discord.enabled: true nutzen.
+#   Ist discord.enabled: true auf einem zweiten Server ebenfalls aktiv, wird
+#   dessen Webhook automatisch blockiert und eine Warnung im Log ausgegeben.
+# ---------------------------------------------------------------------------
+database:
+  enabled: false
+  type: mysql          # mysql oder mariadb
+  host: localhost
+  port: 3306
+  name: greenattack
+  user: ""
+  password: ""
+  table-prefix: ga_
+  jdbc-url: ""         # optional, ersetzt host/port/name komplett
+  # Optionaler Server-Name für Logs & /geldmeta status (leer = automatisch eindeutige ID)
+  server-name: ""
+  # Abfrage-Intervall in Sekunden für Meta-Sync & Webhook-Heartbeat (empfohlen: 5)
+  poll-interval-seconds: 5
+
 # Automatische Rotation
 rotation:
   auto-rotate: true
@@ -90,7 +117,7 @@ discord:
 messages:
   disabled: "&cDas Geld-Meta-Feature ist derzeit deaktiviert."
   no-permission: "&cDazu hast du keine Berechtigung."
-  usage: "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|reload>"
+  usage: "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|status|reload>"
   none-active: "&7Aktuell ist keine Geld-Meta aktiv."
   info:
     - "&6&l✦ Aktuelle Geld-Meta:"

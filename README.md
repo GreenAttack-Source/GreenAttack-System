@@ -91,7 +91,7 @@
 
 ### 4. Geld-Meta für `/markt` & `/sell` (`features/geldmeta/`)
 - **Zeitlich begrenzter Verkaufs-Bonus**: Ein zufällig oder gezielt gewähltes Item bzw. ein Block bringt für eine konfigurierbare Zeit (z. B. 60 Minuten) einen einstellbaren Multiplikator (z. B. `1.5x`–`2.5x`) in **`/markt`** und **`/sell`**.
-- **Flexible Pools & Neustart-Persistenz**: Unterstützt automatische Rotation aus allen `/markt`-Items (`pool-mode: "market"`, mit `blacklist`) oder einer eigenen Liste (`pool-mode: "custom"` mit individuellem Multiplikator, Gewicht & Anzeigename) sowie `avoid-repeat-last` und automatischer Speicherung in `features/geldmeta/state.yml`.
+- **Flexible Pools, Neustart-Persistenz & Multi-Server-DB-Sync**: Unterstützt automatische Rotation aus allen `/markt`-Items (`pool-mode: "market"`, mit `blacklist`) oder einer eigenen Liste (`pool-mode: "custom"` mit individuellem Multiplikator, Gewicht & Anzeigename), `avoid-repeat-last` sowie lokale Speicherung (`state.yml`) oder optionalen **MySQL-/MariaDB-Sync (`database.enabled: true`)** — synchronisiert ausschließlich die aktive Geld-Meta zwischen allen Servern (alle übrigen Config-Optionen bleiben pro Server lokal) inkl. **Einzel-Webhook-Schutz** (blockiert doppelte aktive Webhooks auf mehreren Servern automatisch).
 - **Exploit-/Arbitrage-Schutz**: Konfigurierbar über `bonus.arbitrage-protection` (`block-buy` sperrt Kaufen des aktiven Meta-Items im Markt, `scale-buy` erhöht Kaufpreis proportional mit, `cap-below-buy` deckelt knapp unter dem Kaufpreis).
 - **GUI-Highlight & Discord-Embed**: Hebt das aktive Meta-Item in `/markt` (Glint + Infobox im Hauptmenü mit Schnellklick zur Kategorie) und `/sell` (Live-Bonus-Badge) hervor und postet bzw. aktualisiert optional automatisch ein **Discord-Webhook-Embed** (`mode: "post"` oder `"edit-single"`, inkl. `<t:UNIX:R>`-Countdown und optionalem Rollen-Ping).
 
@@ -200,7 +200,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/eco <give\|take\|set\|reset\|balance> <Spieler> [Betrag]` | `system.eco` | Administrative Guthaben-Verwaltung. |
 | `/sell` | `system.sell` | Öffnet das Item-Verkaufsmenü. |
 | `/market [reload\|reset [Kategorie]]` (`/markt`) | `system.market.use`, `system.market.admin` | Öffnet den dynamischen Kategorien-Markt oder verwaltet dessen Lagerbestand. |
-| `/geldmeta [next\|set <Material> [Multiplikator] [Minuten]\|stop\|reload]` (`/meta`) | `system.geldmeta.use`, `system.geldmeta.admin` | Zeigt die aktive Geld-Meta für `/markt` & `/sell` an oder rotiert, setzt, stoppt bzw. lädt sie neu. |
+| `/geldmeta [next\|set <Material> [Multiplikator] [Minuten]\|stop\|status\|reload]` (`/meta`) | `system.geldmeta.use`, `system.geldmeta.admin` | Zeigt die aktive Geld-Meta für `/markt` & `/sell` an oder rotiert, setzt, stoppt, prüft den DB-/Webhook-Status bzw. lädt sie neu. |
 | `/ah [sell <Preis> \| mine \| claim \| search <Text> \| reload]` (`/aktionshaus`, `/auktionshaus`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet das Auktionshaus, stellt Items aus der Hand ein und verwaltet Angebote & Abholfach. |
 | `/order [create <Item\|hand> <Menge> <Stückpreis> \| mine \| claim \| search <Text>]` (`/orders`, `/bestellung`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet und erstellt Kaufgesuche (Orders) inkl. Lieferung aus Inventar & Shulkerkisten. |
 | `/ka`, `/kristall`, `/kristalle <give\|set\|take\|reset> <Spieler> [Menge]` | `system.kristall.admin` (Legacy: `kristallsystem.admin`) | Verwaltet Kristall-Guthaben. |

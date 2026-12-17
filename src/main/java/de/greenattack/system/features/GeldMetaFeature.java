@@ -15,6 +15,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,10 +34,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
@@ -69,12 +78,31 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         t.setDaemon(true);
         return t;
     });
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "GreenAttack-GeldMeta-DB");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicBoolean dbSyncInProgress = new AtomicBoolean(false);
 
+    private volatile String serverId = "";
     private volatile ActiveMeta activeMeta;
     private volatile boolean paused;
     private volatile String discordMessageId = "";
     private final List<Material> recentHistory = Collections.synchronizedList(new ArrayList<>());
     private volatile BukkitTask rotationTask;
+    private volatile BukkitTask dbPollTask;
+
+    private volatile MetaSyncStore dbStore;
+    private volatile boolean dbEnabled;
+    private volatile boolean dbConnected;
+    private volatile String dbLastError = "";
+    private volatile long appliedDbVersion = -1L;
+    private volatile boolean initialDbLoaded;
+    private volatile boolean webhookOwner;
+    private volatile boolean webhookBlockedByConflict;
+    private volatile String webhookConflictOwner = "";
+    private volatile String lastLoggedConflictOwner = "";
 
     public enum ArbitrageProtection {
         BLOCK_BUY,
@@ -123,6 +151,45 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
     public record WebhookResult(boolean ok, String messageId, int statusCode, String error) {}
 
+    public record SyncedState(
+            long version,
+            ActiveMeta activeMeta,
+            boolean paused,
+            List<Material> recent,
+            String discordMessageId,
+            String updatedBy
+    ) {}
+
+    public record WebhookLockDecision(
+            boolean granted,
+            String ownerServerId,
+            String ownerLabel,
+            long lastSentVersion
+    ) {}
+
+    public record DbSettings(
+            boolean enabled,
+            boolean mariadb,
+            String jdbcUrl,
+            String user,
+            String password,
+            String tablePrefix,
+            String driverClass,
+            String displayTarget,
+            int pollIntervalSeconds,
+            long leaseTtlMillis
+    ) {}
+
+    public interface MetaSyncStore {
+        SyncedState loadState() throws SQLException;
+        boolean tryCompareAndSetState(long expectedVersion, SyncedState nextState) throws SQLException;
+        long forceSetState(SyncedState nextState) throws SQLException;
+        void updateDiscordMessageId(String messageId) throws SQLException;
+        WebhookLockDecision tryAcquireOrRenewWebhookLock(String serverId, String serverLabel, String webhookHash, long nowMillis, long leaseTtlMillis) throws SQLException;
+        void releaseWebhookLock(String serverId) throws SQLException;
+        boolean tryClaimWebhookDelivery(String serverId, long version) throws SQLException;
+    }
+
     public GeldMetaFeature(GreenAttackSystemPlugin plugin) {
         super(plugin, "geldmeta");
         this.stateFile = this.featureFile("state.yml");
@@ -130,6 +197,8 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.save();
         }
         this.loadState();
+        this.ensureServerId();
+        this.configureDatabase();
         this.startScheduler();
     }
 
@@ -139,6 +208,17 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.save();
         }
         this.stopScheduler();
+        MetaSyncStore previousStore = this.dbStore;
+        boolean wantsDb = this.isEnabled() && this.config.getBoolean("database.enabled", false);
+        boolean wantsWebhook = this.isEnabled() && this.wantsLocalWebhook();
+        if (previousStore != null && (!wantsDb || !wantsWebhook)) {
+            this.dbExecutor.submit(() -> {
+                try {
+                    previousStore.releaseWebhookLock(this.serverId);
+                } catch (Exception ignored) {}
+            });
+        }
+        this.configureDatabase();
         if (this.isEnabled()) {
             this.startScheduler();
         }
@@ -146,20 +226,87 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
     public void shutdownFeature() {
         this.stopScheduler();
+        MetaSyncStore currentStore = this.dbStore;
+        if (currentStore != null) {
+            try {
+                this.dbExecutor.submit(() -> {
+                    try {
+                        currentStore.releaseWebhookLock(this.serverId);
+                    } catch (Exception ignored) {}
+                }).get(2, TimeUnit.SECONDS);
+            } catch (Exception ignored) {}
+        }
         this.saveState();
+        this.dbExecutor.shutdown();
         this.webhookExecutor.shutdown();
         try {
-            this.webhookExecutor.awaitTermination(3, TimeUnit.SECONDS);
+            this.dbExecutor.awaitTermination(2, TimeUnit.SECONDS);
+            this.webhookExecutor.awaitTermination(2, TimeUnit.SECONDS);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
     }
 
+    private void ensureServerId() {
+        if (this.serverId == null || this.serverId.isBlank()) {
+            this.serverId = UUID.randomUUID().toString();
+            this.saveState();
+        }
+    }
+
+    private String resolveServerLabel() {
+        String configured = this.config.getString("database.server-name", "").trim();
+        if (!configured.isEmpty()) {
+            return configured.length() > 60 ? configured.substring(0, 60) : configured;
+        }
+        String id = this.serverId == null ? "server" : this.serverId;
+        return "server-" + (id.length() > 8 ? id.substring(0, 8) : id);
+    }
+
+    private boolean wantsLocalWebhook() {
+        if (!this.config.getBoolean("discord.enabled", false)) return false;
+        String url = this.config.getString("discord.webhook-url", "").trim();
+        return url.startsWith("http://") || url.startsWith("https://");
+    }
+
+    private void configureDatabase() {
+        DbSettings settings = parseDbSettings(this.config);
+        this.dbEnabled = settings.enabled();
+        this.dbConnected = false;
+        this.dbLastError = "";
+        this.initialDbLoaded = false;
+        this.appliedDbVersion = -1L;
+        this.webhookOwner = false;
+        this.webhookBlockedByConflict = false;
+        this.webhookConflictOwner = "";
+        this.lastLoggedConflictOwner = "";
+
+        if (!settings.enabled()) {
+            this.dbStore = null;
+            return;
+        }
+        if (settings.jdbcUrl().isEmpty()) {
+            this.dbStore = null;
+            this.dbLastError = "Ungültige Datenbank-Einstellungen (host/name oder jdbc-url fehlt).";
+            this.plugin.getLogger().warning("[GeldMeta] " + this.dbLastError);
+            return;
+        }
+        this.dbStore = new JdbcMetaSyncStore(settings);
+        this.plugin.getLogger().info("[GeldMeta] Datenbank-Sync aktiviert (" + settings.displayTarget()
+                + ", Server-Label: " + this.resolveServerLabel() + ", Intervall: " + settings.pollIntervalSeconds() + "s).");
+    }
+
     private void startScheduler() {
         this.stopScheduler();
         if (!this.isEnabled()) return;
-        // Verzögerter Start (40 Ticks), damit MarketFeature & Economy vollständig bereit sind
-        this.rotationTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickRotation, 40L, 20L);
+        if (this.dbEnabled && this.dbStore != null) {
+            int pollSec = Math.max(2, Math.min(300, this.config.getInt("database.poll-interval-seconds", 5)));
+            long periodTicks = pollSec * 20L;
+            this.dbPollTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::triggerDatabaseSyncTick, 40L, periodTicks);
+        } else {
+            // Lokaler Modus ohne DB: verzögerter Start (40 Ticks), damit MarketFeature & Economy vollständig bereit sind
+            this.rotationTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickRotationLocal, 40L, 20L);
+        }
     }
 
     private void stopScheduler() {
@@ -167,9 +314,13 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.rotationTask.cancel();
             this.rotationTask = null;
         }
+        if (this.dbPollTask != null) {
+            this.dbPollTask.cancel();
+            this.dbPollTask = null;
+        }
     }
 
-    private void tickRotation() {
+    private void tickRotationLocal() {
         if (!this.isEnabled()) return;
         long now = System.currentTimeMillis();
         ActiveMeta current = this.activeMeta;
@@ -183,6 +334,180 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             return;
         }
         this.rotateRandomMeta(true);
+    }
+
+    private void triggerDatabaseSyncTick() {
+        if (!this.isEnabled() || !this.dbEnabled) return;
+        MetaSyncStore store = this.dbStore;
+        if (store == null) return;
+        if (!this.dbSyncInProgress.compareAndSet(false, true)) return;
+
+        // Pool-Kandidaten vorab auf dem Main-Thread sammeln, damit der DB-Thread niemals Bukkit-APIs blockiert
+        final List<PoolEntry> poolSnapshot = this.buildPool();
+        final boolean autoRotate = this.config.getBoolean("rotation.auto-rotate", true);
+        final int durationMinutes = Math.max(1, this.config.getInt("rotation.duration-minutes", 60));
+        final int avoidRepeat = Math.max(0, this.config.getInt("rotation.avoid-repeat-last", 3));
+        final double minMult = this.config.getDouble("bonus.min-multiplier", 1.5);
+        final double maxMult = this.config.getDouble("bonus.max-multiplier", 2.5);
+        final double stepMult = this.config.getDouble("bonus.step", 0.25);
+        final boolean wantsWebhook = this.wantsLocalWebhook();
+        final String webhookHash = wantsWebhook ? sha256Hex(DiscordWebhookClient.normalizeWebhookUrl(this.config.getString("discord.webhook-url", ""))) : "";
+        final String label = this.resolveServerLabel();
+        final long leaseTtlMs = parseDbSettings(this.config).leaseTtlMillis();
+
+        this.dbExecutor.submit(() -> {
+            try {
+                this.runDatabaseSyncCycle(
+                        store, poolSnapshot, autoRotate, durationMinutes, avoidRepeat,
+                        minMult, maxMult, stepMult, wantsWebhook, webhookHash, label, leaseTtlMs
+                );
+            } finally {
+                this.dbSyncInProgress.set(false);
+            }
+        });
+    }
+
+    private void runDatabaseSyncCycle(
+            MetaSyncStore store,
+            List<PoolEntry> poolSnapshot,
+            boolean autoRotate,
+            int durationMinutes,
+            int avoidRepeat,
+            double minMult,
+            double maxMult,
+            double stepMult,
+            boolean wantsWebhook,
+            String webhookHash,
+            String label,
+            long leaseTtlMs
+    ) {
+        long now = System.currentTimeMillis();
+        try {
+            // 1. Webhook-Single-Owner-Lock prüfen / aktualisieren / freigeben
+            WebhookLockDecision lockDecision = null;
+            if (wantsWebhook) {
+                lockDecision = store.tryAcquireOrRenewWebhookLock(this.serverId, label, webhookHash, now, leaseTtlMs);
+                if (lockDecision.granted()) {
+                    this.webhookOwner = true;
+                    this.webhookBlockedByConflict = false;
+                    this.webhookConflictOwner = "";
+                    this.lastLoggedConflictOwner = "";
+                } else {
+                    this.webhookOwner = false;
+                    this.webhookBlockedByConflict = true;
+                    this.webhookConflictOwner = lockDecision.ownerLabel();
+                    if (!this.webhookConflictOwner.equals(this.lastLoggedConflictOwner)) {
+                        this.lastLoggedConflictOwner = this.webhookConflictOwner;
+                        this.plugin.getLogger().warning("[GeldMeta] Discord-Webhook BLOCKIERT! Auf Server '"
+                                + this.webhookConflictOwner + "' ist bereits ein Geld-Meta-Webhook aktiv (discord.enabled: true). "
+                                + "Bitte setze 'discord.enabled: false' auf einem der Server — pro Datenbank darf nur EIN Server den Webhook nutzen.");
+                    }
+                }
+            } else {
+                store.releaseWebhookLock(this.serverId);
+                this.webhookOwner = false;
+                this.webhookBlockedByConflict = false;
+                this.webhookConflictOwner = "";
+                this.lastLoggedConflictOwner = "";
+            }
+
+            // 2. Gemeinsamen Meta-Zustand laden
+            SyncedState remote = store.loadState();
+            this.dbConnected = true;
+            this.dbLastError = "";
+
+            boolean wasInitial = !this.initialDbLoaded;
+            boolean remoteChanged = remote.version() > this.appliedDbVersion;
+            if (remoteChanged || wasInitial) {
+                this.applyRemoteStateLocally(remote, !wasInitial);
+            }
+
+            // 3. Falls keine aktive Meta (oder abgelaufen) & nicht pausiert & autoRotate: atomare Rotation versuchen
+            ActiveMeta remoteActive = remote.activeMeta();
+            boolean expiredOrEmpty = remoteActive == null || !remoteActive.isActiveAt(now);
+            if (expiredOrEmpty && !remote.paused() && autoRotate && !poolSnapshot.isEmpty()) {
+                PoolEntry chosen = pickNextCandidate(poolSnapshot, remote.recent(), avoidRepeat, RANDOM);
+                if (chosen != null) {
+                    double mult = chosen.fixedMultiplier() > 1.0
+                            ? chosen.fixedMultiplier()
+                            : pickMultiplier(minMult, maxMult, stepMult, RANDOM);
+                    long endsAt = now + durationMinutes * 60_000L;
+                    ActiveMeta nextMeta = new ActiveMeta(chosen.material(), chosen.displayName(), mult, now, endsAt);
+                    List<Material> updatedRecent = appendRecentCopy(remote.recent(), chosen.material(), Math.max(10, avoidRepeat + 2));
+                    SyncedState candidate = new SyncedState(remote.version() + 1L, nextMeta, false, updatedRecent, remote.discordMessageId(), label);
+                    if (store.tryCompareAndSetState(remote.version(), candidate)) {
+                        remote = candidate;
+                        this.applyRemoteStateLocally(remote, true);
+                    } else {
+                        // Ein anderer Server war schneller -> Gewinner-Stand übernehmen
+                        remote = store.loadState();
+                        this.applyRemoteStateLocally(remote, true);
+                    }
+                }
+            }
+
+            // 4. Falls DIESER Server der einzige aktive Webhook-Owner ist, noch nicht gesendete Version genau einmal senden
+            if (this.webhookOwner && !this.webhookBlockedByConflict && remote.version() > 0) {
+                long lastSent = lockDecision != null ? lockDecision.lastSentVersion() : 0L;
+                if (remote.version() > lastSent && store.tryClaimWebhookDelivery(this.serverId, remote.version())) {
+                    final SyncedState toNotify = remote;
+                    if (this.plugin.isEnabled()) {
+                        Bukkit.getScheduler().runTask(this.plugin, () -> {
+                            if (toNotify.paused() || toNotify.activeMeta() == null || !toNotify.activeMeta().isActiveAt(System.currentTimeMillis())) {
+                                this.sendDiscordStoppedAsync();
+                            } else {
+                                this.sendDiscordMetaAsync(toNotify.activeMeta());
+                            }
+                        });
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            this.dbConnected = false;
+            String compact = ResilientJdbc.describeCompact(ex);
+            if (!compact.equals(this.dbLastError)) {
+                this.dbLastError = compact;
+                this.plugin.getLogger().warning("[GeldMeta] Datenbank-Sync vorübergehend fehlgeschlagen: " + compact);
+            }
+        }
+    }
+
+    private void applyRemoteStateLocally(SyncedState remote, boolean broadcastIfActive) {
+        this.initialDbLoaded = true;
+        this.appliedDbVersion = remote.version();
+        this.paused = remote.paused();
+        if (remote.discordMessageId() != null && !remote.discordMessageId().isBlank()) {
+            this.discordMessageId = remote.discordMessageId();
+        }
+        synchronized (this.recentHistory) {
+            this.recentHistory.clear();
+            if (remote.recent() != null) {
+                this.recentHistory.addAll(remote.recent());
+            }
+        }
+        ActiveMeta meta = remote.activeMeta();
+        if (meta != null && meta.isActiveAt(System.currentTimeMillis()) && !remote.paused()) {
+            this.activeMeta = meta;
+            if (broadcastIfActive && this.plugin.isEnabled()) {
+                Bukkit.getScheduler().runTask(this.plugin, () -> this.broadcastMetaStart(meta));
+            }
+        } else {
+            this.activeMeta = null;
+        }
+        if (this.plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(this.plugin, this::saveState);
+        }
+    }
+
+    private static List<Material> appendRecentCopy(List<Material> current, Material next, int maxKeep) {
+        List<Material> copy = current == null ? new ArrayList<>() : new ArrayList<>(current);
+        if (next != null) {
+            copy.add(next);
+        }
+        while (copy.size() > maxKeep) {
+            copy.remove(0);
+        }
+        return copy;
     }
 
     // ------------------------------------------------------------------ Public Integration API (Market & Sell)
@@ -463,6 +788,38 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         this.recordHistory(material);
         this.saveState();
 
+        MetaSyncStore store = this.dbStore;
+        if (this.dbEnabled && store != null) {
+            List<Material> recentCopy;
+            synchronized (this.recentHistory) {
+                recentCopy = new ArrayList<>(this.recentHistory);
+            }
+            String label = this.resolveServerLabel();
+            SyncedState next = new SyncedState(0L, meta, false, recentCopy, this.discordMessageId, label);
+            if (announce) {
+                this.broadcastMetaStart(meta);
+            }
+            this.dbExecutor.submit(() -> {
+                try {
+                    long newVersion = store.forceSetState(next);
+                    this.appliedDbVersion = newVersion;
+                    this.initialDbLoaded = true;
+                    this.dbConnected = true;
+                    this.dbLastError = "";
+                    if (announce && this.wantsLocalWebhook() && this.webhookOwner && !this.webhookBlockedByConflict) {
+                        if (store.tryClaimWebhookDelivery(this.serverId, newVersion) && this.plugin.isEnabled()) {
+                            Bukkit.getScheduler().runTask(this.plugin, () -> this.sendDiscordMetaAsync(meta));
+                        }
+                    }
+                } catch (Exception ex) {
+                    this.dbConnected = false;
+                    this.dbLastError = ResilientJdbc.describeCompact(ex);
+                    this.plugin.getLogger().warning("[GeldMeta] Konnte Geld-Meta nicht in Datenbank speichern: " + this.dbLastError);
+                }
+            });
+            return;
+        }
+
         if (announce) {
             this.broadcastMetaStart(meta);
             this.sendDiscordMetaAsync(meta);
@@ -473,6 +830,36 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         this.activeMeta = null;
         this.paused = true;
         this.saveState();
+
+        MetaSyncStore store = this.dbStore;
+        if (this.dbEnabled && store != null) {
+            List<Material> recentCopy;
+            synchronized (this.recentHistory) {
+                recentCopy = new ArrayList<>(this.recentHistory);
+            }
+            String label = this.resolveServerLabel();
+            SyncedState next = new SyncedState(0L, null, true, recentCopy, this.discordMessageId, label);
+            this.dbExecutor.submit(() -> {
+                try {
+                    long newVersion = store.forceSetState(next);
+                    this.appliedDbVersion = newVersion;
+                    this.initialDbLoaded = true;
+                    this.dbConnected = true;
+                    this.dbLastError = "";
+                    if (notifyDiscord && this.wantsLocalWebhook() && this.webhookOwner && !this.webhookBlockedByConflict) {
+                        if (store.tryClaimWebhookDelivery(this.serverId, newVersion) && this.plugin.isEnabled()) {
+                            Bukkit.getScheduler().runTask(this.plugin, this::sendDiscordStoppedAsync);
+                        }
+                    }
+                } catch (Exception ex) {
+                    this.dbConnected = false;
+                    this.dbLastError = ResilientJdbc.describeCompact(ex);
+                    this.plugin.getLogger().warning("[GeldMeta] Konnte Stop-Status nicht in Datenbank speichern: " + this.dbLastError);
+                }
+            });
+            return;
+        }
+
         if (notifyDiscord) {
             this.sendDiscordStoppedAsync();
         }
@@ -633,7 +1020,8 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     }
 
     private void sendDiscordMetaAsync(ActiveMeta meta) {
-        if (!this.config.getBoolean("discord.enabled", false)) return;
+        if (!this.wantsLocalWebhook()) return;
+        if (this.dbEnabled && (!this.webhookOwner || this.webhookBlockedByConflict)) return;
         String webhookUrl = this.config.getString("discord.webhook-url", "").trim();
         if (webhookUrl.isEmpty()) return;
 
@@ -678,12 +1066,22 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 if (this.plugin.isEnabled()) {
                     Bukkit.getScheduler().runTask(this.plugin, this::saveState);
                 }
+                MetaSyncStore store = this.dbStore;
+                if (this.dbEnabled && store != null) {
+                    String savedMsgId = res.messageId();
+                    this.dbExecutor.submit(() -> {
+                        try {
+                            store.updateDiscordMessageId(savedMsgId);
+                        } catch (Exception ignored) {}
+                    });
+                }
             }
         });
     }
 
     private void sendDiscordStoppedAsync() {
-        if (!this.config.getBoolean("discord.enabled", false)) return;
+        if (!this.wantsLocalWebhook()) return;
+        if (this.dbEnabled && (!this.webhookOwner || this.webhookBlockedByConflict)) return;
         String webhookUrl = this.config.getString("discord.webhook-url", "").trim();
         if (webhookUrl.isEmpty()) return;
 
@@ -754,6 +1152,45 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             this.sendPath(sender, "messages.reloaded", "&aGeld-Meta-Konfiguration wurde neu geladen.");
             return true;
         }
+        if ("status".equals(sub)) {
+            ActiveMeta meta = this.getActiveMeta();
+            String dbInfo;
+            if (!this.dbEnabled) {
+                dbInfo = "&7Lokal (state.yml)";
+            } else if (this.dbConnected) {
+                dbInfo = "&aVerbunden &8(&7v" + Math.max(0L, this.appliedDbVersion) + "&8)";
+            } else {
+                dbInfo = "&cFehler &8(" + (this.dbLastError.isEmpty() ? "nicht verbunden" : this.dbLastError) + "&8)";
+            }
+            String webhookInfo;
+            if (!this.config.getBoolean("discord.enabled", false)) {
+                webhookInfo = "&7Deaktiviert (&fdiscord.enabled: false&7)";
+            } else if (!this.wantsLocalWebhook()) {
+                webhookInfo = "&eAktiviert, aber keine gültige webhook-url";
+            } else if (!this.dbEnabled) {
+                webhookInfo = "&aAktiv &8(lokal)";
+            } else if (this.webhookBlockedByConflict) {
+                webhookInfo = "&cBLOCKIERT &8(bereits aktiv auf &e" + this.webhookConflictOwner + "&8)";
+            } else if (this.webhookOwner) {
+                webhookInfo = "&aAktiv &8(&aWebhook-Owner&8)";
+            } else {
+                webhookInfo = "&eWarte auf DB-Sync...";
+            }
+            this.send(sender, "&6&l✦ Geld-Meta Status &8(&7Server: &f" + this.resolveServerLabel() + "&8)");
+            this.send(sender, "&7Datenbank: " + dbInfo);
+            this.send(sender, "&7Discord-Webhook: " + webhookInfo);
+            if (meta != null) {
+                this.sendWithMaterial(
+                        sender,
+                        "&7Aktive Meta: &e%item% &8(&a" + meta.formattedMultiplier() + "x&7, &f"
+                                + formatDuration(meta.remainingSeconds(System.currentTimeMillis())) + "&8)",
+                        meta.material()
+                );
+            } else {
+                this.send(sender, "&7Aktive Meta: &8" + (this.paused ? "Pausiert" : "Keine"));
+            }
+            return true;
+        }
         if ("next".equals(sub)) {
             if (!this.rotateRandomMeta(true)) {
                 this.sendPath(sender, "messages.no-pool-items", "&cEs wurden keine gültigen Items im Geld-Meta-Pool gefunden.");
@@ -812,7 +1249,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             return true;
         }
 
-        this.sendPath(sender, "messages.usage", "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|reload>");
+        this.sendPath(sender, "messages.usage", "&7Verwendung: &f/geldmeta &7oder &f/geldmeta <next|set <Material> [Multiplikator] [Minuten]|stop|status|reload>");
         return true;
     }
 
@@ -824,7 +1261,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
         if (args.length == 1) {
             String partial = args[0].toLowerCase(Locale.ROOT);
-            return List.of("next", "set", "stop", "reload").stream().filter(s -> s.startsWith(partial)).toList();
+            return List.of("next", "set", "stop", "status", "reload").stream().filter(s -> s.startsWith(partial)).toList();
         }
         if (args.length == 2 && "set".equalsIgnoreCase(args[0])) {
             String partial = args[1].toUpperCase(Locale.ROOT);
@@ -865,6 +1302,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     private void loadState() {
         if (!this.stateFile.isFile()) return;
         YamlConfiguration yml = YamlConfiguration.loadConfiguration(this.stateFile);
+        this.serverId = yml.getString("server-id", "");
         this.paused = yml.getBoolean("paused", false);
         this.discordMessageId = yml.getString("discord-message-id", "");
         this.recentHistory.clear();
@@ -887,6 +1325,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
     private void saveState() {
         YamlConfiguration yml = new YamlConfiguration();
+        yml.set("server-id", this.serverId == null ? "" : this.serverId);
         yml.set("paused", this.paused);
         yml.set("discord-message-id", this.discordMessageId == null ? "" : this.discordMessageId);
         List<String> recentNames = new ArrayList<>();
@@ -1101,6 +1540,390 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 } catch (Exception ignored) {}
             }
             return new WebhookResult(ok, messageId, status, ok ? "" : "http_" + status);
+        }
+    }
+
+    // ------------------------------------------------------------------ Database Sync Store (MySQL / MariaDB + ResilientJdbc)
+
+    public static DbSettings parseDbSettings(YamlConfiguration cfg) {
+        boolean enabled = cfg != null && cfg.getBoolean("database.enabled", false);
+        String rawType = cfg == null ? "mysql" : cfg.getString("database.type", "mysql").trim().toLowerCase(Locale.ROOT);
+        String customUrl = cfg == null ? "" : cfg.getString("database.jdbc-url", "").trim();
+        String host = cfg == null ? "localhost" : cfg.getString("database.host", "localhost").trim();
+        int port = cfg == null ? 3306 : Math.max(1, Math.min(65535, cfg.getInt("database.port", 3306)));
+        String dbName = cfg == null ? "greenattack" : cfg.getString("database.name", "greenattack").trim();
+        String user = cfg == null ? "" : cfg.getString("database.user", "");
+        String password = cfg == null ? "" : cfg.getString("database.password", "");
+        String rawPrefix = cfg == null ? "ga_" : cfg.getString("database.table-prefix", "ga_");
+        String prefix = rawPrefix == null ? "ga_" : rawPrefix.replaceAll("[^A-Za-z0-9_]", "");
+        if (prefix.isEmpty()) prefix = "ga_";
+        int pollSec = cfg == null ? 5 : Math.max(2, Math.min(300, cfg.getInt("database.poll-interval-seconds", 5)));
+        long leaseTtlMs = Math.max(30_000L, pollSec * 4_000L);
+
+        boolean mariadb;
+        String jdbcUrl = "";
+        String displayTarget = "";
+        if (!customUrl.isEmpty()) {
+            jdbcUrl = customUrl;
+            mariadb = customUrl.toLowerCase(Locale.ROOT).startsWith("jdbc:mariadb:");
+            displayTarget = "(jdbc-url)";
+        } else {
+            mariadb = "mariadb".equals(rawType);
+            if (!host.isEmpty() && !dbName.isEmpty()) {
+                String base = (mariadb ? "jdbc:mariadb://" : "jdbc:mysql://") + host + ":" + port + "/" + dbName;
+                jdbcUrl = base + (mariadb
+                        ? "?connectTimeout=5000&socketTimeout=10000"
+                        : "?connectTimeout=5000&socketTimeout=10000&characterEncoding=UTF-8");
+                displayTarget = host + ":" + port + "/" + dbName;
+            }
+        }
+        String driverClass = mariadb ? "org.mariadb.jdbc.Driver" : "com.mysql.cj.jdbc.Driver";
+        return new DbSettings(enabled, mariadb, jdbcUrl, user, password, prefix, driverClass, displayTarget, pollSec, leaseTtlMs);
+    }
+
+    public static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception ex) {
+            return Integer.toHexString(Objects.hashCode(input));
+        }
+    }
+
+    private static String encodeRecentCsv(List<Material> recent) {
+        if (recent == null || recent.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (Material m : recent) {
+            if (m == null) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(m.name());
+        }
+        return sb.toString();
+    }
+
+    private static List<Material> decodeRecentCsv(String csv) {
+        if (csv == null || csv.isBlank()) return List.of();
+        List<Material> out = new ArrayList<>();
+        for (String part : csv.split(",")) {
+            Material m = Material.matchMaterial(part.trim());
+            if (m != null) out.add(m);
+        }
+        return out;
+    }
+
+    public static final class JdbcMetaSyncStore implements MetaSyncStore {
+        private static final String LOCK_KEY = "primary_webhook";
+        private final DbSettings settings;
+        private final String stateTable;
+        private final String lockTable;
+        private volatile boolean tablesReady;
+
+        public JdbcMetaSyncStore(DbSettings settings) {
+            this.settings = Objects.requireNonNull(settings);
+            this.stateTable = settings.tablePrefix() + "geldmeta_state";
+            this.lockTable = settings.tablePrefix() + "geldmeta_webhook_lock";
+        }
+
+        private Connection openConnection() throws SQLException {
+            try {
+                Class.forName(this.settings.driverClass());
+            } catch (ClassNotFoundException ex) {
+                throw new SQLException("JDBC-Treiber nicht gefunden: " + this.settings.driverClass(), ex);
+            }
+            Connection conn = ResilientJdbc.getConnection(this.settings.jdbcUrl(), this.settings.user(), this.settings.password());
+            if (!this.tablesReady) {
+                try (Statement st = conn.createStatement()) {
+                    st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + this.stateTable + "` ("
+                            + "id TINYINT NOT NULL PRIMARY KEY,"
+                            + "version BIGINT NOT NULL DEFAULT 0,"
+                            + "material VARCHAR(64) NULL,"
+                            + "display_name VARCHAR(128) NULL,"
+                            + "multiplier DOUBLE NOT NULL DEFAULT 1.0,"
+                            + "started_at BIGINT NOT NULL DEFAULT 0,"
+                            + "ends_at BIGINT NOT NULL DEFAULT 0,"
+                            + "paused TINYINT(1) NOT NULL DEFAULT 0,"
+                            + "recent_csv TEXT NULL,"
+                            + "discord_message_id VARCHAR(64) NULL,"
+                            + "updated_by VARCHAR(64) NULL,"
+                            + "updated_at BIGINT NOT NULL DEFAULT 0"
+                            + ")");
+                    st.executeUpdate("INSERT IGNORE INTO `" + this.stateTable + "` (id, version) VALUES (1, 0)");
+                    st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + this.lockTable + "` ("
+                            + "lock_key VARCHAR(32) NOT NULL PRIMARY KEY,"
+                            + "owner_server_id VARCHAR(64) NOT NULL,"
+                            + "owner_label VARCHAR(64) NOT NULL,"
+                            + "webhook_hash VARCHAR(64) NOT NULL,"
+                            + "heartbeat_at BIGINT NOT NULL,"
+                            + "last_sent_version BIGINT NOT NULL DEFAULT 0"
+                            + ")");
+                }
+                this.tablesReady = true;
+            }
+            return conn;
+        }
+
+        @Override
+        public SyncedState loadState() throws SQLException {
+            try (Connection conn = openConnection();
+                 PreparedStatement ps = conn.prepareStatement(
+                         "SELECT version, material, display_name, multiplier, started_at, ends_at, paused, recent_csv, discord_message_id, updated_by "
+                                 + "FROM `" + this.stateTable + "` WHERE id = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return new SyncedState(0L, null, false, List.of(), "", "");
+                }
+                long version = rs.getLong("version");
+                String matName = rs.getString("material");
+                String displayName = rs.getString("display_name");
+                double mult = rs.getDouble("multiplier");
+                long startedAt = rs.getLong("started_at");
+                long endsAt = rs.getLong("ends_at");
+                boolean isPaused = rs.getBoolean("paused");
+                List<Material> recent = decodeRecentCsv(rs.getString("recent_csv"));
+                String msgId = rs.getString("discord_message_id");
+                String updatedBy = rs.getString("updated_by");
+
+                ActiveMeta meta = null;
+                if (matName != null && !matName.isBlank()) {
+                    Material m = Material.matchMaterial(matName);
+                    if (m != null && mult > 1.0 && endsAt > 0L) {
+                        String safeDisplay = (displayName == null || displayName.isBlank()) ? prettifyMaterialName(m) : displayName;
+                        meta = new ActiveMeta(m, safeDisplay, mult, startedAt, endsAt);
+                    }
+                }
+                return new SyncedState(version, meta, isPaused, recent, msgId == null ? "" : msgId, updatedBy == null ? "" : updatedBy);
+            }
+        }
+
+        @Override
+        public boolean tryCompareAndSetState(long expectedVersion, SyncedState nextState) throws SQLException {
+            try (Connection conn = openConnection();
+                 PreparedStatement ps = conn.prepareStatement(
+                         "UPDATE `" + this.stateTable + "` SET version = version + 1, material = ?, display_name = ?, multiplier = ?, "
+                                 + "started_at = ?, ends_at = ?, paused = ?, recent_csv = ?, updated_by = ?, updated_at = ? "
+                                 + "WHERE id = 1 AND version = ?")) {
+                bindStateParams(ps, nextState);
+                ps.setLong(10, expectedVersion);
+                return ps.executeUpdate() == 1;
+            }
+        }
+
+        @Override
+        public long forceSetState(SyncedState nextState) throws SQLException {
+            try (Connection conn = openConnection()) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE `" + this.stateTable + "` SET version = version + 1, material = ?, display_name = ?, multiplier = ?, "
+                                + "started_at = ?, ends_at = ?, paused = ?, recent_csv = ?, updated_by = ?, updated_at = ? "
+                                + "WHERE id = 1")) {
+                    bindStateParams(ps, nextState);
+                    ps.executeUpdate();
+                }
+                try (PreparedStatement sel = conn.prepareStatement("SELECT version FROM `" + this.stateTable + "` WHERE id = 1");
+                     ResultSet rs = sel.executeQuery()) {
+                    return rs.next() ? rs.getLong("version") : 1L;
+                }
+            }
+        }
+
+        private static void bindStateParams(PreparedStatement ps, SyncedState nextState) throws SQLException {
+            ActiveMeta meta = nextState.activeMeta();
+            if (meta != null) {
+                ps.setString(1, meta.material().name());
+                ps.setString(2, meta.displayName());
+                ps.setDouble(3, meta.multiplier());
+                ps.setLong(4, meta.startedAtMillis());
+                ps.setLong(5, meta.endsAtMillis());
+            } else {
+                ps.setString(1, null);
+                ps.setString(2, null);
+                ps.setDouble(3, 1.0);
+                ps.setLong(4, 0L);
+                ps.setLong(5, 0L);
+            }
+            ps.setBoolean(6, nextState.paused());
+            ps.setString(7, encodeRecentCsv(nextState.recent()));
+            ps.setString(8, nextState.updatedBy() == null ? "" : nextState.updatedBy());
+            ps.setLong(9, System.currentTimeMillis());
+        }
+
+        @Override
+        public void updateDiscordMessageId(String messageId) throws SQLException {
+            try (Connection conn = openConnection();
+                 PreparedStatement ps = conn.prepareStatement(
+                         "UPDATE `" + this.stateTable + "` SET discord_message_id = ? WHERE id = 1")) {
+                ps.setString(1, messageId == null ? "" : messageId);
+                ps.executeUpdate();
+            }
+        }
+
+        @Override
+        public WebhookLockDecision tryAcquireOrRenewWebhookLock(String serverId, String serverLabel, String webhookHash, long nowMillis, long leaseTtlMillis) throws SQLException {
+            long staleBefore = nowMillis - Math.max(5_000L, leaseTtlMillis);
+            try (Connection conn = openConnection()) {
+                try (PreparedStatement upd = conn.prepareStatement(
+                        "UPDATE `" + this.lockTable + "` SET owner_server_id = ?, owner_label = ?, webhook_hash = ?, heartbeat_at = ? "
+                                + "WHERE lock_key = ? AND (owner_server_id = ? OR heartbeat_at < ?)")) {
+                    upd.setString(1, serverId);
+                    upd.setString(2, serverLabel);
+                    upd.setString(3, webhookHash);
+                    upd.setLong(4, nowMillis);
+                    upd.setString(5, LOCK_KEY);
+                    upd.setString(6, serverId);
+                    upd.setLong(7, staleBefore);
+                    if (upd.executeUpdate() == 1) {
+                        return readLockRow(conn, serverId);
+                    }
+                }
+                try (PreparedStatement ins = conn.prepareStatement(
+                        "INSERT IGNORE INTO `" + this.lockTable + "` (lock_key, owner_server_id, owner_label, webhook_hash, heartbeat_at, last_sent_version) "
+                                + "VALUES (?, ?, ?, ?, ?, 0)")) {
+                    ins.setString(1, LOCK_KEY);
+                    ins.setString(2, serverId);
+                    ins.setString(3, serverLabel);
+                    ins.setString(4, webhookHash);
+                    ins.setLong(5, nowMillis);
+                    if (ins.executeUpdate() == 1) {
+                        return new WebhookLockDecision(true, serverId, serverLabel, 0L);
+                    }
+                }
+                return readLockRow(conn, serverId);
+            }
+        }
+
+        private WebhookLockDecision readLockRow(Connection conn, String requesterId) throws SQLException {
+            try (PreparedStatement sel = conn.prepareStatement(
+                    "SELECT owner_server_id, owner_label, last_sent_version FROM `" + this.lockTable + "` WHERE lock_key = ?")) {
+                sel.setString(1, LOCK_KEY);
+                try (ResultSet rs = sel.executeQuery()) {
+                    if (!rs.next()) {
+                        return new WebhookLockDecision(false, "", "", 0L);
+                    }
+                    String ownerId = rs.getString("owner_server_id");
+                    String ownerLabel = rs.getString("owner_label");
+                    long lastSent = rs.getLong("last_sent_version");
+                    return new WebhookLockDecision(requesterId.equals(ownerId), ownerId, ownerLabel, lastSent);
+                }
+            }
+        }
+
+        @Override
+        public void releaseWebhookLock(String serverId) throws SQLException {
+            try (Connection conn = openConnection();
+                 PreparedStatement del = conn.prepareStatement(
+                         "DELETE FROM `" + this.lockTable + "` WHERE lock_key = ? AND owner_server_id = ?")) {
+                del.setString(1, LOCK_KEY);
+                del.setString(2, serverId);
+                del.executeUpdate();
+            }
+        }
+
+        @Override
+        public boolean tryClaimWebhookDelivery(String serverId, long version) throws SQLException {
+            try (Connection conn = openConnection();
+                 PreparedStatement upd = conn.prepareStatement(
+                         "UPDATE `" + this.lockTable + "` SET last_sent_version = ? "
+                                 + "WHERE lock_key = ? AND owner_server_id = ? AND last_sent_version < ?")) {
+                upd.setLong(1, version);
+                upd.setString(2, LOCK_KEY);
+                upd.setString(3, serverId);
+                upd.setLong(4, version);
+                return upd.executeUpdate() == 1;
+            }
+        }
+    }
+
+    /** Thread-sicherer In-Memory-Store mit identischer Semantik wie JdbcMetaSyncStore für Unit-Tests. */
+    public static final class InMemoryMetaSyncStore implements MetaSyncStore {
+        private SyncedState state = new SyncedState(0L, null, false, List.of(), "", "");
+        private String lockOwnerId;
+        private String lockOwnerLabel;
+        private String lockWebhookHash;
+        private long lockHeartbeatAt;
+        private long lockLastSentVersion;
+
+        @Override
+        public synchronized SyncedState loadState() {
+            return this.state;
+        }
+
+        @Override
+        public synchronized boolean tryCompareAndSetState(long expectedVersion, SyncedState nextState) {
+            if (this.state.version() != expectedVersion) {
+                return false;
+            }
+            this.state = new SyncedState(
+                    expectedVersion + 1L,
+                    nextState.activeMeta(),
+                    nextState.paused(),
+                    nextState.recent() == null ? List.of() : List.copyOf(nextState.recent()),
+                    this.state.discordMessageId(),
+                    nextState.updatedBy()
+            );
+            return true;
+        }
+
+        @Override
+        public synchronized long forceSetState(SyncedState nextState) {
+            long nextVersion = this.state.version() + 1L;
+            this.state = new SyncedState(
+                    nextVersion,
+                    nextState.activeMeta(),
+                    nextState.paused(),
+                    nextState.recent() == null ? List.of() : List.copyOf(nextState.recent()),
+                    this.state.discordMessageId(),
+                    nextState.updatedBy()
+            );
+            return nextVersion;
+        }
+
+        @Override
+        public synchronized void updateDiscordMessageId(String messageId) {
+            this.state = new SyncedState(
+                    this.state.version(),
+                    this.state.activeMeta(),
+                    this.state.paused(),
+                    this.state.recent(),
+                    messageId == null ? "" : messageId,
+                    this.state.updatedBy()
+            );
+        }
+
+        @Override
+        public synchronized WebhookLockDecision tryAcquireOrRenewWebhookLock(String serverId, String serverLabel, String webhookHash, long nowMillis, long leaseTtlMillis) {
+            long staleBefore = nowMillis - Math.max(5_000L, leaseTtlMillis);
+            if (this.lockOwnerId == null || this.lockOwnerId.equals(serverId) || this.lockHeartbeatAt < staleBefore) {
+                this.lockOwnerId = serverId;
+                this.lockOwnerLabel = serverLabel;
+                this.lockWebhookHash = webhookHash;
+                this.lockHeartbeatAt = nowMillis;
+                return new WebhookLockDecision(true, this.lockOwnerId, this.lockOwnerLabel, this.lockLastSentVersion);
+            }
+            return new WebhookLockDecision(false, this.lockOwnerId, this.lockOwnerLabel, this.lockLastSentVersion);
+        }
+
+        @Override
+        public synchronized void releaseWebhookLock(String serverId) {
+            if (this.lockOwnerId != null && this.lockOwnerId.equals(serverId)) {
+                this.lockOwnerId = null;
+                this.lockOwnerLabel = null;
+                this.lockWebhookHash = null;
+                this.lockHeartbeatAt = 0L;
+            }
+        }
+
+        @Override
+        public synchronized boolean tryClaimWebhookDelivery(String serverId, long version) {
+            if (this.lockOwnerId != null && this.lockOwnerId.equals(serverId) && this.lockLastSentVersion < version) {
+                this.lockLastSentVersion = version;
+                return true;
+            }
+            return false;
         }
     }
 }
