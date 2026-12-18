@@ -6,6 +6,7 @@
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
 - **Datenbanktreiber**: `mysql-connector-j` & `mariadb-java-client` werden über Paper-`libraries` automatisch geladen
 - **Downloads**: Die fertige `.jar`-Datei und das Source-Archiv liegen in den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases)
+- **Integrierter OP-Update-Checker**: Fest im Plugin-Kern verankert — prüft asynchron über GitHub Releases auf neuere stabile Versionen und benachrichtigt ausschließlich Operatoren (OPs) beim Betreten dieses Servers einmalig mit klickbarem Direkt-Download & GitHub-Release-Link
 
 ---
 

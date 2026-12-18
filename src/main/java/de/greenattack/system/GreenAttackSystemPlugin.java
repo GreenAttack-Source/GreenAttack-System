@@ -123,6 +123,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private DuelFeature duelFeature;
    private DiscordSyncFeature discordSyncFeature;
    private GeldMetaFeature geldMetaFeature;
+   private UpdateChecker updateChecker;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
    private final Map<String, Command> savedFeatureCommands = new ConcurrentHashMap<>();
    private final Map<String, Command> displacedCommands = new ConcurrentHashMap<>();
@@ -408,6 +409,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       new OfflineTabCompleteBridge(this);
       this.syncEnabledFeatures();
       this.syncPlaceholderExpansions();
+      this.updateChecker = new UpdateChecker(this);
+      this.getServer().getPluginManager().registerEvents(this.updateChecker, this);
+      this.updateChecker.start();
       this.getLogger().info("GreenAttack System ist aktiv. Bypass-Permission: " + this.bypassPermission);
    }
 
@@ -537,6 +541,10 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       return this.geldMetaFeature;
    }
 
+   public UpdateChecker getUpdateChecker() {
+      return this.updateChecker;
+   }
+
    public SellFeature getSellFeature() {
       return this.sellFeature;
    }
@@ -643,6 +651,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
       if (this.geldMetaFeature != null) {
          this.geldMetaFeature.shutdownFeature();
+      }
+      if (this.updateChecker != null) {
+         this.updateChecker.shutdown();
       }
 
       this.getServer().getMessenger().unregisterOutgoingPluginChannel(this, "BungeeCord");
@@ -1104,6 +1115,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          this.applyPermissionSetting();
          this.applyConfiguredSlotLimit();
          this.applyAdvancementAnnouncementRule();
+         if (this.updateChecker != null) {
+            this.updateChecker.reload();
+         }
       }, failed);
       this.reloadSafely("Economy", this::setupEconomy, failed);
       int reloadedCount = this.reloadFeatures(failed);
