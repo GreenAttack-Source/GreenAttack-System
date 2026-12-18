@@ -5,7 +5,7 @@
 - **Kompatibilität**: **ausschließlich PaperMC** (Minecraft: Java Edition) – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (**Java 21+**, **ohne NMS**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
 - **Datenbanktreiber**: `mysql-connector-j` & `mariadb-java-client` werden über Paper-`libraries` automatisch geladen
-- **Downloads**: Die fertige `.jar`-Datei und das Source-Archiv liegen in den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases)
+- **Downloads**: Die fertige `.jar`-Datei liegt in den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases)
 - **Interaktives Help-GUI & Kurz-Befehle**: `/ga help` (`/greenattack help`) öffnet ein modernes 6-Reihen-Hilfemenü mit Kategorien, Suche und direktem Klick-Ausführen/Vorschlagen — zeigt ausschließlich aktivierte Befehle an, die der Spieler wirklich besitzt (inkl. strenger LuckPerms-`true`/`false`-Auswertung). Zusätzlich sind alle Befehle auch über `/ga` sowie den Kurz-Namespace `/ga-system:<befehl>` (neben `/greenattack-system:<befehl>`) erreichbar.
 - **Integrierter OP-Update-Checker**: Fest im Plugin-Kern verankert — prüft asynchron über GitHub Releases auf neuere stabile Versionen und benachrichtigt ausschließlich Operatoren (OPs) beim Betreten dieses Servers einmalig mit klickbarem Direkt-Download & GitHub-Release-Link
 
@@ -281,4 +281,4 @@ Voraussetzung ist ein installiertes **JDK 21** (oder neuer). Im Projektverzeichn
 .\gradlew.bat clean test build --no-daemon
 ```
 
-Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.jar` (Quellcode-Archiv: `lib/GreenAttack-System-5.6-sources.zip`).
+Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.jar`.
