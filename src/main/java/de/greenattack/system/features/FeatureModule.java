@@ -102,6 +102,15 @@ public abstract class FeatureModule {
       return this.featureName;
    }
 
+   public final String getConfigString(String path, String fallback) {
+      YamlConfiguration cfg = this.config;
+      if (cfg == null || path == null || path.isBlank()) {
+         return fallback;
+      }
+      String val = cfg.getString(path, fallback);
+      return (val == null || val.isBlank()) ? fallback : val;
+   }
+
    private void cleanupLegacyFeaturePrefixSettings() {
       boolean changed = false;
       if (this.config.contains("prefix")) {

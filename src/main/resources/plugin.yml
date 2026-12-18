@@ -10,8 +10,9 @@ libraries:
   - org.mariadb.jdbc:mariadb-java-client:3.5.3
 commands:
   greenattack:
-    description: Serverweite Admin-Befehle des GreenAttack-Systems.
-    usage: /greenattack <reload|slots <anzahl>>
+    description: Öffnet das GreenAttack-Hilfemenü oder führt Admin-Befehle aus.
+    aliases: [ga]
+    usage: /ga <help|reload|slots <anzahl>>
   slots:
     description: Ändert das Spielerlimit dieses Paper-Servers.
     usage: /slots <anzahl>
@@ -237,6 +238,9 @@ commands:
     aliases: [meta]
     usage: /geldmeta [next|set <Material> [Multiplikator] [Minuten]|stop|sync|status|reload]
 permissions:
+  system.help:
+    description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
+    default: true
   system.admin:
     description: Administrative Vollberechtigung für alle GreenAttack-System-Funktionen.
     default: false

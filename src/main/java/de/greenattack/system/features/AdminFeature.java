@@ -71,7 +71,25 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
          return delegated.executor.onCommand(sender, command, label, args);
       }
       String adminPerm = this.config.getString("permissions.admin", ADMIN_PERMISSION);
-      boolean isReloadCall = command.getName().equalsIgnoreCase("greenattack")
+      boolean isGreenAttackCmd = command.getName().equalsIgnoreCase("greenattack");
+      if (isGreenAttackCmd) {
+         if (args.length == 0) {
+            if (sender instanceof Player && this.plugin.getHelpMenuGui() != null) {
+               this.plugin.getHelpMenuGui().open(sender, null);
+               return true;
+            }
+            this.sendPath(sender, "messages.usage-greenattack", "&7Verwendung: &f/ga help &7| &f/ga reload &7| &f/ga slots <anzahl>");
+            return true;
+         }
+         if (args[0].equalsIgnoreCase("help") || args[0].equalsIgnoreCase("hilfe") || args[0].equals("?")) {
+            String filter = args.length >= 2 ? String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length)) : null;
+            if (this.plugin.getHelpMenuGui() != null) {
+               this.plugin.getHelpMenuGui().open(sender, filter);
+            }
+            return true;
+         }
+      }
+      boolean isReloadCall = isGreenAttackCmd
          && args.length == 1
          && args[0].equalsIgnoreCase("reload");
       if (isReloadCall) {
@@ -119,7 +137,7 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
          if (args.length == 2 && args[0].equalsIgnoreCase("slots")) {
             this.plugin.setSlotLimit(sender, args[1]);
          } else {
-            this.sendPath(sender, "messages.usage-greenattack", "&7Verwendung: &f/greenattack reload &7oder &f/greenattack slots <anzahl>");
+            this.sendPath(sender, "messages.usage-greenattack", "&7Verwendung: &f/ga help &7| &f/ga reload &7| &f/ga slots <anzahl>");
          }
          return true;
       }
@@ -132,11 +150,37 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
       if (delegated != null) {
          return delegated.completer == null ? List.of() : delegated.completer.onTabComplete(sender, command, alias, args);
       }
+      String adminPerm = this.config.getString("permissions.admin", ADMIN_PERMISSION);
+      if (command.getName().equalsIgnoreCase("greenattack")) {
+         boolean canHelp = this.plugin.getHelpMenuGui() != null && this.plugin.getHelpMenuGui().canOpenHelp(sender);
+         boolean canAdmin = this.isEnabled() && this.plugin.hasSystemPermission(sender, adminPerm);
+         if (args.length == 1) {
+            String partial = args[0].toLowerCase(Locale.ROOT);
+            List<String> suggestions = new ArrayList<>();
+            if (canHelp && "help".startsWith(partial)) {
+               suggestions.add("help");
+            }
+            if (canAdmin) {
+               if ("reload".startsWith(partial)) {
+                  suggestions.add("reload");
+               }
+               if ("slots".startsWith(partial)) {
+                  suggestions.add("slots");
+               }
+            }
+            return suggestions;
+         }
+         if (args.length == 2 && args[0].equalsIgnoreCase("help") && canHelp) {
+            return this.plugin.getHelpMenuGui().getTabSuggestions(sender, args[1]);
+         }
+         if (args.length == 2 && args[0].equalsIgnoreCase("slots") && canAdmin) {
+            return this.numberSuggestions(args[1]);
+         }
+         return List.of();
+      }
       if (!this.isEnabled()) {
          return List.of();
       }
-
-      String adminPerm = this.config.getString("permissions.admin", ADMIN_PERMISSION);
       if (command.getName().equalsIgnoreCase("reset-death")) {
          String resetDeathPerm = this.config.getString("permissions.reset-death", RESET_DEATH_PERMISSION);
          if (!this.hasFeaturePermission(sender, resetDeathPerm) && !this.hasFeaturePermission(sender, adminPerm)) {
@@ -152,14 +196,7 @@ public final class AdminFeature extends FeatureModule implements CommandExecutor
       if (command.getName().equalsIgnoreCase("slots") && args.length == 1) {
          return this.numberSuggestions(args[0]);
       }
-      if (!command.getName().equalsIgnoreCase("greenattack")) {
-         return List.of();
-      }
-      if (args.length == 1) {
-         String partial = args[0].toLowerCase(Locale.ROOT);
-         return List.of("reload", "slots").stream().filter(value -> value.startsWith(partial)).toList();
-      }
-      return args.length == 2 && args[0].equalsIgnoreCase("slots") ? this.numberSuggestions(args[1]) : List.of();
+      return List.of();
    }
 
    private void handleResetDeath(CommandSender sender, String targetName) {

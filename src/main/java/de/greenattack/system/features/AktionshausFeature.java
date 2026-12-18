@@ -114,12 +114,22 @@ public final class AktionshausFeature extends FeatureModule implements CommandEx
       return this.hasFeaturePermission(sender, perm) || sender.hasPermission("greenattack.markt.admin");
    }
 
-   private boolean hasUsePermission(Player player) {
+   public boolean canPlayerUse(CommandSender sender) {
+      if (sender == null) {
+         return false;
+      }
+      String perm = this.config.getString("permissions.use", "system.aktionshaus.use");
+      if (this.plugin.isPermissionExplicitlyDenied(sender, perm)) {
+         return false;
+      }
       if (!this.config.getBoolean("require-permission", false)) {
          return true;
       }
-      String perm = this.config.getString("permissions.use", "system.aktionshaus.use");
-      return this.hasFeaturePermission(player, perm) || player.hasPermission("greenattack.markt.use") || this.hasAdminPermission(player);
+      return this.hasFeaturePermission(sender, perm) || sender.hasPermission("greenattack.markt.use") || this.hasAdminPermission(sender);
+   }
+
+   private boolean hasUsePermission(Player player) {
+      return this.canPlayerUse(player);
    }
 
    // ------------------------------------------------------------------ Commands (/ah & /order)

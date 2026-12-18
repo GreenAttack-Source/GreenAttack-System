@@ -8,7 +8,7 @@ permissions:
 messages:
   disabled: "&cDas Admin-Feature ist derzeit deaktiviert."
   no-permission: "&cDazu hast du keine Rechte."
-  usage-greenattack: "&7Verwendung: &f/greenattack reload &7oder &f/greenattack slots <anzahl>"
+  usage-greenattack: "&7Verwendung: &f/ga help &7| &f/ga reload &7| &f/ga slots <anzahl>"
   usage-slots: "&7Verwendung: &f/slots <anzahl>"
   usage-reset-death: "&7Verwendung: &f/reset-death <spieler>"
   reset-death-not-found: "&cSpieler &f{player} &cwurde nicht gefunden."

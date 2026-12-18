@@ -446,7 +446,7 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
         }
 
         if ("link".equals(cmd)) {
-            if (!player.hasPermission(PERM_LINK)) {
+            if (!this.hasFeaturePermission(player, PERM_LINK)) {
                 sendMini(player, "messages.no-permission", "<red>Dazu hast du keine Berechtigung.");
                 return true;
             }
@@ -455,7 +455,7 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
         }
 
         if ("unlink".equals(cmd)) {
-            if (!player.hasPermission(PERM_UNLINK)) {
+            if (!this.hasFeaturePermission(player, PERM_UNLINK)) {
                 sendMini(player, "messages.no-permission", "<red>Dazu hast du keine Berechtigung.");
                 return true;
             }

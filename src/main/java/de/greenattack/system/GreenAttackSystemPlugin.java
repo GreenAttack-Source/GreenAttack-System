@@ -124,6 +124,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private DiscordSyncFeature discordSyncFeature;
    private GeldMetaFeature geldMetaFeature;
    private UpdateChecker updateChecker;
+   private HelpMenuGui helpMenuGui;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
    private final Map<String, Command> savedFeatureCommands = new ConcurrentHashMap<>();
    private final Map<String, Command> displacedCommands = new ConcurrentHashMap<>();
@@ -409,6 +410,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       new OfflineTabCompleteBridge(this);
       this.syncEnabledFeatures();
       this.syncPlaceholderExpansions();
+      this.helpMenuGui = new HelpMenuGui(this);
+      this.getServer().getPluginManager().registerEvents(this.helpMenuGui, this);
       this.updateChecker = new UpdateChecker(this);
       this.getServer().getPluginManager().registerEvents(this.updateChecker, this);
       this.updateChecker.start();
@@ -543,6 +546,82 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
    public UpdateChecker getUpdateChecker() {
       return this.updateChecker;
+   }
+
+   public HelpMenuGui getHelpMenuGui() {
+      return this.helpMenuGui;
+   }
+
+   public AdminFeature getAdminFeature() {
+      return this.adminFeature;
+   }
+
+   public ISignFeature getIsignFeature() {
+      return this.isignFeature;
+   }
+
+   public NewsFeature getNewsFeature() {
+      return this.newsFeature;
+   }
+
+   public ItemDatabaseFeature getItemDatabaseFeature() {
+      return this.itemDatabaseFeature;
+   }
+
+   public CustomCommandsFeature getCustomCommandsFeature() {
+      return this.customCommandsFeature;
+   }
+
+   public MonitoringFeature getMonitoringFeature() {
+      return this.monitoringFeature;
+   }
+
+   public AktionshausFeature getAktionshausFeature() {
+      return this.aktionshausFeature;
+   }
+
+   public RankFeature getRankFeature() {
+      return this.rankFeature;
+   }
+
+   public KitFeature getKitFeature() {
+      return this.kitFeature;
+   }
+
+   public CodeFeature getCodeFeature() {
+      return this.codeFeature;
+   }
+
+   public HomeFeature getHomeFeature() {
+      return this.homeFeature;
+   }
+
+   public PlaytimeFeature getPlaytimeFeature() {
+      return this.playtimeFeature;
+   }
+
+   public PayFeature getPayFeature() {
+      return this.payFeature;
+   }
+
+   public EconomyFeature getEconomyFeature() {
+      return this.economyFeature;
+   }
+
+   public GamemodeFeature getGamemodeFeature() {
+      return this.gamemodeFeature;
+   }
+
+   public ECFeature getEcFeature() {
+      return this.ecFeature;
+   }
+
+   public SpawnFeature getSpawnFeature() {
+      return this.spawnFeature;
+   }
+
+   public RtpFeature getRtpFeature() {
+      return this.rtpFeature;
    }
 
    public SellFeature getSellFeature() {
@@ -695,6 +774,110 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
    }
 
+   public enum PermissionCheckResult {
+      EXPLICIT_TRUE,
+      EXPLICIT_FALSE,
+      UNDEFINED
+   }
+
+   /**
+    * Fragt zuerst direkt LuckPerms (inkl. Gruppen, Wildcards, Kontexte und expliziter false-Negationen)
+    * und faellt sonst auf Bukkit isPermissionSet/hasPermission zurueck.
+    */
+   public PermissionCheckResult checkExplicitPermission(CommandSender sender, String permission) {
+      if (sender == null || permission == null || permission.isBlank()) {
+         return PermissionCheckResult.UNDEFINED;
+      }
+      if (sender instanceof Player player) {
+         try {
+            net.luckperms.api.LuckPerms lp = net.luckperms.api.LuckPermsProvider.get();
+            if (lp != null) {
+               net.luckperms.api.model.user.User user = lp.getPlayerAdapter(Player.class).getUser(player);
+               if (user != null) {
+                  net.luckperms.api.util.Tristate state = user.getCachedData().getPermissionData().checkPermission(permission);
+                  if (state == net.luckperms.api.util.Tristate.TRUE) {
+                     return PermissionCheckResult.EXPLICIT_TRUE;
+                  }
+                  if (state == net.luckperms.api.util.Tristate.FALSE) {
+                     return PermissionCheckResult.EXPLICIT_FALSE;
+                  }
+               }
+            }
+         } catch (Throwable ignored) {
+         }
+      }
+      if (sender.isPermissionSet(permission)) {
+         return sender.hasPermission(permission) ? PermissionCheckResult.EXPLICIT_TRUE : PermissionCheckResult.EXPLICIT_FALSE;
+      }
+      return PermissionCheckResult.UNDEFINED;
+   }
+
+   public boolean isPermissionExplicitlyDenied(CommandSender sender, String permission) {
+      return this.checkExplicitPermission(sender, permission) == PermissionCheckResult.EXPLICIT_FALSE;
+   }
+
+   /**
+    * Prueft Befehlsrechte fuer /ga help inkl. strenger LuckPerms true/false Auswertung:
+    * - Explizites true auf irgendeinem Knoten -> erlaubt.
+    * - Explizites false auf einem primaeren Knoten (ohne explizites true auf einem anderen) -> verweigert
+    *   (auch fuer OPs oder system.admin).
+    * - Sonst regulaere hasSystemPermission-Auswertung.
+    */
+   public boolean canUseCommandPermissions(CommandSender sender, List<String> primaryPermissions, List<String> fallbackPermissions) {
+      return evaluateCommandPermissions(
+         primaryPermissions,
+         fallbackPermissions,
+         perm -> this.checkExplicitPermission(sender, perm),
+         perm -> this.hasSystemPermission(sender, perm)
+      );
+   }
+
+   public static boolean evaluateCommandPermissions(
+      List<String> primaryPermissions,
+      List<String> fallbackPermissions,
+      java.util.function.Function<String, PermissionCheckResult> explicitChecker,
+      java.util.function.Predicate<String> effectiveChecker
+   ) {
+      List<String> primaries = primaryPermissions == null ? List.of() : primaryPermissions;
+      List<String> fallbacks = fallbackPermissions == null ? List.of() : fallbackPermissions;
+      boolean primaryExplicitlyDenied = false;
+
+      for (String perm : primaries) {
+         if (perm == null || perm.isBlank()) {
+            continue;
+         }
+         PermissionCheckResult explicit = explicitChecker.apply(perm);
+         if (explicit == PermissionCheckResult.EXPLICIT_TRUE) {
+            return true;
+         }
+         if (explicit == PermissionCheckResult.EXPLICIT_FALSE) {
+            primaryExplicitlyDenied = true;
+         }
+      }
+      for (String perm : fallbacks) {
+         if (perm == null || perm.isBlank()) {
+            continue;
+         }
+         if (explicitChecker.apply(perm) == PermissionCheckResult.EXPLICIT_TRUE) {
+            return true;
+         }
+      }
+      if (primaryExplicitlyDenied) {
+         return false;
+      }
+      for (String perm : primaries) {
+         if (perm != null && !perm.isBlank() && effectiveChecker.test(perm)) {
+            return true;
+         }
+      }
+      for (String perm : fallbacks) {
+         if (perm != null && !perm.isBlank() && effectiveChecker.test(perm)) {
+            return true;
+         }
+      }
+      return false;
+   }
+
    public boolean hasSystemPermission(CommandSender sender, String permission) {
       if (permission == null || permission.isBlank()) {
          return false;
@@ -703,17 +886,22 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       if (this.disabledFeaturePermissions.contains(lower)) {
          return false;
       }
-      if (sender.isPermissionSet(permission)) {
-         return sender.hasPermission(permission);
+      PermissionCheckResult explicit = this.checkExplicitPermission(sender, permission);
+      if (explicit == PermissionCheckResult.EXPLICIT_TRUE) {
+         return true;
+      }
+      if (explicit == PermissionCheckResult.EXPLICIT_FALSE) {
+         return false;
       }
       if (sender.hasPermission(permission)) {
          return true;
       }
       boolean isLimitBypass = this.isPlayerLimitBypassPermission(lower);
-      if (!isLimitBypass && lower.startsWith("system.") && !lower.equals("system.admin") && sender.hasPermission("system.admin")) {
+      boolean adminDenied = this.checkExplicitPermission(sender, "system.admin") == PermissionCheckResult.EXPLICIT_FALSE;
+      if (!isLimitBypass && !adminDenied && lower.startsWith("system.") && !lower.equals("system.admin") && sender.hasPermission("system.admin")) {
          return true;
       }
-      if (!isLimitBypass && lower.startsWith("system.") && sender instanceof Player player && player.isOp()) {
+      if (!isLimitBypass && !adminDenied && lower.startsWith("system.") && sender instanceof Player player && player.isOp()) {
          return true;
       }
       if (sender instanceof Player diagnosticPlayer && this.getConfig().getBoolean("debug.log-permission-denials", false)) {
@@ -961,10 +1149,12 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
                      }
                      knownCommands.put(lbl, cmd);
                      knownCommands.put("greenattack-system:" + lbl, cmd);
+                     knownCommands.put("ga-system:" + lbl, cmd);
                   }
                } else {
                   for (String lbl : labels) {
                      knownCommands.remove("greenattack-system:" + lbl, cmd);
+                     knownCommands.remove("ga-system:" + lbl, cmd);
                      if (knownCommands.remove(lbl, cmd)) {
                         Command displaced = this.displacedCommands.get(lbl);
                         if (displaced != null) {
@@ -1009,6 +1199,24 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
                   adminPermission.getChildren().remove(permName);
                   adminPermission.getChildren().remove(permKey);
                }
+            }
+         }
+      }
+
+      if (knownCommands != null) {
+         for (String coreCmdName : List.of("greenattack", "slots", "reset-death", "haupt-world")) {
+            PluginCommand coreCmd = this.getCommand(coreCmdName);
+            if (coreCmd == null) {
+               continue;
+            }
+            List<String> coreLabels = new ArrayList<>();
+            coreLabels.add(coreCmdName.toLowerCase(Locale.ROOT));
+            for (String alias : coreCmd.getAliases()) {
+               coreLabels.add(alias.toLowerCase(Locale.ROOT));
+            }
+            for (String lbl : coreLabels) {
+               knownCommands.put("greenattack-system:" + lbl, coreCmd);
+               knownCommands.put("ga-system:" + lbl, coreCmd);
             }
          }
       }

@@ -6,6 +6,7 @@
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
 - **Datenbanktreiber**: `mysql-connector-j` & `mariadb-java-client` werden über Paper-`libraries` automatisch geladen
 - **Downloads**: Die fertige `.jar`-Datei und das Source-Archiv liegen in den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases)
+- **Interaktives Help-GUI & Kurz-Befehle**: `/ga help` (`/greenattack help`) öffnet ein modernes 6-Reihen-Hilfemenü mit Kategorien, Suche und direktem Klick-Ausführen/Vorschlagen — zeigt ausschließlich aktivierte Befehle an, die der Spieler wirklich besitzt (inkl. strenger LuckPerms-`true`/`false`-Auswertung). Zusätzlich sind alle Befehle auch über `/ga` sowie den Kurz-Namespace `/ga-system:<befehl>` (neben `/greenattack-system:<befehl>`) erreichbar.
 - **Integrierter OP-Update-Checker**: Fest im Plugin-Kern verankert — prüft asynchron über GitHub Releases auf neuere stabile Versionen und benachrichtigt ausschließlich Operatoren (OPs) beim Betreten dieses Servers einmalig mit klickbarem Direkt-Download & GitHub-Release-Link
 
 ---
@@ -36,7 +37,7 @@
 1. Lade die aktuelle `GreenAttack-System-<Version>.jar` aus den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases) herunter und lege sie in den `plugins/`-Ordner deines Paper-Servers (Java 21+ erforderlich).
 2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 33 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
 3. Jedes Feature lässt sich in seiner eigenen `config.yml` über `enabled: true` / `enabled: false` einzeln ein- oder ausschalten. Deaktivierte Features schalten automatisch auch ihre Befehle und Berechtigungen ab.
-4. Änderungen an der Haupt- oder Feature-Konfiguration können im laufenden Betrieb über **`/greenattack reload`** neu geladen werden.
+4. Änderungen an der Haupt- oder Feature-Konfiguration können im laufenden Betrieb über **`/ga reload`** (`/greenattack reload`) neu geladen werden. Das interaktive Befehls-Hilfemenü öffnest du jederzeit mit **`/ga help`** (`/greenattack help`).
 
 ### Zentrale Einstellungen in `plugins/GreenAttack-System/config.yml`
 
@@ -136,7 +137,7 @@
 - **VeinMiner (`features/veinminer/`)**: Spieler-Befehl **`/veinminer`** (`system.veinminer`) schaltet Kettenabbau (Erze inkl. Deepslate-Paare sowie Holz-Logs/Stämme bis `max-blocks-per-click`, Standard `128`) direkt für das **aktuell gehaltene Werkzeug** (Axt oder Spitzhacke) ein und mit demselben Befehl wieder aus — deutlich erkennbar über eine konfigurierbare **Lore-Markierung** (`&a✦ VeinMiner &7(Aktiv)`). Löst beim Abbauen keine Fehlalarme im AntiCheat aus, während AntiCheat weiterhin normal aktiv bleibt (Sneaken baut weiterhin einzelne Blöcke ab).
 
 ### 9. Administration, Moderation, Performance & eigene Befehle
-- **Server-Verwaltung (`features/admin/`)**: `/greenattack reload`, `/greenattack slots <Anzahl>`, `/slots <Anzahl>` und `/reset-death <Spieler>` (setzt Todesstatistik & `deathCount`-Scoreboards für Online- und Offline-Spieler auf `0`).
+- **Server-Verwaltung (`features/admin/`)**: `/ga help [Kategorie|Suchwort]` (`/greenattack help`), `/ga reload` (`/greenattack reload`), `/ga slots <Anzahl>`, `/slots <Anzahl>` und `/reset-death <Spieler>` (setzt Todesstatistik & `deathCount`-Scoreboards für Online- und Offline-Spieler auf `0`). Alle Befehle sind zusätzlich über `/ga-system:<befehl>` und `/greenattack-system:<befehl>` erreichbar.
 - **Inventar- & Endertruhen-Inspektion (`features/inventory/`)**: `/invsee` (`/inv`) und `/ecsee` mit getrennten Lese- und Bearbeitungsrechten (`system.invsee.modify` / `system.ecsee.modify`).
 - **Fliegen & Spielmodus (`features/fly/`, `features/gamemode/`)**: `/fly [Spieler]` (mit `blocked-worlds`-Liste) sowie `/gamemode` (`/gm`, `/gms`, `/gmc`, `/gma`, `/gmsp`, `/gm0`–`/gm3`) mit einzeln vergebbaren Rechten pro Modus.
 - **Item-Datenbank (`features/db/`)**: `/db` und `/db hand` zum zentralen Speichern, Durchsuchen, Herausnehmen und Löschen benutzerdefinierter Items.
@@ -242,7 +243,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/customcmd <list\|reload\|create\|delete>` | `system.customcmd.admin` | Verwaltet eigene Befehle aus `features/create-cmds/config.yml`. |
 | `/link` (`/verify`) & `/unlink` (`/unverify`) | `system.discordsync.link`, `system.discordsync.unlink` | Erzeugt einen klickbaren Discord-Verifizierungs-Code (Click-to-Copy) bzw. hebt die Verknüpfung wieder auf. |
 | `/galink <reload\|sync [Spieler\|all]\|status>` | `greenattacklink.admin`, `system.discordsync.admin` | Lädt `features/discordsync/config.yml` neu, startet einen Sofort-Sync oder zeigt den Sync-Status an. |
-| `/greenattack <reload\|slots <Anzahl>>` & `/slots <Anzahl>` | `system.admin` | Lädt alle Konfigurationen neu oder ändert das Spielerlimit des Backends. |
+| `/ga [help [Kategorie\|Suche] \| reload \| slots <Anzahl>]` (`/greenattack`) & `/slots <Anzahl>` | `system.help` (Standard: alle), `system.admin` | Öffnet das moderne 6-Reihen-Help-GUI (nur eigene erlaubte Befehle inkl. LuckPerms `true`/`false`), lädt alle Configs neu oder ändert das Spielerlimit. |
 | `/reset-death <Spieler>` | `system.resetdeath` | Setzt die Tode eines Spielers (Minecraft-Todesstatistik & `deathCount`-Scoreboards, online & offline) auf `0` zurück. |
 | Voller-Server-Bypass & AntiCheat-Alerts | `system.playerlimitbreak`, `system.playerlimitbreak.admin`, `system.anticheat.alerts`, `system.mysqlplayerbridge.admin` | Join-Bypass bei vollem Server, AntiCheat-Teamhinweise und Bridge-Verwaltung. |
 
@@ -280,4 +281,4 @@ Voraussetzung ist ein installiertes **JDK 21** (oder neuer). Im Projektverzeichn
 .\gradlew.bat clean test build --no-daemon
 ```
 
-Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.5.jar` (Quellcode-Archiv: `lib/GreenAttack-System-5.5-sources.zip`).
+Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.jar` (Quellcode-Archiv: `lib/GreenAttack-System-5.6-sources.zip`).
