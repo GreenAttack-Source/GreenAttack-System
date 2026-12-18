@@ -11,10 +11,14 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
@@ -27,29 +31,36 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
- * Asynchroner GitHub-Release-Update-Checker fuer GreenAttack-System.
- * Informiert ausschließlich Operatoren (OPs) beim Betreten dieses Servers einmalig,
- * wenn eine neuere stabile Version auf GitHub verfuegbar ist.
+ * Fest integrierter, asynchroner GitHub-Release-Update-Checker fuer GreenAttack-System.
+ * Prueft ueber die GitHub-API mit automatischem Web-Redirect-Fallback (immun gegen API-Rate-Limits)
+ * und informiert ausschliesslich Operatoren (OPs) sofort und genau einmal pro Server-Instanz.
  */
 public final class UpdateChecker implements Listener {
 
     public static final String GITHUB_LATEST_RELEASE_API =
             "https://api.github.com/repos/GreenAttack-Source/GreenAttack-System/releases/latest";
-    public static final String GITHUB_RELEASES_FALLBACK_URL =
+    public static final String GITHUB_LATEST_RELEASE_WEB =
             "https://github.com/GreenAttack-Source/GreenAttack-System/releases/latest";
+    public static final String GITHUB_REPO_BASE =
+            "https://github.com/GreenAttack-Source/GreenAttack-System";
 
+    private static final Pattern TAG_FROM_URL_PATTERN = Pattern.compile("/releases/tag/([^/?#]+)");
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
-    private static final long JOIN_NOTIFY_DELAY_TICKS = 40L;
-    private static final long CHECK_INTERVAL_TICKS = 360L * 60L * 20L;
+    private static final long CHECK_INTERVAL_TICKS = 15L * 60L * 20L; // alle 15 Minuten
+    private static final long JOIN_RECHECK_COOLDOWN_MS = 60_000L; // max. 1x pro Minute bei Join nachpruefen
 
     private final GreenAttackSystemPlugin plugin;
     private final String currentVersion;
-    private final HttpClient httpClient;
+    private final HttpClient apiHttpClient;
+    private final HttpClient redirectProbeClient;
     private final ExecutorService executor;
     private final Map<UUID, String> notifiedVersionByPlayer = new ConcurrentHashMap<>();
+    private final AtomicBoolean fetchInFlight = new AtomicBoolean(false);
 
     private volatile ReleaseInfo latestRelease;
     private volatile String lastConsoleLoggedVersion;
+    private volatile long lastSuccessfulCheckMs;
+    private volatile boolean warningLogged;
     private volatile BukkitTask periodicTask;
 
     public UpdateChecker(GreenAttackSystemPlugin plugin) {
@@ -60,21 +71,25 @@ public final class UpdateChecker implements Listener {
             thread.setDaemon(true);
             return thread;
         });
-        this.httpClient = HttpClient.newBuilder()
+        this.apiHttpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .executor(this.executor)
                 .build();
+        this.redirectProbeClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .executor(this.executor)
+                .build();
     }
 
-    /**
-     * Paket-interner Konstruktor fuer Unit-Tests ohne laufenden Paper-Server.
-     */
+    /** Paket-interner Konstruktor fuer Unit-Tests ohne laufenden Paper-Server. */
     UpdateChecker(String currentVersion) {
         this.plugin = null;
         this.currentVersion = normalizeVersion(currentVersion);
         this.executor = null;
-        this.httpClient = null;
+        this.apiHttpClient = null;
+        this.redirectProbeClient = null;
     }
 
     public void start() {
@@ -121,9 +136,28 @@ public final class UpdateChecker implements Listener {
     }
 
     private void fetchLatestReleaseBlocking() {
-        if (this.httpClient == null) {
+        if (this.apiHttpClient == null || !this.fetchInFlight.compareAndSet(false, true)) {
             return;
         }
+        try {
+            ReleaseInfo found = this.fetchViaGitHubApi();
+            if (found == null) {
+                found = this.fetchViaGitHubWebRedirect();
+            }
+            if (found != null) {
+                this.lastSuccessfulCheckMs = System.currentTimeMillis();
+                this.warningLogged = false;
+                this.applyReleaseInfo(found);
+            } else if (this.plugin != null && !this.warningLogged) {
+                this.warningLogged = true;
+                this.plugin.getLogger().warning("[UpdateChecker] Konnte aktuelle GitHub-Version voruebergehend nicht abrufen.");
+            }
+        } finally {
+            this.fetchInFlight.set(false);
+        }
+    }
+
+    private ReleaseInfo fetchViaGitHubApi() {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(GITHUB_LATEST_RELEASE_API))
                     .timeout(Duration.ofSeconds(5))
@@ -131,18 +165,70 @@ public final class UpdateChecker implements Listener {
                     .header("User-Agent", "GreenAttack-System/" + this.currentVersion)
                     .GET()
                     .build();
-            HttpResponse<String> response = this.httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                return;
+            HttpResponse<String> response = this.apiHttpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                return parseLatestReleaseJson(response.body());
             }
-            ReleaseInfo parsed = parseLatestReleaseJson(response.body());
-            if (parsed == null) {
-                return;
-            }
-            this.applyReleaseInfo(parsed);
         } catch (Throwable ignored) {
-            // Offline, Timeout oder Rate-Limit: stillschweigend ignorieren, niemals Server-Lag verursachen.
         }
+        return null;
+    }
+
+    /**
+     * Fallback ueber https://github.com/.../releases/latest (302 Location -> /releases/tag/vX.Y).
+     * Funktioniert auch auf geteilten Hosting-IPs, falls api.github.com HTTP 403 Rate-Limit liefert.
+     */
+    private ReleaseInfo fetchViaGitHubWebRedirect() {
+        if (this.redirectProbeClient == null) {
+            return null;
+        }
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(GITHUB_LATEST_RELEASE_WEB))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("User-Agent", "GreenAttack-System/" + this.currentVersion)
+                    .method("HEAD", HttpRequest.BodyPublishers.noBody())
+                    .build();
+            HttpResponse<Void> response = this.redirectProbeClient.send(request, HttpResponse.BodyHandlers.discarding());
+            Optional<String> location = response.headers().firstValue("location");
+            if (location.isPresent()) {
+                ReleaseInfo parsed = parseRedirectLocation(location.get());
+                if (parsed != null) {
+                    return parsed;
+                }
+            }
+            // Falls HEAD nicht umgeleitet wurde, GET mit Redirect-Verfolgung pruefen
+            HttpRequest getReq = HttpRequest.newBuilder(URI.create(GITHUB_LATEST_RELEASE_WEB))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("User-Agent", "GreenAttack-System/" + this.currentVersion)
+                    .GET()
+                    .build();
+            HttpResponse<Void> followed = this.apiHttpClient.send(getReq, HttpResponse.BodyHandlers.discarding());
+            return parseRedirectLocation(followed.uri().toString());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public static ReleaseInfo parseRedirectLocation(String locationUrl) {
+        if (locationUrl == null || locationUrl.isBlank()) {
+            return null;
+        }
+        Matcher matcher = TAG_FROM_URL_PATTERN.matcher(locationUrl.trim());
+        if (!matcher.find()) {
+            return null;
+        }
+        String rawTag = matcher.group(1).trim();
+        String version = normalizeVersion(rawTag);
+        if (version.isBlank()) {
+            return null;
+        }
+        // Pre-Releases (z. B. v5.3-Beta) ueber Web-Redirect nicht melden
+        if (version.contains("-")) {
+            return null;
+        }
+        String releaseUrl = GITHUB_REPO_BASE + "/releases/tag/" + rawTag;
+        String downloadUrl = GITHUB_REPO_BASE + "/releases/download/" + rawTag + "/GreenAttack-System-" + version + ".jar";
+        return new ReleaseInfo(version, releaseUrl, downloadUrl);
     }
 
     void applyReleaseInfo(ReleaseInfo release) {
@@ -155,7 +241,7 @@ public final class UpdateChecker implements Listener {
         }
         if (this.plugin != null && !release.version().equals(this.lastConsoleLoggedVersion)) {
             this.lastConsoleLoggedVersion = release.version();
-            this.plugin.getLogger().info("Neue Version verfuegbar: v" + release.version()
+            this.plugin.getLogger().info("[UpdateChecker] Neue Version verfuegbar: v" + release.version()
                     + " (aktuell installiert: v" + this.currentVersion + ") -> " + release.downloadUrl());
         }
         if (this.plugin != null && this.plugin.isEnabled()) {
@@ -176,14 +262,16 @@ public final class UpdateChecker implements Listener {
         if (!player.isOp()) {
             return;
         }
-        if (!this.isUpdateAvailable()) {
+        if (this.isUpdateAvailable()) {
+            // Sofort direkt beim Betreten senden (ohne Verzoegerung, genau einmal pro Server & Version)
+            this.tryNotifyOperator(player);
             return;
         }
-        this.plugin.getServer().getScheduler().runTaskLater(this.plugin, () -> {
-            if (player.isOnline()) {
-                this.tryNotifyOperator(player);
-            }
-        }, JOIN_NOTIFY_DELAY_TICKS);
+        // Falls noch kein Check erfolgreich war oder der letzte Check > 60s her ist, sofort asynchron nachpruefen
+        long now = System.currentTimeMillis();
+        if (this.lastSuccessfulCheckMs == 0L || (now - this.lastSuccessfulCheckMs) >= JOIN_RECHECK_COOLDOWN_MS) {
+            this.checkNowAsync();
+        }
     }
 
     /**
@@ -230,8 +318,8 @@ public final class UpdateChecker implements Listener {
     public static Component buildOperatorNotification(String currentVersion, ReleaseInfo release) {
         String current = normalizeVersion(currentVersion);
         String latest = normalizeVersion(release.version());
-        String downloadUrl = safeHttpUrl(release.downloadUrl(), GITHUB_RELEASES_FALLBACK_URL);
-        String releaseUrl = safeHttpUrl(release.releaseUrl(), GITHUB_RELEASES_FALLBACK_URL);
+        String downloadUrl = safeHttpUrl(release.downloadUrl(), GITHUB_LATEST_RELEASE_WEB);
+        String releaseUrl = safeHttpUrl(release.releaseUrl(), GITHUB_LATEST_RELEASE_WEB);
 
         Component border = MINI_MESSAGE.deserialize("<dark_gray>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</dark_gray>");
         Component header = MINI_MESSAGE.deserialize(
@@ -293,7 +381,7 @@ public final class UpdateChecker implements Listener {
             if (version.isBlank()) {
                 return null;
             }
-            String releaseUrl = safeHttpUrl(getString(root, "html_url"), GITHUB_RELEASES_FALLBACK_URL);
+            String releaseUrl = safeHttpUrl(getString(root, "html_url"), GITHUB_LATEST_RELEASE_WEB);
             String downloadUrl = findJarDownloadUrl(root);
             if (downloadUrl == null || downloadUrl.isBlank()) {
                 downloadUrl = releaseUrl;
@@ -338,10 +426,6 @@ public final class UpdateChecker implements Listener {
         return compareVersions(candidate, current) > 0;
     }
 
-    /**
-     * Vergleicht zwei semantische Versionen (z. B. "v5.5" vs "5.5.1" vs "5.6" vs "5.5-beta").
-     * Gibt > 0 zurueck, wenn a neuer als b ist, < 0 wenn a aelter ist, 0 wenn gleich.
-     */
     public static int compareVersions(String a, String b) {
         String normA = normalizeVersion(a);
         String normB = normalizeVersion(b);

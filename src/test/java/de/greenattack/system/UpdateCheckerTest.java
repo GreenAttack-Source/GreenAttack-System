@@ -79,6 +79,25 @@ class UpdateCheckerTest {
     }
 
     @Test
+    void parsesGitHubWebRedirectFallbackWhenApiIsRateLimited() {
+        UpdateChecker.ReleaseInfo info = UpdateChecker.parseRedirectLocation(
+                "https://github.com/GreenAttack-Source/GreenAttack-System/releases/tag/v5.6"
+        );
+        assertNotNull(info);
+        assertEquals("5.6", info.version());
+        assertEquals("https://github.com/GreenAttack-Source/GreenAttack-System/releases/tag/v5.6", info.releaseUrl());
+        assertEquals(
+                "https://github.com/GreenAttack-Source/GreenAttack-System/releases/download/v5.6/GreenAttack-System-5.6.jar",
+                info.downloadUrl()
+        );
+
+        assertNull(UpdateChecker.parseRedirectLocation(
+                "https://github.com/GreenAttack-Source/GreenAttack-System/releases/tag/v5.7-Beta"
+        ));
+        assertNull(UpdateChecker.parseRedirectLocation("https://github.com/GreenAttack-Source/GreenAttack-System/releases"));
+    }
+
+    @Test
     void notifiesOnlyOperatorsAndOnlyOncePerVersionOnThisServer() {
         UpdateChecker checker = new UpdateChecker("5.5");
         checker.applyReleaseInfo(new UpdateChecker.ReleaseInfo(

@@ -2054,7 +2054,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             try (Connection conn = openConnection()) {
                 try (PreparedStatement upd = conn.prepareStatement(
                         "UPDATE `" + this.lockTable + "` SET owner_server_id = ?, owner_label = ?, webhook_hash = ?, heartbeat_at = ? "
-                                + "WHERE lock_key = ? AND (owner_server_id = ? OR heartbeat_at < ?)")) {
+                                + "WHERE lock_key = ? AND (owner_server_id = ? OR owner_server_id = '' OR heartbeat_at < ?)")) {
                     upd.setString(1, serverId);
                     upd.setString(2, serverLabel);
                     upd.setString(3, webhookHash);
@@ -2100,12 +2100,14 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
 
         @Override
         public void releaseWebhookLock(String serverId) throws SQLException {
+            // Niemals die Zeile loeschen, damit last_sent_version bei /plugman reload oder Neustarts erhalten bleibt!
             try (Connection conn = openConnection();
-                 PreparedStatement del = conn.prepareStatement(
-                         "DELETE FROM `" + this.lockTable + "` WHERE lock_key = ? AND owner_server_id = ?")) {
-                del.setString(1, LOCK_KEY);
-                del.setString(2, serverId);
-                del.executeUpdate();
+                 PreparedStatement upd = conn.prepareStatement(
+                         "UPDATE `" + this.lockTable + "` SET owner_server_id = '', owner_label = '', heartbeat_at = 0 "
+                                 + "WHERE lock_key = ? AND owner_server_id = ?")) {
+                upd.setString(1, LOCK_KEY);
+                upd.setString(2, serverId);
+                upd.executeUpdate();
             }
         }
 

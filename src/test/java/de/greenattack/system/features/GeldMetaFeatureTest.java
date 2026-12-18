@@ -317,6 +317,36 @@ class GeldMetaFeatureTest {
         }
     }
 
+    @Test
+    void webhookLockReleasePreservesLastSentVersionAcrossReloads() throws Exception {
+        GeldMetaFeature.InMemoryMetaSyncStore store = new GeldMetaFeature.InMemoryMetaSyncStore();
+        long now = System.currentTimeMillis();
+        GeldMetaFeature.WebhookLockDecision acquired = store.tryAcquireOrRenewWebhookLock("smp-1", "SMP", "hash1", now, 90_000L);
+        assertTrue(acquired.granted());
+        assertEquals(0L, acquired.lastSentVersion());
+
+        // Version 7 einmalig beanspruchen (wie beim Senden einer neuen Geld-Meta)
+        assertTrue(store.tryClaimWebhookDelivery("smp-1", 7L));
+
+        // PlugMan reload / Neustart -> releaseWebhookLock darf last_sent_version NICHT loeschen!
+        store.releaseWebhookLock("smp-1");
+        GeldMetaFeature.WebhookLockDecision reacquired = store.tryAcquireOrRenewWebhookLock("smp-1", "SMP", "hash1", now + 1000L, 90_000L);
+        assertTrue(reacquired.granted());
+        assertEquals(7L, reacquired.lastSentVersion());
+        assertFalse(store.tryClaimWebhookDelivery("smp-1", 7L), "Dieselbe Version darf nach Reload nicht erneut gesendet werden.");
+        assertTrue(store.tryClaimWebhookDelivery("smp-1", 8L), "Erst eine neue Version darf wieder gesendet werden.");
+
+        // Sicherstellen, dass JdbcMetaSyncStore.releaseWebhookLock die Lock-Zeile per UPDATE freigibt und nicht per DELETE loescht
+        String source = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/de/greenattack/system/features/GeldMetaFeature.java"
+        ));
+        int relIdx = source.indexOf("public void releaseWebhookLock(");
+        assertTrue(relIdx > 0);
+        String releaseBlock = source.substring(relIdx, Math.min(source.length(), relIdx + 500));
+        assertFalse(releaseBlock.contains("DELETE FROM"), "releaseWebhookLock darf die Lock-Zeile nicht loeschen!");
+        assertTrue(releaseBlock.contains("UPDATE `"), "releaseWebhookLock muss die Lock-Zeile per UPDATE freigeben.");
+    }
+
     private static boolean containsTranslatableKey(Component component, String expectedKey) {
         if (component instanceof TranslatableComponent tc && expectedKey.equals(tc.key())) {
             return true;
