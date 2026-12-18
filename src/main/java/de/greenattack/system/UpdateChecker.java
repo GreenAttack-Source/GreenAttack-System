@@ -51,6 +51,8 @@ public final class UpdateChecker implements Listener {
 
     private final GreenAttackSystemPlugin plugin;
     private final String currentVersion;
+    private final String apiUrl;
+    private final String webUrl;
     private final HttpClient apiHttpClient;
     private final HttpClient redirectProbeClient;
     private final ExecutorService executor;
@@ -64,29 +66,43 @@ public final class UpdateChecker implements Listener {
     private volatile BukkitTask periodicTask;
 
     public UpdateChecker(GreenAttackSystemPlugin plugin) {
+        this(plugin, resolvePluginVersion(plugin), GITHUB_LATEST_RELEASE_API, GITHUB_LATEST_RELEASE_WEB);
+    }
+
+    /** Paket-interner Konstruktor fuer End-to-End HTTP-Tests gegen einen lokalen Testserver. */
+    UpdateChecker(String currentVersion, String apiUrl, String webUrl) {
+        this(null, normalizeVersion(currentVersion), apiUrl, webUrl);
+    }
+
+    private UpdateChecker(GreenAttackSystemPlugin plugin, String currentVersion, String apiUrl, String webUrl) {
         this.plugin = plugin;
-        this.currentVersion = resolvePluginVersion(plugin);
+        this.currentVersion = normalizeVersion(currentVersion);
+        this.apiUrl = apiUrl;
+        this.webUrl = webUrl;
         this.executor = Executors.newSingleThreadExecutor(r -> {
             Thread thread = new Thread(r, "GreenAttack-UpdateChecker");
             thread.setDaemon(true);
             return thread;
         });
+        // WICHTIG: Niemals this.executor an HttpClient uebergeben (Single-Thread-Deadlock bei .send()!).
         this.apiHttpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(8))
                 .followRedirects(HttpClient.Redirect.NORMAL)
-                .executor(this.executor)
                 .build();
         this.redirectProbeClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(8))
                 .followRedirects(HttpClient.Redirect.NEVER)
-                .executor(this.executor)
                 .build();
     }
 
-    /** Paket-interner Konstruktor fuer Unit-Tests ohne laufenden Paper-Server. */
+    /** Paket-interner Konstruktor fuer reine Logik-Unit-Tests ohne HTTP. */
     UpdateChecker(String currentVersion) {
         this.plugin = null;
         this.currentVersion = normalizeVersion(currentVersion);
+        this.apiUrl = GITHUB_LATEST_RELEASE_API;
+        this.webUrl = GITHUB_LATEST_RELEASE_WEB;
         this.executor = null;
         this.apiHttpClient = null;
         this.redirectProbeClient = null;
@@ -140,9 +156,10 @@ public final class UpdateChecker implements Listener {
             return;
         }
         try {
-            ReleaseInfo found = this.fetchViaGitHubApi();
+            StringBuilder errors = new StringBuilder();
+            ReleaseInfo found = this.fetchViaGitHubApi(errors);
             if (found == null) {
-                found = this.fetchViaGitHubWebRedirect();
+                found = this.fetchViaGitHubWebRedirect(errors);
             }
             if (found != null) {
                 this.lastSuccessfulCheckMs = System.currentTimeMillis();
@@ -150,26 +167,34 @@ public final class UpdateChecker implements Listener {
                 this.applyReleaseInfo(found);
             } else if (this.plugin != null && !this.warningLogged) {
                 this.warningLogged = true;
-                this.plugin.getLogger().warning("[UpdateChecker] Konnte aktuelle GitHub-Version voruebergehend nicht abrufen.");
+                String detail = errors.isEmpty() ? "" : " (" + errors + ")";
+                this.plugin.getLogger().warning("[UpdateChecker] Konnte aktuelle GitHub-Version voruebergehend nicht abrufen" + detail + ".");
             }
         } finally {
             this.fetchInFlight.set(false);
         }
     }
 
-    private ReleaseInfo fetchViaGitHubApi() {
+    private ReleaseInfo fetchViaGitHubApi(StringBuilder errors) {
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(GITHUB_LATEST_RELEASE_API))
-                    .timeout(Duration.ofSeconds(5))
+            HttpRequest request = HttpRequest.newBuilder(URI.create(this.apiUrl))
+                    .timeout(Duration.ofSeconds(8))
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "GreenAttack-System/" + this.currentVersion)
                     .GET()
                     .build();
             HttpResponse<String> response = this.apiHttpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() == 200) {
-                return parseLatestReleaseJson(response.body());
+                ReleaseInfo parsed = parseLatestReleaseJson(response.body());
+                if (parsed != null) {
+                    return parsed;
+                }
+                appendError(errors, "api:invalid_json");
+            } else {
+                appendError(errors, "api:HTTP_" + response.statusCode());
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ex) {
+            appendError(errors, "api:" + ex.getClass().getSimpleName() + (ex.getMessage() != null ? ":" + ex.getMessage() : ""));
         }
         return null;
     }
@@ -178,13 +203,13 @@ public final class UpdateChecker implements Listener {
      * Fallback ueber https://github.com/.../releases/latest (302 Location -> /releases/tag/vX.Y).
      * Funktioniert auch auf geteilten Hosting-IPs, falls api.github.com HTTP 403 Rate-Limit liefert.
      */
-    private ReleaseInfo fetchViaGitHubWebRedirect() {
+    private ReleaseInfo fetchViaGitHubWebRedirect(StringBuilder errors) {
         if (this.redirectProbeClient == null) {
             return null;
         }
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(GITHUB_LATEST_RELEASE_WEB))
-                    .timeout(Duration.ofSeconds(5))
+            HttpRequest request = HttpRequest.newBuilder(URI.create(this.webUrl))
+                    .timeout(Duration.ofSeconds(8))
                     .header("User-Agent", "GreenAttack-System/" + this.currentVersion)
                     .method("HEAD", HttpRequest.BodyPublishers.noBody())
                     .build();
@@ -197,16 +222,31 @@ public final class UpdateChecker implements Listener {
                 }
             }
             // Falls HEAD nicht umgeleitet wurde, GET mit Redirect-Verfolgung pruefen
-            HttpRequest getReq = HttpRequest.newBuilder(URI.create(GITHUB_LATEST_RELEASE_WEB))
-                    .timeout(Duration.ofSeconds(5))
+            HttpRequest getReq = HttpRequest.newBuilder(URI.create(this.webUrl))
+                    .timeout(Duration.ofSeconds(8))
                     .header("User-Agent", "GreenAttack-System/" + this.currentVersion)
                     .GET()
                     .build();
             HttpResponse<Void> followed = this.apiHttpClient.send(getReq, HttpResponse.BodyHandlers.discarding());
-            return parseRedirectLocation(followed.uri().toString());
-        } catch (Throwable ignored) {
-            return null;
+            ReleaseInfo parsedGet = parseRedirectLocation(followed.uri().toString());
+            if (parsedGet != null) {
+                return parsedGet;
+            }
+            appendError(errors, "web:HTTP_" + followed.statusCode());
+        } catch (Throwable ex) {
+            appendError(errors, "web:" + ex.getClass().getSimpleName() + (ex.getMessage() != null ? ":" + ex.getMessage() : ""));
         }
+        return null;
+    }
+
+    private static void appendError(StringBuilder sb, String entry) {
+        if (sb == null || entry == null || entry.isBlank()) {
+            return;
+        }
+        if (!sb.isEmpty()) {
+            sb.append(", ");
+        }
+        sb.append(entry);
     }
 
     public static ReleaseInfo parseRedirectLocation(String locationUrl) {
