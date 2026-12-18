@@ -2,7 +2,7 @@
 
 **GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **33 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
-- **Kompatibilität**: **ausschließlich PaperMC** – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (gebaut mit Paper-API `1.21.11` und **Java 21**)
+- **Kompatibilität**: **ausschließlich PaperMC** (Minecraft: Java Edition) – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (**Java 21+**, **ohne NMS**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
 - **Datenbanktreiber**: `mysql-connector-j` & `mariadb-java-client` werden über Paper-`libraries` automatisch geladen
 - **Downloads**: Die fertige `.jar`-Datei und das Source-Archiv liegen in den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases)
@@ -41,7 +41,7 @@
 
 | Bereich | Schlüssel | Beschreibung |
 | --- | --- | --- |
-| **Globaler Prefix** | `messages.prefix` | Zentraler Prefix (`{plugin_prefix}`) für das gesamte Plugin und alle Feature-Module (unterstützt `&`-Farbcodes). |
+| **Globaler Prefix** | `messages.prefix` | Zentraler Prefix (`{plugin_prefix}`, Standard: `&2GreenAttack-System &8» &7`) für das gesamte Plugin und alle Feature-Module (unterstützt `&`-Farbcodes). |
 | **Economy** | `economy.*` | Aktiviert die integrierte GreenAttack-Economy (`features/economy/balances.yml`), registriert sie automatisch bei **Vault** und regelt Startguthaben, Min-/Max-Grenzen, Währungssymbol, Nachkommastellen sowie den optionalen Import aus Essentials-Userdata. |
 | **PlaceholderAPI** | `placeholderapi.enabled` | Steuert die Registrierung der Economy-, Kristall- und Clan-Platzhalter in PlaceholderAPI. |
 | **Chat-Filter** | `chat.suppress-join-leave-messages`, `chat.suppress-death-messages`, `chat.advancement-announcements` | Unterdrückt auf Wunsch Standard-Join-/Leave-Meldungen, Vanilla-SMP-Todesmeldungen sowie Fortschritts-Chatmeldungen. |
@@ -91,9 +91,9 @@
 
 ### 4. Geld-Meta für `/markt` & `/sell` (`features/geldmeta/`)
 - **Zeitlich begrenzter Verkaufs-Bonus & konfigurierbarer Cooldown**: Ein zufällig oder gezielt gewähltes Item bzw. ein Block bringt für eine konfigurierbare Zeit (z. B. 60 Minuten) einen einstellbaren Multiplikator (z. B. `1.5x`–`2.5x`) in **`/markt`** und **`/sell`** — anschließend lässt sich über `rotation.cooldown-minutes` eine optionale Pause bis zur nächsten Geld-Meta festlegen (inkl. Restzeit-Anzeige im `/markt`-Hub, `/geldmeta`, End-Broadcast & Discord-Countdown).
-- **Flexible Pools, Neustart-Persistenz & Multi-Server-DB-Sync**: Unterstützt automatische Rotation aus allen `/markt`-Items (`pool-mode: "market"`, mit `blacklist`) oder einer eigenen Liste (`pool-mode: "custom"` mit individuellem Multiplikator, Gewicht & Anzeigename), `avoid-repeat-last` sowie lokale Speicherung (`state.yml`) oder optionalen **MySQL-/MariaDB-Sync (`database.enabled: true`)** — synchronisiert ausschließlich die aktive Geld-Meta zwischen allen Servern (alle übrigen Config-Optionen bleiben pro Server lokal) inkl. **Einzel-Webhook-Schutz** (blockiert doppelte aktive Webhooks auf mehreren Servern automatisch).
+- **Flexible Pools, Neustart-Persistenz & Sofort-Multi-Server-Sync**: Unterstützt automatische Rotation aus allen `/markt`-Items (`pool-mode: "market"`, mit `blacklist`) oder einer eigenen Liste (`pool-mode: "custom"` mit individuellem Multiplikator, Gewicht & Anzeigename), `avoid-repeat-last` sowie lokale Speicherung (`state.yml`) oder optionalen **MySQL-/MariaDB-Sync (`database.enabled: true`)** — synchronisiert ausschließlich die aktive Geld-Meta zwischen allen Servern (alle übrigen Config-Optionen bleiben pro Server lokal) inkl. **Proxy-Sofort-Sync (`BungeeCord` Forward) + 1s-DB-Fallback**, autoritativer DB-Uhr, **Live-GUI-Refresh** offener `/markt`- & `/sell`-Menüs sowie **Einzel-Webhook-Schutz** (blockiert doppelte aktive Webhooks auf mehreren Servern automatisch).
 - **Exploit-/Arbitrage-Schutz**: Konfigurierbar über `bonus.arbitrage-protection` (`block-buy` sperrt Kaufen des aktiven Meta-Items im Markt, `scale-buy` erhöht Kaufpreis proportional mit, `cap-below-buy` deckelt knapp unter dem Kaufpreis).
-- **GUI-Highlight & Discord-Embed**: Hebt das aktive Meta-Item in `/markt` (Glint + Infobox im Hauptmenü mit Schnellklick zur Kategorie) und `/sell` (Live-Bonus-Badge) hervor und postet bzw. aktualisiert optional automatisch ein **Discord-Webhook-Embed** (`mode: "post"` oder `"edit-single"`, inkl. `<t:UNIX:R>`-Countdown und optionalem Rollen-Ping).
+- **Client-Sprache, GUI-Highlight & Discord-Embed**: Zeigt Item- und Blocknamen automatisch in der jeweiligen Minecraft-Clientsprache jedes Spielers an, hebt das aktive Meta-Item in `/markt` (Glint + Infobox im Hauptmenü mit Schnellklick zur Kategorie) und `/sell` (Live-Bonus-Badge) hervor und postet bzw. aktualisiert optional automatisch ein **Discord-Webhook-Embed** (`mode: "post"` oder `"edit-single"`, inkl. `<t:UNIX:R>`-Countdown und optionalem Rollen-Ping).
 
 ### 5. Clan-System & Clan-Settings-GUI (`features/clans/`)
 - **Vollständige Clan-Verwaltung (`/clan`)**: Übersichtliches Menü für Mitglieder, eigene Rollen & Rechte, Einladungen, Name/Tag, Clan-Chat (`@clan <Nachricht>` direkt im normalen Chat), Clan-Homes, Clan-Chunks und Clan-Tresor.
@@ -110,19 +110,19 @@
   - Unterstützt Kurzschreibweisen wie `1k`, `2.5m` und `3b` in `/pay` und `/eco`, Zahlungsprotokolle via `/payinfo` sowie vollständige **Vault**-Integration.
   - **Verlustfreie Speicherung**: Atomares Schreiben mit `fsync`, rollierendem Backup (`balances.yml.bak`), automatischer Wiederherstellung bei beschädigter/leerer Datei und Shutdown-Flush beim `/stop`. Guthaben werden niemals still zurückgesetzt (nur explizit über `/eco reset`).
   - **Netzwerkweiter `/baltop`-Abgleich**: Bei aktivierter `MySqlPlayerBridge` synchronisiert `/baltop` (sowie Vault & PlaceholderAPI) alle Kontostände direkt in beide Richtungen mit MySQL (`<tableBase>_money` + `mpb_player_index`) und den lokal eingeloggten Spielern.
-- **Verkaufsmenü (`features/sell/`)**: `/sell` öffnet eine Verkaufs-GUI mit direkter Live-Preissynchronisation und Lagerbestands-Update zum dynamischen `/markt` (inkl. Fallback auf konfigurierbare Item-Preise).
-- **Dynamischer 8-Kategorien-SMP-Markt (`features/market/`)**: `/market` (`/markt`) bietet eine zweistufige Adventure-PvP-SMP-GUI mit 8 reinen Rohstoff-Kategorien im 4×7-Raster, Volltextsuche per Amboss, arbitragesicherer Angebot-/Nachfrage-Preisberechnung sowie `/markt reload` und `/markt reset [Kategorie]`.
+- **Verkaufsmenü (`features/sell/`)**: `/sell` öffnet eine Verkaufs-GUI mit direkter Live-Preissynchronisation und Lagerbestands-Update zum dynamischen `/markt` (inkl. Fallback auf konfigurierbare Item-Preise). Item- und Blocknamen erscheinen automatisch in der Minecraft-Clientsprache jedes Spielers; unverkäufliche Items, geschützte Materialien sowie gefüllte Shulkerkisten/Bundles werden beim Hineinlegen (Klick, Shift-Klick, Hotbar `1–9`, Off-Hand `F` und Drag) automatisch blockiert.
+- **Dynamischer 8-Kategorien-SMP-Markt (`features/market/`)**: `/market` (`/markt`) bietet eine zweistufige Adventure-PvP-SMP-GUI mit 8 reinen Rohstoff-Kategorien im 4×7-Raster, automatischer Anzeige aller Item-/Blocknamen in der Clientsprache jedes Spielers, Volltextsuche per Amboss, arbitragesicherer Angebot-/Nachfrage-Preisberechnung sowie `/markt reload` und `/markt reset [Kategorie]`.
 - **Auktionshaus & Orders (`features/aktionshaus/`)**:
   - **`/ah` (`/aktionshaus`, `/auktionshaus`)**: 6-Reihen-GUI mit Sortierung, Kategorien, Suche (`/ah search`), Direktverkauf aus der Hand (`/ah sell <Preis>`), Kaufbestätigung, *Meine Angebote* (`/ah mine`) und *Abholfach* (`/ah claim` inkl. „Alles nehmen“ & 2-Klick-Auswurf mit 60s-Owner-Schutz).
   - **`/order` (`/orders`, `/bestellung`)**: Kaufgesuche mit Geld-Reservierung (`/order create <Item|hand> <Menge> <Stückpreis>`), direkter Lieferung aus Inventar **und Shulkerkisten**, *Meine Orders* (`/order mine`) und Admin-Moderation per Shift-Rechtsklick.
-- **Kristall-Währung (`features/kristall/`)**: Zweite Währung für besondere Shops/Ränge, verwaltbar über `/ka`, `/kristall` oder `/kristalle` (`give|set|take|reset`, inkl. Offline-Spieler-Tab-Completion).
+- **Kristall-Währung (`features/kristall/`)**: Zweite Währung für besondere Shops/Ränge, verwaltbar über `/kristall` (Aliase: `/ka`, `/kristalle`) mit `give|set|take|reset` (inkl. Offline-Spieler-Tab-Completion).
 - **Rangmarkt (`features/rank/`)**: `/rank` (`/ränge`) öffnet ein frei konfigurierbares Menü zum Kaufen von Server-Rängen gegen Kristalle (z. B. mit LuckPerms-Befehlen).
 
 ### 7. Teleport, Homes, Spawn & Random-Teleport (RTP)
 - **Teleport- & TPA-System (`features/teleportsystem/`)**: `/tpa`, `/tpaaccept`, `/tpacancel`, `/tpaauto`, `/tpahere`, `/tp`, `/tphere` und `/tpalookup` — inkl. klickbarer Annehmen-/Ablehnen-Buttons im Chat und optionaler MySQL/MariaDB-Anbindung für serverübergreifende Teleports.
 - **Home-System (`features/home/`)**: `/home`, `/sethome`, `/delhome`, `/renamehome` und `/homeadmin` — mit flexiblen Home-Limits über `system.home.1` bis `system.home.100` und optionaler MySQL-Synchronisation zwischen Servern.
 - **Spawn & Hauptwelt (`features/spawn/`)**: `/spawn [Spieler]` und `/setspawn [Gruppe|Spieler]` unterstützen Standard-Spawn, nach LuckPerms-Gruppen priorisierte Spawns sowie spielerspezifische Spawns. Mit `/haupt-world` lässt sich die Hauptwelt für den nächsten Serverstart festlegen.
-- **Random-Teleport (`features/rtp/`)**: `/rtp` teleportiert nach einem 3-Sekunden-Countdown (Umschauen erlaubt, Bewegung/WASD bricht ab) an einen sicheren Ort in der aktuellen Welt — in der **Overworld** bevorzugt an der Oberfläche (~88 %) und gelegentlich in sicheren Höhlen (~12 %), im **Nether** strikt unterhalb der Bedrock-Decke und oberhalb des Boden-Bedrocks.
+- **Random-Teleport (`features/rtp/`)**: `/rtp` teleportiert nach einem 3-Sekunden-Countdown (Umschauen erlaubt, Bewegung/WASD bricht ab) an einen sicheren Ort in der aktuellen Welt — in der **Overworld** bevorzugt an der Oberfläche (~88 %) und gelegentlich in sicheren Höhlen (~12 %), im **Nether** strikt unterhalb der Grundgesteins-Decke und oberhalb des Grundgesteins-Bodens.
 
 ### 8. Spieler- & Komfort-Funktionen
 - **Mobile Endertruhe (`features/enderchest/`)**: `/ec` öffnet jederzeit die eigene Endertruhe.
@@ -145,7 +145,7 @@
 
 ### 10. MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)
 - **MySQL Player Bridge (`features/mysqlplayerbridge/`)**: Synchronisiert Spielerdaten (Inventar, Endertruhe, Rüstung, Erfahrung, Leben, Trankeffekte, Economy-Guthaben u. a.) nahtlos über mehrere Paper-Server hinweg — inkl. Lock-Schutz (`LOCK_PREFIX`) und konfigurierbarem `kickPlayerOnSyncFail`.
-- **`ResilientJdbc` für alle 7 MySQL-/MariaDB-Module** (`Clans`, `Codes`, `Home`, `Msg`, `MySqlPlayerBridge`, `Playtime`, `Teleport`):
+- **`ResilientJdbc` für alle 9 MySQL-/MariaDB-Module** (`Clans`, `Codes`, `Duel`, `GeldMeta`, `Home`, `Msg`, `MySqlPlayerBridge`, `Playtime`, `Teleport`):
   - Speichert automatisch die zuletzt aufgelöste IP jedes Datenbank-Hosts und schaltet bei kurzzeitigen DNS-Störungen (z. B. `Temporary failure in name resolution`) verzögerungsfrei auf die zwischengespeicherte IP um.
   - Wiederholt transiente Verbindungsfehler automatisch und stellt die Verbindung nach einem Serverstart während einer DB-Störung selbstständig im Hintergrund wieder her.
 
@@ -279,4 +279,4 @@ Voraussetzung ist ein installiertes **JDK 21** (oder neuer). Im Projektverzeichn
 .\gradlew.bat clean test build --no-daemon
 ```
 
-Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.2.jar`.
+Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.5.jar` (Quellcode-Archiv: `lib/GreenAttack-System-5.5-sources.zip`).
