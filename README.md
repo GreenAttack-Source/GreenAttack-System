@@ -146,7 +146,7 @@
 - **Eigene Befehle (`features/create-cmds/`)**: `/customcmd <list|reload|create|delete>` registriert komplett eigene Spielbefehle mit Aliasen, Berechtigungen und Aktionen direkt aus `features/create-cmds/config.yml`.
 
 ### 10. MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)
-- **MySQL Player Bridge (`features/mysqlplayerbridge/`)**: Synchronisiert Spielerdaten (Inventar, Endertruhe, Rüstung, Erfahrung, Leben, Trankeffekte, Economy-Guthaben u. a.) nahtlos über mehrere Paper-Server hinweg — inkl. Lock-Schutz (`LOCK_PREFIX`) und konfigurierbarem `kickPlayerOnSyncFail`.
+- **MySQL Player Bridge (`features/mysqlplayerbridge/`)**: Synchronisiert Spielerdaten (Inventar, Endertruhe, Rüstung, Erfahrung, Leben, Trankeffekte, Economy-Guthaben u. a.) nahtlos über mehrere Paper-Server hinweg — inkl. Lock-Schutz (`LOCK_PREFIX`) und konfigurierbarem `kickPlayerOnSyncFail` (bei Neuinstallationen standardmäßig `enabled: false`, bis eine Datenbank eingetragen wird).
 - **`ResilientJdbc` für alle 9 MySQL-/MariaDB-Module** (`Clans`, `Codes`, `Duel`, `GeldMeta`, `Home`, `Msg`, `MySqlPlayerBridge`, `Playtime`, `Teleport`):
   - Speichert automatisch die zuletzt aufgelöste IP jedes Datenbank-Hosts und schaltet bei kurzzeitigen DNS-Störungen (z. B. `Temporary failure in name resolution`) verzögerungsfrei auf die zwischengespeicherte IP um.
   - Wiederholt transiente Verbindungsfehler automatisch und stellt die Verbindung nach einem Serverstart während einer DB-Störung selbstständig im Hintergrund wieder her.
@@ -281,4 +281,4 @@ Voraussetzung ist ein installiertes **JDK 21** (oder neuer). Im Projektverzeichn
 .\gradlew.bat clean test build --no-daemon
 ```
 
-Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.jar`.
+Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.1.jar`.

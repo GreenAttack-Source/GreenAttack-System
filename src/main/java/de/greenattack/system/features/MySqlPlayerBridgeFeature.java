@@ -114,6 +114,9 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    }
 
    private void migrateRequestedNetworkSync() {
+      if (!this.isEnabled()) {
+         return;
+      }
       boolean changed = false;
       if (!this.config.getBoolean("migrations.network-state-v1-applied", false)) {
          this.config.set("sync.inventory", true);

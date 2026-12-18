@@ -566,4 +566,13 @@ class ReleaseVerificationTest {
       assertTrue(pluginYml.isConfigurationSection("commands.order"));
       assertTrue(pluginYml.getStringList("commands.order.aliases").contains("orders"));
    }
+
+   @Test
+   void mysqlPlayerBridgeDefaultsToDisabledForFreshInstalls() {
+      org.bukkit.configuration.file.YamlConfiguration mpbConfig = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+         Path.of("src", "main", "resources", "features", "mysqlplayerbridge", "config.yml").toFile()
+      );
+      assertTrue(mpbConfig.contains("enabled"), "mysqlplayerbridge/config.yml muss den Schluessel 'enabled' enthalten.");
+      assertFalse(mpbConfig.getBoolean("enabled", true), "mysqlplayerbridge muss bei Neuinstallationen standardmaessig 'enabled: false' sein.");
+   }
 }
