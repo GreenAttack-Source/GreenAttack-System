@@ -49,11 +49,14 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockDamageEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -198,6 +201,31 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    // Left-Click Interaction & Block Protection
    // -------------------------------------------------------------------------
 
+   /** Liest den konfigurierten Cookie-Clicker-Blocktyp aus features/cookieclicker/config.yml (nur dort änderbar!). */
+   public Material getConfiguredBlockMaterial() {
+      String raw = this.config == null ? "HONEY_BLOCK" : this.config.getString("block.material", "HONEY_BLOCK");
+      Material mat = raw == null ? null : Material.matchMaterial(raw.trim());
+      return (mat != null && mat.isBlock() && !mat.isAir()) ? mat : Material.HONEY_BLOCK;
+   }
+
+   public boolean isAnyMatchingBlockEnabled() {
+      return this.config == null || this.config.getBoolean("block.any-matching-block", true);
+   }
+
+   private boolean isCookieClickerBlock(Block block) {
+      if (block == null) {
+         return false;
+      }
+      Material targetMat = this.getConfiguredBlockMaterial();
+      if (block.getType() != targetMat) {
+         return false;
+      }
+      if (this.isAnyMatchingBlockEnabled()) {
+         return true;
+      }
+      return this.blocks.containsKey(BlockKey.fromBlock(block));
+   }
+
    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
    public void onHoneyBlockClick(PlayerInteractEvent event) {
       if (!this.isEnabled()) {
@@ -207,12 +235,12 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
          return;
       }
       Block block = event.getClickedBlock();
-      if (block == null || block.getType() != Material.HONEY_BLOCK) {
+      if (!this.isCookieClickerBlock(block)) {
          return;
       }
       BlockKey key = BlockKey.fromBlock(block);
-      if (!this.blocks.containsKey(key)) {
-         return;
+      if (this.blocks.putIfAbsent(key, key) == null) {
+         this.dirty = true;
       }
 
       Player player = event.getPlayer();
@@ -226,12 +254,12 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
    public void onHoneyBlockDamage(BlockDamageEvent event) {
       Block block = event.getBlock();
-      if (block.getType() != Material.HONEY_BLOCK) {
+      if (!this.isCookieClickerBlock(block)) {
          return;
       }
       BlockKey key = BlockKey.fromBlock(block);
-      if (!this.blocks.containsKey(key)) {
-         return;
+      if (this.blocks.putIfAbsent(key, key) == null) {
+         this.dirty = true;
       }
       event.setCancelled(true);
       this.resyncHoneyBlock(event.getPlayer(), block);
@@ -241,18 +269,18 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    }
 
    /**
-    * Verhindert das Abbauen des Cookie-Clicker Honigblocks bei Linksklick (auch im Creative & Survival
+    * Verhindert das Abbauen des Cookie-Clicker Blocks bei Linksklick (auch im Creative & Survival
     * trotz Härte 0.0 von Honigblöcken) und wertet einen ungefangenen Instant-Break als Cookie-Klick.
     */
    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
    public void onBlockBreak(BlockBreakEvent event) {
       Block block = event.getBlock();
-      if (block.getType() != Material.HONEY_BLOCK) {
+      if (!this.isCookieClickerBlock(block)) {
          return;
       }
       BlockKey key = BlockKey.fromBlock(block);
-      if (!this.blocks.containsKey(key)) {
-         return;
+      if (this.blocks.putIfAbsent(key, key) == null) {
+         this.dirty = true;
       }
       Player player = event.getPlayer();
       event.setCancelled(true);
@@ -268,10 +296,11 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
          return;
       }
       Location loc = block.getLocation();
+      Material targetMat = this.getConfiguredBlockMaterial();
       try {
          player.sendBlockChange(loc, block.getBlockData());
          Bukkit.getScheduler().runTask(this.plugin, () -> {
-            if (player.isOnline() && block.getType() == Material.HONEY_BLOCK) {
+            if (player.isOnline() && block.getType() == targetMat) {
                player.sendBlockChange(loc, block.getBlockData());
             }
          });
@@ -322,19 +351,19 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       this.updateHologramForPlayer(player, key, block.getLocation());
    }
 
-   /** Erstellt den platzierbaren Cookie-Clicker-Honigblock (automatisch beim Platzieren verbunden). */
+   /** Erstellt den platzierbaren Cookie-Clicker-Block (Blocktyp aus features/cookieclicker/config.yml). */
    @SuppressWarnings("deprecation")
    public ItemStack createCookieClickerBlockItem(int amount) {
       int safeAmount = Math.max(1, Math.min(64, amount));
-      ItemStack stack = new ItemStack(Material.HONEY_BLOCK, safeAmount);
+      ItemStack stack = new ItemStack(this.getConfiguredBlockMaterial(), safeAmount);
       ItemMeta meta = stack.getItemMeta();
       if (meta != null) {
-         meta.setDisplayName(color("&6&l🍪 Cookie Clicker &8(Honigblock)"));
+         meta.setDisplayName(color("&6&l🍪 Cookie Clicker &8(Unzerstörbar)"));
          meta.setLore(List.of(
             color("&8&m----------------------------"),
-            color("&7Platziere diesen Honigblock in der Welt,"),
+            color("&7Platziere diesen Block in der Welt,"),
             color("&7um ihn &aautomatisch &7als Cookie Clicker"),
-            color("&7inkl. Hologramm & Anti-AutoClicker zu verbinden!"),
+            color("&7inkl. Hologramm & Anti-AutoClicker zu nutzen!"),
             color("&8&m----------------------------"),
             color("&e▸ Linksklick: &fCookies sammeln (unzerstörbar!)"),
             color("&c▸ Entfernen (Admin): &f/cookieclicker remove")
@@ -348,7 +377,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    }
 
    public boolean isCookieClickerBlockItem(ItemStack item) {
-      if (item == null || item.getType() != Material.HONEY_BLOCK || !item.hasItemMeta()) {
+      if (item == null || item.getType() != this.getConfiguredBlockMaterial() || !item.hasItemMeta()) {
          return false;
       }
       ItemMeta meta = item.getItemMeta();
@@ -357,14 +386,18 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
 
    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
    public void onCookieBlockPlace(BlockPlaceEvent event) {
-      ItemStack item = event.getItemInHand();
-      if (!this.isCookieClickerBlockItem(item)) {
+      Block placed = event.getBlockPlaced();
+      Material targetMat = this.getConfiguredBlockMaterial();
+      boolean isMarkedItem = this.isCookieClickerBlockItem(event.getItemInHand());
+      if (!isMarkedItem && (!this.isAnyMatchingBlockEnabled() || placed.getType() != targetMat)) {
          return;
       }
       Player player = event.getPlayer();
       if (!this.isEnabled()) {
-         event.setCancelled(true);
-         this.sendPath(player, "messages.disabled", "&cDer Cookie Clicker ist derzeit deaktiviert.");
+         if (isMarkedItem) {
+            event.setCancelled(true);
+            this.sendPath(player, "messages.disabled", "&cDer Cookie Clicker ist derzeit deaktiviert.");
+         }
          return;
       }
       if (!PermissionUtil.hasSystemPermission(this.plugin, player, ADMIN_PERMISSION)) {
@@ -373,7 +406,6 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
          return;
       }
 
-      Block placed = event.getBlockPlaced();
       BlockKey key = BlockKey.fromBlock(placed);
       this.blocks.put(key, key);
       this.dirty = true;
@@ -382,25 +414,25 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       player.playSound(placed.getLocation().add(0.5, 0.5, 0.5), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.35f);
       this.send(player, this.formattedText(
          "messages.block-placed",
-         "&aCookie-Clicker Honigblock bei &e%location% &aplatziert & automatisch verbunden!",
+         "&aCookie-Clicker Block bei &e%location% &aplatziert & automatisch verbunden!",
          "%location%", key.display()
       ));
    }
 
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onEntityExplode(EntityExplodeEvent event) {
-      event.blockList().removeIf(b -> b.getType() == Material.HONEY_BLOCK && this.blocks.containsKey(BlockKey.fromBlock(b)));
+      event.blockList().removeIf(this::isCookieClickerBlock);
    }
 
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onBlockExplode(BlockExplodeEvent event) {
-      event.blockList().removeIf(b -> b.getType() == Material.HONEY_BLOCK && this.blocks.containsKey(BlockKey.fromBlock(b)));
+      event.blockList().removeIf(this::isCookieClickerBlock);
    }
 
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onPistonExtend(BlockPistonExtendEvent event) {
       for (Block b : event.getBlocks()) {
-         if (b.getType() == Material.HONEY_BLOCK && this.blocks.containsKey(BlockKey.fromBlock(b))) {
+         if (this.isCookieClickerBlock(b)) {
             event.setCancelled(true);
             return;
          }
@@ -410,10 +442,31 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onPistonRetract(BlockPistonRetractEvent event) {
       for (Block b : event.getBlocks()) {
-         if (b.getType() == Material.HONEY_BLOCK && this.blocks.containsKey(BlockKey.fromBlock(b))) {
+         if (this.isCookieClickerBlock(b)) {
             event.setCancelled(true);
             return;
          }
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onBlockBurn(BlockBurnEvent event) {
+      if (this.isCookieClickerBlock(event.getBlock())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onBlockFade(BlockFadeEvent event) {
+      if (this.isCookieClickerBlock(event.getBlock())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onEntityChangeBlock(EntityChangeBlockEvent event) {
+      if (this.isCookieClickerBlock(event.getBlock())) {
+         event.setCancelled(true);
       }
    }
 
@@ -1072,15 +1125,16 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
          return;
       }
 
+      Material targetMat = this.getConfiguredBlockMaterial();
       Block target;
       if (args.length >= 2 && args[1].equalsIgnoreCase("here")) {
          target = player.getLocation().getBlock();
-         target.setType(Material.HONEY_BLOCK);
+         target.setType(targetMat);
       } else {
          target = player.getTargetBlockExact(6);
-         if (target == null || target.getType() != Material.HONEY_BLOCK) {
+         if (target == null || target.getType() != targetMat) {
             this.sendPath(player, "messages.look-at-honey",
-               "&cBitte schaue direkt auf einen &eHonigblock &c(oder nutze &f/cookieclicker set here&c, um einen Honigblock zu platzieren).");
+               "&cBitte schaue direkt auf einen &e" + targetMat.name() + " &c(oder nutze &f/cookieclicker giveblock &cbzw. &f/cookieclicker set here&c).");
             return;
          }
       }
@@ -1137,6 +1191,14 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
          return;
       }
       this.removeBlockHolograms(removed);
+      // Auch den physischen Block sicher entfernen, da Cookie-Clicker-Blöcke sonst nicht abbaubar sind!
+      World w = Bukkit.getWorld(removed.world);
+      if (w != null) {
+         Block phys = w.getBlockAt(removed.x, removed.y, removed.z);
+         if (phys.getType() == this.getConfiguredBlockMaterial()) {
+            phys.setType(Material.AIR);
+         }
+      }
       this.dirty = true;
       this.saveDataNow();
       this.send(player, this.formattedText(

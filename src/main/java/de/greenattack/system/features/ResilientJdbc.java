@@ -234,6 +234,11 @@ public final class ResilientJdbc {
                || lower.contains("temporary failure in name resolution")
                || lower.contains("connection reset")
                || lower.contains("connection timed out")
+               || lower.contains("connection refused")
+               || lower.contains("broken pipe")
+               || lower.contains("server shutdown")
+               || lower.contains("too many connections")
+               || lower.contains("could not create connection to database server")
                || lower.contains("no operations allowed after connection closed")) {
                return true;
             }

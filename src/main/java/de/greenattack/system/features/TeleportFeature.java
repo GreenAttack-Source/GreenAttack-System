@@ -201,8 +201,8 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                this.crossServerPollTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this.plugin, this::pollCrossServerEvents, 30L, 30L);
                this.plugin.getLogger().info("Serverübergreifende TPA/TP-Datenbank ist bereit für Backend '" + this.serverId + "'.");
             } catch (Exception exception) {
-               this.plugin.getLogger().severe("TPA/TP-Datenbank konnte nicht gestartet werden: " + exception.getMessage());
-               if (ResilientJdbc.isTransientConnectionError(exception) && this.plugin.isEnabled()) {
+               this.plugin.getLogger().severe("TPA/TP-Datenbank konnte nicht gestartet werden: " + ResilientJdbc.describeCompact(exception));
+               if (this.plugin.isEnabled()) {
                   this.scheduleTeleportDbRecovery();
                }
             }
@@ -239,7 +239,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                this.plugin.getLogger().info("Serverübergreifende TPA/TP-Datenbank nachträglich bereit für Backend '" + this.serverId + "'.");
             });
          } catch (Exception ex) {
-            if (ResilientJdbc.isTransientConnectionError(ex) && this.plugin.isEnabled()) {
+            if (this.plugin.isEnabled()) {
                this.scheduleTeleportDbRecovery();
             }
          }
@@ -559,7 +559,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          try (
             Connection connection = this.openDatabaseConnection();
             PreparedStatement statement = connection.prepareStatement(
-               "INSERT INTO greenattack_tpa_requests (receiver_uuid,requester_uuid,requester_name,receiver_name,requester_server,here,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE requester_uuid=VALUES(requester_uuid),requester_name=VALUES(requester_name),receiver_name=VALUES(receiver_name),requester_server=VALUES(requester_server),here=VALUES(here),created_at=VALUES(created_at),expires_at=VALUES(expires_at)"
+               "INSERT INTO greenattack_tpa_requests (receiver_uuid,requester_uuid,requester_name,receiver_name,requester_server,here,created_at,expires_at) "
+                  + "VALUES (?,?,?,?,?,?,UNIX_TIMESTAMP()*1000, CASE WHEN ? = 0 THEN 0 ELSE (UNIX_TIMESTAMP()*1000 + ?) END) "
+                  + "ON DUPLICATE KEY UPDATE requester_uuid=VALUES(requester_uuid),requester_name=VALUES(requester_name),receiver_name=VALUES(receiver_name),requester_server=VALUES(requester_server),here=VALUES(here),created_at=VALUES(created_at),expires_at=VALUES(expires_at)"
             );
          ) {
             statement.setString(1, target.uuid().toString());
@@ -568,8 +570,8 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             statement.setString(4, target.name());
             statement.setString(5, this.serverId);
             statement.setBoolean(6, here);
-            statement.setLong(7, now);
-            statement.setLong(8, timeout == 0L ? 0L : now + timeout);
+            statement.setLong(7, timeout);
+            statement.setLong(8, timeout);
             statement.executeUpdate();
          } catch (SQLException exception) {
             throw new TeleportFeature.TeleportStorageException(exception);
@@ -1038,7 +1040,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          final UUID finalDestId = destinationId;
          final String finalActor = actorName;
          final String finalType = type;
-         Bukkit.getScheduler().runTask(this.plugin, () -> {
+         Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
             Player mover = Bukkit.getPlayer(playerId);
             if (mover == null || !mover.isOnline()) {
                return;
@@ -1053,7 +1055,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             } else {
                this.sendPath(mover, "messages.teleported", "&aTeleportiert.");
             }
-         });
+         }, 10L);
       }
    }
 

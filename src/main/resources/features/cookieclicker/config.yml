@@ -6,6 +6,13 @@
 # ============================================================
 enabled: true
 
+block:
+  # Welcher Block auf diesem Server als Cookie Clicker gilt (nur hier in der Feature-Config änderbar!)
+  material: "HONEY_BLOCK"
+  # true = JEDER Block dieses Typs gilt automatisch als Cookie Clicker und ist unzerstörbar / nicht abbaubar!
+  # false = nur einzeln per /cookieclicker set oder /cookieclicker giveblock gesetzte Blöcke
+  any-matching-block: true
+
 clicker:
   # Cookies pro gültigem Linksklick (Basiswert vor zukünftigen Upgrades)
   base-cookies-per-click: 1
