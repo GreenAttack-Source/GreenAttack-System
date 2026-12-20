@@ -193,6 +193,34 @@ class DiscordSyncFeatureTest {
         assertTrue(linkedErr.uuids().isEmpty());
     }
 
+    @Test
+    void retriesPeriodicLinkedSyncAutomaticallyAfterDroppedConnection() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        UUID linkedId = UUID.randomUUID();
+
+        this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        this.server.createContext("/api/sync/linked", exchange -> {
+            int n = attempts.incrementAndGet();
+            if (n == 1) {
+                // Erster Versuch simuliert abgebrochene Keep-Alive-Verbindung -> sofort schliessen
+                exchange.close();
+                return;
+            }
+            respondJson(exchange, 200, "{\"ok\": true, \"uuids\": [\"" + linkedId + "\"]}");
+        });
+        this.server.start();
+
+        String baseUrl = "http://127.0.0.1:" + this.server.getAddress().getPort();
+        DiscordSyncFeature.LinkApiClient client = new DiscordSyncFeature.LinkApiClient(
+                baseUrl, "SECRET", "smp", "5.6.2", 5, null
+        );
+
+        DiscordSyncFeature.LinkedUsersResponse res = client.fetchLinkedUuidsSync();
+        assertTrue(res.ok(), "Periodic sync should succeed on automatic retry after stale connection drop");
+        assertEquals(List.of(linkedId), res.uuids());
+        assertEquals(2, attempts.get());
+    }
+
     private static void capture(
             HttpExchange exchange,
             AtomicReference<String> auth,

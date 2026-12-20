@@ -1228,8 +1228,41 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
     }
 
     private static String applyPlaceholders(String template, ActiveMeta meta, String normalPrice, String metaPrice, String remaining) {
+        return applyPlaceholders(template, meta, meta.displayName(), normalPrice, metaPrice, remaining);
+    }
+
+    private static String applyPlaceholders(String template, ActiveMeta meta, String itemLabel, String normalPrice, String metaPrice, String remaining) {
         return applyPlaceholdersKeepItem(template, meta, normalPrice, metaPrice, remaining)
-                .replace("%item%", meta.displayName());
+                .replace("%item%", itemLabel == null || itemLabel.isBlank() ? meta.displayName() : itemLabel);
+    }
+
+    private String resolveDiscordLanguage() {
+        return GermanMaterialNames.normalizeLanguage(this.config.getString("discord.language", "de"));
+    }
+
+    private String resolveDiscordItemName(ActiveMeta meta, String language) {
+        if ("en".equals(language)) {
+            return GermanMaterialNames.translate(meta.material(), "en");
+        }
+        String customDe = this.config.getString("custom-items." + meta.material().name() + ".display-name", "").trim();
+        if (!customDe.isEmpty()) {
+            return customDe;
+        }
+        return GermanMaterialNames.translate(meta.material(), "de");
+    }
+
+    static String localizeDefaultDiscordText(String configured, String defaultDe, String defaultEn, String language) {
+        String value = configured == null ? "" : configured;
+        if ("en".equals(language)) {
+            if (value.isBlank() || value.equals(defaultDe)) {
+                return defaultEn;
+            }
+            return value;
+        }
+        if (value.isBlank() || value.equals(defaultEn)) {
+            return defaultDe;
+        }
+        return value;
     }
 
     private static String applyPlaceholdersKeepItem(String template, ActiveMeta meta, String normalPrice, String metaPrice, String remaining) {
@@ -1256,23 +1289,39 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         String metaStr = this.formatMoney(prices[1]);
         String remaining = formatDuration(meta.remainingSeconds(System.currentTimeMillis()));
 
+        String lang = this.resolveDiscordLanguage();
+        String itemName = this.resolveDiscordItemName(meta, lang);
         String mode = this.config.getString("discord.mode", "post").trim().toLowerCase(Locale.ROOT);
         int timeoutSec = Math.max(1, Math.min(30, this.config.getInt("discord.timeout-seconds", 5)));
-        String username = this.config.getString("discord.username", "GreenAttack Geld-Meta");
+        String username = localizeDefaultDiscordText(
+                this.config.getString("discord.username", "GreenAttack Geld-Meta"),
+                "GreenAttack Geld-Meta", "GreenAttack Money Meta", lang
+        );
         String avatarUrl = this.config.getString("discord.avatar-url", "");
         String pingRoleId = this.config.getString("discord.ping-role-id", "");
         int colorInt = parseHexColor(this.config.getString("discord.embed.color", "#2ECC71"), 0x2ECC71);
-        String title = applyPlaceholders(this.config.getString("discord.embed.title", "💰 Neue Geld-Meta aktiv!"), meta, normalStr, metaStr, remaining);
-        String desc = applyPlaceholders(
-                this.config.getString("discord.embed.description", "Verkaufe jetzt **%item%** im `/markt` oder `/sell` für **%multiplier%x** (**+%percent%%**) mehr Geld!"),
-                meta, normalStr, metaStr, remaining
+        String rawTitle = localizeDefaultDiscordText(
+                this.config.getString("discord.embed.title", "💰 Neue Geld-Meta aktiv!"),
+                "💰 Neue Geld-Meta aktiv!", "💰 New Money Meta Active!", lang
         );
-        String footer = applyPlaceholders(this.config.getString("discord.embed.footer", "GreenAttack-System • Geld-Meta"), meta, normalStr, metaStr, remaining);
-        String thumbnailUrl = applyPlaceholders(this.config.getString("discord.embed.thumbnail-url", ""), meta, normalStr, metaStr, remaining);
+        String rawDesc = localizeDefaultDiscordText(
+                this.config.getString("discord.embed.description", "Verkaufe jetzt **%item%** im `/markt` oder `/sell` für **%multiplier%x** (**+%percent%%**) mehr Geld!"),
+                "Verkaufe jetzt **%item%** im `/markt` oder `/sell` für **%multiplier%x** (**+%percent%%**) mehr Geld!",
+                "Sell **%item%** in `/markt` or `/sell` now for **%multiplier%x** (**+%percent%%**) more money!",
+                lang
+        );
+        String rawFooter = localizeDefaultDiscordText(
+                this.config.getString("discord.embed.footer", "GreenAttack-System • Geld-Meta"),
+                "GreenAttack-System • Geld-Meta", "GreenAttack-System • Money Meta", lang
+        );
+        String title = applyPlaceholders(rawTitle, meta, itemName, normalStr, metaStr, remaining);
+        String desc = applyPlaceholders(rawDesc, meta, itemName, normalStr, metaStr, remaining);
+        String footer = applyPlaceholders(rawFooter, meta, itemName, normalStr, metaStr, remaining);
+        String thumbnailUrl = applyPlaceholders(this.config.getString("discord.embed.thumbnail-url", ""), meta, itemName, normalStr, metaStr, remaining);
 
         JsonObject payload = DiscordWebhookClient.buildActiveMetaPayload(
                 username, avatarUrl, pingRoleId, colorInt, title, desc, footer, thumbnailUrl,
-                meta, normalStr, metaStr
+                meta, itemName, normalStr, metaStr, lang
         );
 
         boolean editSingle = "edit-single".equals(mode);
@@ -1311,16 +1360,31 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         String webhookUrl = this.config.getString("discord.webhook-url", "").trim();
         if (webhookUrl.isEmpty()) return;
 
+        String lang = this.resolveDiscordLanguage();
         String mode = this.config.getString("discord.mode", "post").trim().toLowerCase(Locale.ROOT);
         int timeoutSec = Math.max(1, Math.min(30, this.config.getInt("discord.timeout-seconds", 5)));
-        String username = this.config.getString("discord.username", "GreenAttack Geld-Meta");
+        String username = localizeDefaultDiscordText(
+                this.config.getString("discord.username", "GreenAttack Geld-Meta"),
+                "GreenAttack Geld-Meta", "GreenAttack Money Meta", lang
+        );
         String avatarUrl = this.config.getString("discord.avatar-url", "");
         int colorInt = parseHexColor(this.config.getString("discord.embed.ended-color", "#95A5A6"), 0x95A5A6);
-        String title = this.config.getString("discord.embed.ended-title", "⏸️ Geld-Meta pausiert");
-        String desc = this.config.getString("discord.embed.ended-description", "Aktuell ist keine Geld-Meta aktiv. Schau bald wieder vorbei!");
-        String footer = this.config.getString("discord.embed.footer", "GreenAttack-System • Geld-Meta");
+        String title = localizeDefaultDiscordText(
+                this.config.getString("discord.embed.ended-title", "⏸️ Geld-Meta pausiert"),
+                "⏸️ Geld-Meta pausiert", "⏸️ Money Meta Paused", lang
+        );
+        String desc = localizeDefaultDiscordText(
+                this.config.getString("discord.embed.ended-description", "Aktuell ist keine Geld-Meta aktiv. Schau bald wieder vorbei!"),
+                "Aktuell ist keine Geld-Meta aktiv. Schau bald wieder vorbei!",
+                "No Money Meta is currently active. Check back soon!",
+                lang
+        );
+        String footer = localizeDefaultDiscordText(
+                this.config.getString("discord.embed.footer", "GreenAttack-System • Geld-Meta"),
+                "GreenAttack-System • Geld-Meta", "GreenAttack-System • Money Meta", lang
+        );
 
-        JsonObject payload = DiscordWebhookClient.buildStoppedPayload(username, avatarUrl, colorInt, title, desc, footer, cooldownUntilMillis);
+        JsonObject payload = DiscordWebhookClient.buildStoppedPayload(username, avatarUrl, colorInt, title, desc, footer, cooldownUntilMillis, lang);
         boolean editSingle = "edit-single".equals(mode);
         DiscordWebhookClient client = new DiscordWebhookClient(webhookUrl, timeoutSec, this.webhookExecutor);
         client.sendOrEditAsync(payload, editSingle, this.discordMessageId).whenComplete((res, ex) -> {
@@ -1662,6 +1726,29 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 String normalPrice,
                 String metaPrice
         ) {
+            return buildActiveMetaPayload(
+                    username, avatarUrl, pingRoleId, colorInt, title, description, footer, thumbnailUrl,
+                    meta, meta.displayName(), normalPrice, metaPrice, "de"
+            );
+        }
+
+        public static JsonObject buildActiveMetaPayload(
+                String username,
+                String avatarUrl,
+                String pingRoleId,
+                int colorInt,
+                String title,
+                String description,
+                String footer,
+                String thumbnailUrl,
+                ActiveMeta meta,
+                String itemDisplayName,
+                String normalPrice,
+                String metaPrice,
+                String language
+        ) {
+            boolean english = "en".equals(GermanMaterialNames.normalizeLanguage(language));
+            String resolvedItem = (itemDisplayName == null || itemDisplayName.isBlank()) ? meta.displayName() : itemDisplayName;
             JsonObject root = new JsonObject();
             if (username != null && !username.isBlank()) root.addProperty("username", username.trim());
             if (avatarUrl != null && !avatarUrl.isBlank()) root.addProperty("avatar_url", avatarUrl.trim());
@@ -1682,10 +1769,10 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             embed.addProperty("timestamp", Instant.ofEpochMilli(meta.startedAtMillis()).toString());
 
             JsonArray fields = new JsonArray();
-            fields.add(field("📦 Item / Block", "**" + meta.displayName() + "**", true));
+            fields.add(field("📦 Item / Block", "**" + resolvedItem + "**", true));
             fields.add(field("⚡ Bonus", "**" + meta.formattedMultiplier() + "x** (`+" + meta.bonusPercent() + "%`)", true));
-            fields.add(field("💵 Verkaufspreis", "~~" + normalPrice + "~~ → **" + metaPrice + "**", true));
-            fields.add(field("⏳ Endet", "<t:" + meta.endsAtEpochSeconds() + ":R> (<t:" + meta.endsAtEpochSeconds() + ":t>)", false));
+            fields.add(field(english ? "💵 Sell Price" : "💵 Verkaufspreis", "~~" + normalPrice + "~~ → **" + metaPrice + "**", true));
+            fields.add(field(english ? "⏳ Ends" : "⏳ Endet", "<t:" + meta.endsAtEpochSeconds() + ":R> (<t:" + meta.endsAtEpochSeconds() + ":t>)", false));
             embed.add("fields", fields);
 
             if (footer != null && !footer.isBlank()) {
@@ -1714,6 +1801,20 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
                 String footer,
                 long cooldownUntilMillis
         ) {
+            return buildStoppedPayload(username, avatarUrl, colorInt, title, description, footer, cooldownUntilMillis, "de");
+        }
+
+        public static JsonObject buildStoppedPayload(
+                String username,
+                String avatarUrl,
+                int colorInt,
+                String title,
+                String description,
+                String footer,
+                long cooldownUntilMillis,
+                String language
+        ) {
+            boolean english = "en".equals(GermanMaterialNames.normalizeLanguage(language));
             JsonObject root = new JsonObject();
             if (username != null && !username.isBlank()) root.addProperty("username", username.trim());
             if (avatarUrl != null && !avatarUrl.isBlank()) root.addProperty("avatar_url", avatarUrl.trim());
@@ -1726,7 +1827,7 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
             if (cooldownUntilMillis > 0L) {
                 long cdEpochSec = cooldownUntilMillis / 1000L;
                 JsonArray fields = new JsonArray();
-                fields.add(field("⏳ Nächste Geld-Meta", "<t:" + cdEpochSec + ":R> (<t:" + cdEpochSec + ":t>)", false));
+                fields.add(field(english ? "⏳ Next Money Meta" : "⏳ Nächste Geld-Meta", "<t:" + cdEpochSec + ":R> (<t:" + cdEpochSec + ":t>)", false));
                 embed.add("fields", fields);
             }
             if (footer != null && !footer.isBlank()) {

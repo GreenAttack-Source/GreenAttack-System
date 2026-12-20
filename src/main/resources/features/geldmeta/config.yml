@@ -105,6 +105,8 @@ broadcast:
 discord:
   enabled: false
   webhook-url: ""
+  # Sprache für Item-/Blocknamen & Embed-Felder im Discord-Webhook: "de" (Deutsch) oder "en" (Englisch)
+  language: "de"
   # "post" = postet bei jedem Wechsel ein neues Embed
   # "edit-single" = aktualisiert immer dieselbe Embed-Nachricht im Channel
   mode: "post"

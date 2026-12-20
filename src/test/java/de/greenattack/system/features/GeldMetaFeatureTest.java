@@ -347,6 +347,77 @@ class GeldMetaFeatureTest {
         assertTrue(releaseBlock.contains("UPDATE `"), "releaseWebhookLock muss die Lock-Zeile per UPDATE freigeben.");
     }
 
+    @Test
+    void translatesAllMarketMaterialsToGermanAndSupportsDeEnWebhookPayloads() {
+        org.bukkit.configuration.file.YamlConfiguration marketCfg = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+                java.nio.file.Path.of("src", "main", "resources", "features", "market", "config.yml").toFile()
+        );
+        org.bukkit.configuration.ConfigurationSection categories = marketCfg.getConfigurationSection("categories");
+        assertNotNull(categories);
+        java.util.List<String> missingDe = new java.util.ArrayList<>();
+        int checked = 0;
+        for (String catId : categories.getKeys(false)) {
+            org.bukkit.configuration.ConfigurationSection items = categories.getConfigurationSection(catId + ".items");
+            if (items == null) continue;
+            for (String matName : items.getKeys(false)) {
+                checked++;
+                if (!GermanMaterialNames.hasExplicitGermanName(matName)) {
+                    missingDe.add(matName);
+                }
+            }
+        }
+        assertTrue(checked >= 170);
+        assertTrue(missingDe.isEmpty(), "Fehlende deutsche Uebersetzungen fuer Markt-Materialien: " + missingDe);
+
+        assertEquals("Fichtenstamm", GermanMaterialNames.translate(Material.SPRUCE_LOG, "de"));
+        assertEquals("Spruce Log", GermanMaterialNames.translate(Material.SPRUCE_LOG, "en"));
+        assertEquals("Bruchtiefenschiefer", GermanMaterialNames.translate(Material.COBBLED_DEEPSLATE, "de"));
+        assertEquals("Cobbled Deepslate", GermanMaterialNames.translate(Material.COBBLED_DEEPSLATE, "en"));
+        assertEquals("Eichenholzbretter", GermanMaterialNames.translate(Material.OAK_PLANKS, "de"));
+
+        // Embed-Payload Deutsch vs Englisch pruefen
+        long now = System.currentTimeMillis();
+        GeldMetaFeature.ActiveMeta meta = new GeldMetaFeature.ActiveMeta(
+                Material.SPRUCE_LOG, "Spruce Log", 2.0, now, now + 3_600_000L
+        );
+
+        JsonObject dePayload = GeldMetaFeature.DiscordWebhookClient.buildActiveMetaPayload(
+                "GreenAttack Geld-Meta", "", "", 0x2ECC71,
+                "💰 Neue Geld-Meta aktiv!", "Verkaufe jetzt **Fichtenstamm**!", "Footer", "",
+                meta, "Fichtenstamm", "10,00 $", "20,00 $", "de"
+        );
+        JsonArray deFields = dePayload.getAsJsonArray("embeds").get(0).getAsJsonObject().getAsJsonArray("fields");
+        assertEquals("**Fichtenstamm**", deFields.get(0).getAsJsonObject().get("value").getAsString());
+        assertEquals("💵 Verkaufspreis", deFields.get(2).getAsJsonObject().get("name").getAsString());
+        assertEquals("⏳ Endet", deFields.get(3).getAsJsonObject().get("name").getAsString());
+
+        JsonObject enPayload = GeldMetaFeature.DiscordWebhookClient.buildActiveMetaPayload(
+                "GreenAttack Money Meta", "", "", 0x2ECC71,
+                "💰 New Money Meta Active!", "Sell **Spruce Log**!", "Footer", "",
+                meta, "Spruce Log", "10,00 $", "20,00 $", "en"
+        );
+        JsonArray enFields = enPayload.getAsJsonArray("embeds").get(0).getAsJsonObject().getAsJsonArray("fields");
+        assertEquals("**Spruce Log**", enFields.get(0).getAsJsonObject().get("value").getAsString());
+        assertEquals("💵 Sell Price", enFields.get(2).getAsJsonObject().get("name").getAsString());
+        assertEquals("⏳ Ends", enFields.get(3).getAsJsonObject().get("name").getAsString());
+
+        JsonObject enStopped = GeldMetaFeature.DiscordWebhookClient.buildStoppedPayload(
+                "GreenAttack Money Meta", "", 0x95A5A6, "⏸️ Money Meta Paused", "Pause", "Footer", now + 600_000L, "en"
+        );
+        assertEquals("⏳ Next Money Meta",
+                enStopped.getAsJsonArray("embeds").get(0).getAsJsonObject().getAsJsonArray("fields").get(0).getAsJsonObject().get("name").getAsString());
+
+        assertEquals("💰 New Money Meta Active!",
+                GeldMetaFeature.localizeDefaultDiscordText("💰 Neue Geld-Meta aktiv!", "💰 Neue Geld-Meta aktiv!", "💰 New Money Meta Active!", "en"));
+        assertEquals("Eigener Titel",
+                GeldMetaFeature.localizeDefaultDiscordText("Eigener Titel", "💰 Neue Geld-Meta aktiv!", "💰 New Money Meta Active!", "en"));
+
+        org.bukkit.configuration.file.YamlConfiguration gmCfg = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+                java.nio.file.Path.of("src", "main", "resources", "features", "geldmeta", "config.yml").toFile()
+        );
+        assertEquals("de", gmCfg.getString("discord.language"));
+    }
+
     private static boolean containsTranslatableKey(Component component, String expectedKey) {
         if (component instanceof TranslatableComponent tc && expectedKey.equals(tc.key())) {
             return true;

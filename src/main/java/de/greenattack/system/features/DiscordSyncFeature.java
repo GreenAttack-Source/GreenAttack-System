@@ -674,20 +674,49 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
         private final String apiSecret;
         private final String userAgent;
         private final Duration timeout;
-        private final HttpClient httpClient;
+        private final Duration backgroundTimeout;
+        private volatile HttpClient httpClient;
 
         public LinkApiClient(String baseUrl, String apiSecret, String serverName, String version, int timeoutSeconds, ExecutorService executor) {
             this.baseUrl = normalizeBaseUrl(baseUrl);
             this.apiSecret = apiSecret == null ? "" : apiSecret.trim();
             String safeServer = (serverName == null || serverName.isBlank()) ? "server" : serverName.trim();
-            String safeVersion = (version == null || version.isBlank()) ? "5.3" : version.trim();
+            String safeVersion = (version == null || version.isBlank()) ? "5.6" : version.trim();
             this.userAgent = "GreenAttackLink/" + safeVersion + " (" + safeServer + ")";
-            this.timeout = Duration.ofSeconds(Math.max(1, timeoutSeconds));
-            HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(this.timeout);
-            if (executor != null) {
-                builder.executor(executor);
+            int clampedSec = Math.max(1, timeoutSeconds);
+            this.timeout = Duration.ofSeconds(clampedSec);
+            this.backgroundTimeout = Duration.ofSeconds(Math.max(10, clampedSec));
+            this.httpClient = buildFreshHttpClient(this.timeout);
+        }
+
+        private static HttpClient buildFreshHttpClient(Duration connectTimeout) {
+            // HTTP/1.1 vermeidet h2c-Upgrade-Stalls gegen Python/Flask-Server; kein eigener kleiner Executor gegen Deadlocks/Starvation.
+            return HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .connectTimeout(connectTimeout)
+                    .build();
+        }
+
+        private HttpResponse<String> sendWithRetry(HttpRequest request) throws Exception {
+            Exception lastException = null;
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                try {
+                    return this.httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                } catch (java.io.IOException ex) {
+                    lastException = ex;
+                    if (attempt < 2) {
+                        // Frischen HTTP/1.1-Client anlegen, um tote Keep-Alive-Sockets nach 15 Min. Idle sofort zu verwerfen
+                        this.httpClient = buildFreshHttpClient(this.backgroundTimeout);
+                        try {
+                            Thread.sleep(400L);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw ex;
+                        }
+                    }
+                }
             }
-            this.httpClient = builder.build();
+            throw lastException;
         }
 
         public String baseUrl() {
@@ -723,32 +752,32 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
 
         public SimpleApiResponse syncUserSync(UUID uuid, String mcName, String primaryGroup, List<String> groups) throws Exception {
             JsonObject payload = buildUserPayload(uuid, mcName, primaryGroup, groups);
-            HttpResponse<String> response = httpClient.send(buildPostRequest("/api/sync/user", payload), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = sendWithRetry(buildPostRequest("/api/sync/user", payload, this.backgroundTimeout));
             return parseSimpleResponse(response);
         }
 
         public LinkedUsersResponse fetchLinkedUuidsSync() throws Exception {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(this.baseUrl + "/api/sync/linked"))
-                    .timeout(this.timeout)
+                    .timeout(this.backgroundTimeout)
                     .header("Authorization", "Bearer " + this.apiSecret)
                     .header("Content-Type", "application/json")
                     .header("User-Agent", this.userAgent)
                     .GET()
                     .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = sendWithRetry(request);
             return parseLinkedUsersResponse(response);
         }
 
         private CompletableFuture<HttpResponse<String>> sendPostAsync(String path, JsonObject body) {
-            HttpRequest request = buildPostRequest(path, body);
-            return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            HttpRequest request = buildPostRequest(path, body, this.timeout);
+            return this.httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         }
 
-        private HttpRequest buildPostRequest(String path, JsonObject body) {
+        private HttpRequest buildPostRequest(String path, JsonObject body, Duration requestTimeout) {
             return HttpRequest.newBuilder()
                     .uri(URI.create(this.baseUrl + path))
-                    .timeout(this.timeout)
+                    .timeout(requestTimeout)
                     .header("Authorization", "Bearer " + this.apiSecret)
                     .header("Content-Type", "application/json")
                     .header("User-Agent", this.userAgent)
