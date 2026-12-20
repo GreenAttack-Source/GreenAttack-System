@@ -922,17 +922,20 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       headerLore.add("&8&m------------------------");
       this.put(holder, 4, this.makeItem(acc.icon, "&a&l" + acc.name + " &8(#" + slotNumber + ")", headerLore, true), null);
 
-      List<String> histLore = new ArrayList<>();
-      histLore.add("&8&m----------------------------");
-      if (acc.history.isEmpty()) {
-         histLore.add("&7Noch keine Transaktionen vorhanden.");
-      } else {
-         List<String> rev = new ArrayList<>(acc.history);
-         Collections.reverse(rev);
-         for (int i = 0; i < Math.min(10, rev.size()); i++) {
-            histLore.add("&8• " + rev.get(i));
-         }
-      }
+      List<String> histBtnLore = List.of(
+         "&8&m------------------------",
+         "&7Gespeicherte Buchungen: &f" + acc.history.size(),
+         "&7Neueste oben links, älteste unten rechts.",
+         "&8&m------------------------",
+         "&a▸ Klick zum Öffnen des Verlaufs-GUI"
+      );
+      Runnable openHist = () -> this.openHistoryGui(
+         viewer,
+         acc.name,
+         acc.history,
+         0,
+         () -> this.openSubAccountGui(viewer, ownerId, slotNumber)
+      );
 
       if (isOwner) {
          // Centered Row 3 (Slots 20, 21, 22, 23, 24)
@@ -971,7 +974,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             "&d▸ Klick zur Auswahl"
          ), false), (p, click) -> this.openIconPickerGui(p, slotNumber));
 
-         // Row 4 Centered (Slots 30, 32): Members Management & History
+         // Row 4 Centered (Slots 30, 32): Members Management & History GUI
          this.put(holder, 30, this.playerHead(viewer, "&b&lMitglieder verwalten &8(" + acc.members.size() + ")", List.of(
             "&7Füge Spieler zu diesem Konto hinzu",
             "&7oder entferne sie direkt im GUI.",
@@ -980,7 +983,8 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             "&b▸ Klick zum Verwalten"
          )), (p, click) -> this.openMembersGui(p, slotNumber));
 
-         this.put(holder, 32, this.makeItem(Material.PAPER, "&f&lKonto-Verlauf", histLore, false), null);
+         this.put(holder, 32, this.makeItem(Material.BOOK, "&f&lKonto-Verlauf &8(" + acc.history.size() + ")", histBtnLore, false),
+            (p, click) -> openHist.run());
 
          // Row 5 Center (Slot 40): Back
          this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zur Bank", List.of(), false),
@@ -994,7 +998,8 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             "&a▸ Klick zum Einzahlen"
          ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_DEPOSIT, ownerId, slotNumber, 0));
 
-         this.put(holder, 22, this.makeItem(Material.PAPER, "&f&lKonto-Verlauf", histLore, false), null);
+         this.put(holder, 22, this.makeItem(Material.BOOK, "&f&lKonto-Verlauf &8(" + acc.history.size() + ")", histBtnLore, false),
+            (p, click) -> openHist.run());
 
          this.put(holder, 24, this.makeItem(Material.RED_DYE, "&c&lAuszahlen", List.of(
             "&7Von diesem geteilten Konto auf",
@@ -1239,18 +1244,19 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          canDeposit ? "&a▸ Klick zum Einzahlen" : "&cKein Recht zum Einzahlen"
       ), false), canDeposit ? (p, click) -> this.openAmountPickerGui(p, AmountMode.CLAN_DEPOSIT, 0, 0) : null);
 
-      List<String> histLore = new ArrayList<>();
-      histLore.add("&8&m----------------------------");
-      if (bank.history.isEmpty()) {
-         histLore.add("&7Noch keine Clan-Buchungen vorhanden.");
-      } else {
-         List<String> rev = new ArrayList<>(bank.history);
-         Collections.reverse(rev);
-         for (int i = 0; i < Math.min(12, rev.size()); i++) {
-            histLore.add("&8• " + rev.get(i));
-         }
-      }
-      this.put(holder, 22, this.makeItem(Material.PAPER, "&f&lClan-Konto Verlauf", histLore, false), null);
+      this.put(holder, 22, this.makeItem(Material.BOOK, "&f&lClan-Konto Verlauf &8(" + bank.history.size() + ")", List.of(
+         "&8&m------------------------",
+         "&7Gespeicherte Buchungen: &f" + bank.history.size(),
+         "&7Neueste oben links, älteste unten rechts.",
+         "&8&m------------------------",
+         "&a▸ Klick zum Öffnen des Verlaufs-GUI"
+      ), false), (p, click) -> this.openHistoryGui(
+         p,
+         "Clan " + ctx.clanName,
+         bank.history,
+         0,
+         () -> this.openClanKontoGui(p)
+      ));
 
       this.put(holder, 24, this.makeItem(Material.RED_CONCRETE, "&c&lAus Clan-Kasse auszahlen", List.of(
          "&7Hebe Geld aus der Clan-Kasse",
@@ -1884,12 +1890,181 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       return true;
    }
 
+   private static final int[] HISTORY_GUI_SLOTS = {
+      10, 11, 12, 13, 14, 15, 16,
+      19, 20, 21, 22, 23, 24, 25,
+      28, 29, 30, 31, 32, 33, 34,
+      37, 38, 39, 40, 41, 42, 43
+   };
+
+   public record HistoryVisual(Material material, boolean glow, String categoryLabel) {
+   }
+
+   /**
+    * Klassifiziert einen Verlaufseintrag für das paginierte Verlaufs-GUI:
+    * - Kleinere Hinzufügung -> EMERALD, größere Hinzufügung -> EMERALD_BLOCK (Glow)
+    * - Kleinerer Abzug -> REDSTONE, größerer Abzug -> REDSTONE_BLOCK (Glow)
+    */
+   public static HistoryVisual classifyHistoryEntry(String rawLine, double largeThreshold) {
+      String stripped = rawLine == null ? "" : rawLine.replaceAll("[§&][0-9a-fk-orA-FK-OR]", "").trim();
+      String body = stripped;
+      int bracketEnd = stripped.indexOf(']');
+      if (stripped.startsWith("[") && bracketEnd > 0 && bracketEnd + 1 < stripped.length()) {
+         body = stripped.substring(bracketEnd + 1).trim();
+      }
+      if (body.startsWith("+Mitglied")) {
+         return new HistoryVisual(Material.LIME_DYE, false, "&aMitglied hinzugefügt");
+      }
+      if (body.startsWith("-Mitglied")) {
+         return new HistoryVisual(Material.ORANGE_DYE, false, "&cMitglied entfernt");
+      }
+      double threshold = largeThreshold <= 0.0 ? 10000.0 : largeThreshold;
+      if (body.startsWith("+")) {
+         double amt = extractFirstNumber(body.substring(1));
+         if (amt >= threshold) {
+            return new HistoryVisual(Material.EMERALD_BLOCK, true, "&a&lGroße Einzahlung");
+         }
+         return new HistoryVisual(Material.EMERALD, false, "&aEinzahlung");
+      }
+      if (body.startsWith("-")) {
+         double amt = extractFirstNumber(body.substring(1));
+         if (amt >= threshold) {
+            return new HistoryVisual(Material.REDSTONE_BLOCK, true, "&c&lGroße Auszahlung");
+         }
+         return new HistoryVisual(Material.REDSTONE, false, "&cAuszahlung");
+      }
+      return new HistoryVisual(Material.GOLD_INGOT, false, "&eKonto-Ereignis");
+   }
+
+   static double extractFirstNumber(String text) {
+      if (text == null || text.isBlank()) {
+         return 0.0;
+      }
+      StringBuilder token = new StringBuilder();
+      boolean started = false;
+      for (int i = 0; i < text.length(); i++) {
+         char c = text.charAt(i);
+         if ((c >= '0' && c <= '9') || (started && (c == '.' || c == ','))) {
+            token.append(c);
+            started = true;
+         } else if (started) {
+            break;
+         }
+      }
+      String num = token.toString();
+      if (num.isEmpty()) {
+         return 0.0;
+      }
+      int lastDot = num.lastIndexOf('.');
+      int lastComma = num.lastIndexOf(',');
+      if (lastComma > lastDot) {
+         // German format e.g. 25.000,50 -> 25000.50
+         num = num.replace(".", "").replace(',', '.');
+      } else if (lastDot > lastComma) {
+         // US format e.g. 25,000.50 -> 25000.50
+         num = num.replace(",", "");
+      } else {
+         num = num.replace(",", "");
+      }
+      try {
+         double val = Double.parseDouble(num);
+         return Double.isFinite(val) ? Math.max(0.0, val) : 0.0;
+      } catch (NumberFormatException ex) {
+         return 0.0;
+      }
+   }
+
+   private void openHistoryGui(Player viewer, String accountLabel, List<String> rawHistory, int requestedPage, Runnable onBack) {
+      List<String> newestFirst = new ArrayList<>(rawHistory == null ? List.of() : rawHistory);
+      Collections.reverse(newestFirst);
+      int pageSize = HISTORY_GUI_SLOTS.length; // 28 entries per page (top-left newest -> bottom-right oldest)
+      int totalPages = Math.max(1, (newestFirst.size() + pageSize - 1) / pageSize);
+      int page = Math.max(0, Math.min(requestedPage, totalPages - 1));
+      double largeThreshold = this.historyLargeThreshold();
+
+      MenuHolder holder = this.createFramedMenu(54, "&8&l📜 Verlauf: &f" + accountLabel + " &8(" + (page + 1) + "/" + totalPages + ")");
+      this.put(holder, 4, this.makeItem(Material.BOOK, "&e&lVerlauf: &f" + accountLabel, List.of(
+         "&7Einträge gesamt: &f" + newestFirst.size(),
+         "&7Seite: &f" + (page + 1) + " &7/ &f" + totalPages,
+         "&8&m------------------------",
+         "&a● Smaragd &7= Einzahlung (< " + this.formatMoney(largeThreshold) + ")",
+         "&a■ Smaragdblock &7= Große Einzahlung (≥ " + this.formatMoney(largeThreshold) + ")",
+         "&c● Redstone &7= Abzug (< " + this.formatMoney(largeThreshold) + ")",
+         "&c■ Redstone-Block &7= Großer Abzug (≥ " + this.formatMoney(largeThreshold) + ")",
+         "&8Oben links = Neueste │ Unten rechts = Älteste"
+      ), false), null);
+
+      if (newestFirst.isEmpty()) {
+         this.put(holder, 22, this.makeItem(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "&7Noch keine Transaktionen", List.of(
+            "&7Sobald Geld ein- oder ausgezahlt wird,",
+            "&7erscheint hier der komplette Verlauf."
+         ), false), null);
+      } else {
+         int start = page * pageSize;
+         int end = Math.min(newestFirst.size(), start + pageSize);
+         for (int i = start; i < end; i++) {
+            String line = newestFirst.get(i);
+            HistoryVisual vis = classifyHistoryEntry(line, largeThreshold);
+            String stripped = line.replaceAll("[§&][0-9a-fk-orA-FK-OR]", "").trim();
+            String timeStr = "";
+            String detail = line;
+            int closeIdx = stripped.indexOf(']');
+            if (stripped.startsWith("[") && closeIdx > 1) {
+               timeStr = stripped.substring(1, closeIdx);
+               int rawClose = line.indexOf(']');
+               if (rawClose > 0 && rawClose + 1 < line.length()) {
+                  detail = line.substring(rawClose + 1).trim();
+               }
+            }
+            List<String> lore = new ArrayList<>();
+            lore.add("&8&m------------------------");
+            lore.add("&7Buchung: " + detail);
+            if (!timeStr.isEmpty()) {
+               lore.add("&7Zeitpunkt: &f" + timeStr);
+            }
+            lore.add("&7Eintrag: &8#" + (i + 1) + " von " + newestFirst.size());
+            this.put(holder, HISTORY_GUI_SLOTS[i - start], this.makeItem(vis.material, vis.categoryLabel, lore, vis.glow), null);
+         }
+      }
+
+      // Bottom Navigation Bar (Row 6: 48 = Previous/Newer, 49 = Back, 50 = Next/Older)
+      if (page > 0) {
+         int prevPage = page - 1;
+         this.put(holder, 48, this.makeItem(Material.ARROW, "&a« Vorherige Seite &8(" + (prevPage + 1) + "/" + totalPages + ")", List.of(
+            "&7Zeigt neuere Buchungen an."
+         ), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
+            this.openHistoryGui(p, accountLabel, rawHistory, prevPage, onBack);
+         });
+      }
+
+      this.put(holder, 49, this.makeItem(Material.BARRIER, "&c« Zurück", List.of(
+         "&7Zurück zum Konto"
+      ), false), (p, click) -> onBack.run());
+
+      if (page < totalPages - 1) {
+         int nextPage = page + 1;
+         this.put(holder, 50, this.makeItem(Material.ARROW, "&eNächste Seite » &8(" + (nextPage + 1) + "/" + totalPages + ")", List.of(
+            "&7Zeigt ältere Buchungen an."
+         ), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.95f);
+            this.openHistoryGui(p, accountLabel, rawHistory, nextPage, onBack);
+         });
+      }
+
+      viewer.openInventory(holder.inventory);
+   }
+
+   private double historyLargeThreshold() {
+      return Math.max(1.0, this.config.getDouble("accounts.history-large-threshold", 10000.0));
+   }
+
    private int maxHistory() {
-      return Math.max(3, Math.min(30, this.config.getInt("accounts.max-history-entries", 12)));
+      return Math.max(10, Math.min(500, this.config.getInt("accounts.max-history-entries", 100)));
    }
 
    private int maxClanHistory() {
-      return Math.max(3, Math.min(30, this.config.getInt("clan-konto.max-history-entries", 15)));
+      return Math.max(10, Math.min(500, this.config.getInt("clan-konto.max-history-entries", 100)));
    }
 
    private String formattedText(String path, String fallback, String... replacements) {

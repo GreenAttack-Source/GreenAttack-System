@@ -885,7 +885,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    }
 
    private void applyMoney(Player player, double amount) {
-      if (!Double.isFinite(amount) || amount < 0.0) {
+      if (this.stopping || !this.plugin.isEnabled() || !Double.isFinite(amount) || amount < 0.0) {
          return;
       }
       this.cachedNetworkBalances.put(player.getUniqueId(), amount);

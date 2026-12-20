@@ -1,5 +1,5 @@
 # ============================================================
-# GREENATTACK-SYSTEM - KONTO & CLAN-KONTO SYSTEM (v5.6.4)
+# GREENATTACK-SYSTEM - KONTO & CLAN-KONTO SYSTEM (v5.6.5)
 # Alle Bankkonten (inkl. Konto #1) sind extern vom normalen Economy-/TAB-Guthaben getrennt.
 # Konto #1 ist für jeden Spieler immer kostenlos freigeschaltet, umbenennbar & mit Spielern teilbar.
 # Bis zu 3 weitere Konten lassen sich mit Geld oder Kristallen freischalten.
@@ -20,8 +20,10 @@ accounts:
   max-balance-per-account: 100000000000.0
   # Mindestbetrag für Ein-/Auszahlungen
   min-transaction-amount: 1.0
-  # Maximale Anzahl gespeicherter Verlaufseinträge pro Konto
-  max-history-entries: 12
+  # Maximale Anzahl gespeicherter Verlaufseinträge pro Konto (für das paginierte Verlaufs-GUI)
+  max-history-entries: 100
+  # Betragsschwelle ab der im Verlaufs-GUI ein Block (Smaragdblock / Redstone-Block) statt Item angezeigt wird
+  history-large-threshold: 10000.0
 
   # Preise zum Freischalten der Zusatzkonten (Slot 2, 3, 4).
   # Setze money <= 0 oder kristalle <= 0, um eine Zahlungsart für diesen Slot zu deaktivieren.
@@ -49,7 +51,7 @@ clan-konto:
   # Ob normale Mitglieder einzahlen dürfen (Standard: true)
   members-can-deposit: true
   # Auszahlen wird über die Clan-Rollen-Berechtigung 'konto_withdraw' gesteuert (Owner hat sie immer).
-  max-history-entries: 15
+  max-history-entries: 100
 
 messages:
   disabled: "&cDas Konto-System ist derzeit deaktiviert."

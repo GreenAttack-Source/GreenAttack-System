@@ -171,4 +171,29 @@ class CookieClickerAndKontoTest {
       assertFalse(KontoFeature.canAccessAccount(owner, stranger, members));
       assertFalse(KontoFeature.canAccessAccount(owner, null, members));
    }
+
+   @Test
+   void kontoHistoryClassifierMapsAmountsToEmeraldAndRedstoneItemsAndBlocks() {
+      var smallIn = KontoFeature.classifyHistoryEntry("&8[20.12. 19:30] &a+500,00 $ &7(Einzahlung)", 10000.0);
+      assertEquals(org.bukkit.Material.EMERALD, smallIn.material());
+      assertFalse(smallIn.glow());
+
+      var largeIn = KontoFeature.classifyHistoryEntry("&8[20.12. 19:30] &a+25.000,00 $ &7(Einzahlung)", 10000.0);
+      assertEquals(org.bukkit.Material.EMERALD_BLOCK, largeIn.material());
+      assertTrue(largeIn.glow());
+
+      var smallOut = KontoFeature.classifyHistoryEntry("&8[20.12. 19:30] &c-250,00 $ &7(Auszahlung)", 10000.0);
+      assertEquals(org.bukkit.Material.REDSTONE, smallOut.material());
+      assertFalse(smallOut.glow());
+
+      var largeOut = KontoFeature.classifyHistoryEntry("&8[20.12. 19:30] &c-15,000.50$ &7(Auszahlung)", 10000.0);
+      assertEquals(org.bukkit.Material.REDSTONE_BLOCK, largeOut.material());
+      assertTrue(largeOut.glow());
+
+      var memberAdd = KontoFeature.classifyHistoryEntry("&8[20.12. 19:30] &b+Mitglied: &fAlex", 10000.0);
+      assertEquals(org.bukkit.Material.LIME_DYE, memberAdd.material());
+
+      var memberRem = KontoFeature.classifyHistoryEntry("&8[20.12. 19:30] &c-Mitglied: &fAlex", 10000.0);
+      assertEquals(org.bukkit.Material.ORANGE_DYE, memberRem.material());
+   }
 }
