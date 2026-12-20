@@ -1,15 +1,22 @@
 # ============================================================
-# GREENATTACK-SYSTEM - KONTO & CLAN-KONTO SYSTEM (v5.6.3)
-# Das Hauptkonto (Slot 1) ist dein normales Economy-Guthaben.
-# Bis zu 3 weitere Unterkonten lassen sich mit Geld oder Kristallen freischalten.
+# GREENATTACK-SYSTEM - KONTO & CLAN-KONTO SYSTEM (v5.6.4)
+# Alle Bankkonten (inkl. Konto #1) sind extern vom normalen Economy-/TAB-Guthaben getrennt.
+# Konto #1 ist für jeden Spieler immer kostenlos freigeschaltet, umbenennbar & mit Spielern teilbar.
+# Bis zu 3 weitere Konten lassen sich mit Geld oder Kristallen freischalten.
 # Jeder Clan erhält zusätzlich ein eigenes Clan-Konto (/clan konto & im /clan GUI).
 # ============================================================
 enabled: true
 
 accounts:
-  # Maximalanzahl freischaltbarer Zusatzkonten (zusätzlich zum 1 Hauptkonto; Standard: 3 -> insgesamt 4 Konten)
+  # Standard-Einstellungen für das kostenlose, externe Konto #1
+  default-slot-1:
+    default-name: "Haupt-Konto"
+    default-icon: "GOLD_INGOT"
+  # Maximalanzahl freischaltbarer Zusatzkonten (zusätzlich zum kostenlosen Konto #1; Standard: 3 -> insgesamt 4 Konten)
   max-extra-accounts: 3
-  # Maximales Guthaben pro Unterkonto (0 = unbegrenzt)
+  # Maximale Anzahl hinzugefügter Mitglieder pro Konto (max. 14 im GUI)
+  max-members-per-account: 14
+  # Maximales Guthaben pro Konto (0 = unbegrenzt)
   max-balance-per-account: 100000000000.0
   # Mindestbetrag für Ein-/Auszahlungen
   min-transaction-amount: 1.0
@@ -52,7 +59,7 @@ messages:
   not-in-clan: "&cDu bist in keinem Clan."
   no-clan-withdraw-permission: "&cDeine Clan-Rolle hat kein Recht zum Auszahlen aus dem Clan-Konto (&e'Clan-Konto auszahlen'&c)."
   invalid-amount: "&cBitte gib einen gültigen Betrag größer als 0 an (z. B. 500, 2.5k, 1m)."
-  not-enough-money: "&cDu hast nicht genügend Guthaben auf deinem Hauptkonto (&e%balance%&c)."
+  not-enough-money: "&cDu hast nicht genügend Bargeld (&e%balance%&c)."
   not-enough-account-money: "&cAuf diesem Konto sind nur &e%balance% &cverfügbar."
   not-enough-kristalle: "&cDu hast nicht genügend Kristalle (&e%kristalle%&c benötigt: &b%cost%&c)."
   max-balance-reached: "&cDas Konto-Limit von &e%limit% &cwürde überschritten werden."
@@ -63,6 +70,13 @@ messages:
   unlocked-kristalle: "&a&lKONTO FREIGESCHALTET! &7Du hast &e%account% &7für &b%cost% Kristalle &7freigeschaltet!"
   renamed: "&aKonto wurde in &f%name% &aumbenannt."
   icon-changed: "&aKonto-Icon wurde aktualisiert."
+  member-added: "&aSpieler &e%player% &awurde zu &f%account% &ahinzugefügt."
+  member-removed: "&cSpieler &e%player% &cwurde aus &f%account% &centfernt."
+  member-already-added: "&e%player% &chat bereits Zugriff auf dieses Konto."
+  member-limit-reached: "&cDieses Konto hat bereits die maximale Anzahl von &e%limit% &cMitgliedern erreicht."
+  member-self-error: "&cDu kannst dich nicht selbst als Mitglied hinzufügen."
+  member-not-found: "&cSpieler &e%player% &cwurde nicht gefunden (muss mindestens einmal auf dem Server gewesen sein)."
+  prompt-member: "&aSchreibe den Spielernamen zum Hinzufügen in den Chat &7(oder &cabbrechen&7)."
   clan-deposited: "&aDu hast &e%amount% &ain das Clan-Konto von &e%clan% &aeingezahlt. &7Stand: &e%balance%"
   clan-withdrawn: "&aDu hast &e%amount% &aaus dem Clan-Konto von &e%clan% &aausgezahlt. &7Stand: &e%balance%"
   prompt-amount: "&aSchreibe den gewünschten Betrag in den Chat &7(z. B. &f500&7, &f10k&7, &f1.5m &7oder &cabbrechen&7)."

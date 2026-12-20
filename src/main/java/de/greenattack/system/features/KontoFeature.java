@@ -48,10 +48,11 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
 
 /**
- * Konto & Clan-Konto Bank-System (v5.6.3):
- * - Standardmäßig besitzt jeder Spieler 1 Hauptkonto (= Economy-Guthaben).
- * - Bis zu 3 weitere Unterkonten können per Geld ODER Kristalle freigeschaltet werden.
- * - Vollständig zentriertes Premium-GUI (Einzahlen, Auszahlen, Umbuchen, Umbenennen, Icon, Verlauf).
+ * Konto & Clan-Konto Bank-System (v5.6.4):
+ * - Alle Konten (inkl. Konto #1) sind extern vom normalen Economy-/TAB-Guthaben getrennt.
+ * - Konto #1 ist für jeden Spieler immer kostenlos freigeschaltet, umbenennbar & mit Spielern teilbar.
+ * - Bis zu 3 weitere Konten (Konto #2-#4) können per Geld ODER Kristalle freigeschaltet werden.
+ * - Vollständig zentriertes Premium-GUI (Einzahlen, Auszahlen, Umbuchen, Umbenennen, Icon, Mitglieder add/remove, Geteilte Konten, Verlauf).
  * - Direkte Clan-Konto Integration (/clan konto + Icon im /clan-GUI) mit Clan-Rollenrecht 'konto_withdraw'.
  */
 public final class KontoFeature extends FeatureModule implements Listener, CommandExecutor, TabCompleter {
@@ -59,6 +60,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    public static final String USE_PERMISSION = "system.konto.use";
    public static final String ADMIN_PERMISSION = "system.konto.admin";
    public static final int MAX_EXTRA_SLOTS_CAP = 3;
+   public static final int MAX_MEMBERS_CAP = 14;
 
    private static final DateTimeFormatter HISTORY_TIME = DateTimeFormatter.ofPattern("dd.MM. HH:mm");
    private static final List<Material> ICON_CHOICES = List.of(
@@ -101,9 +103,65 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       return Math.max(1, Math.min(MAX_EXTRA_SLOTS_CAP, this.config.getInt("accounts.max-extra-accounts", 3)));
    }
 
+   public int getMaxMembersPerAccount() {
+      return Math.max(1, Math.min(MAX_MEMBERS_CAP, this.config.getInt("accounts.max-members-per-account", 14)));
+   }
+
+   public static boolean isPrimarySlotFree(int slotNumber) {
+      return slotNumber == 1;
+   }
+
+   public static boolean canAccessAccount(UUID ownerId, UUID actorId, Map<UUID, String> members) {
+      if (ownerId == null || actorId == null) {
+         return false;
+      }
+      if (ownerId.equals(actorId)) {
+         return true;
+      }
+      return members != null && members.containsKey(actorId);
+   }
+
+   public static String validateAccountName(String raw) {
+      if (raw == null) {
+         return null;
+      }
+      String clean = raw.replaceAll("[§&][0-9a-fk-orA-FK-OR]", "").trim();
+      if (clean.isEmpty() || clean.length() > 24) {
+         return null;
+      }
+      return clean;
+   }
+
+   private synchronized SubAccount ensurePrimaryAccount(UUID playerId) {
+      PlayerBank bank = this.playerBanks.computeIfAbsent(playerId, k -> new PlayerBank());
+      SubAccount primary = bank.subAccounts.get(1);
+      if (primary == null) {
+         String defName = this.config.getString("accounts.default-slot-1.default-name", "Haupt-Konto");
+         if (defName == null || defName.isBlank()) {
+            defName = "Haupt-Konto";
+         }
+         Material defIcon = Material.matchMaterial(this.config.getString("accounts.default-slot-1.default-icon", "GOLD_INGOT"));
+         if (defIcon == null || !defIcon.isItem()) {
+            defIcon = Material.GOLD_INGOT;
+         }
+         primary = new SubAccount(1, defName, defIcon, 0.0);
+         bank.subAccounts.put(1, primary);
+      }
+      return primary;
+   }
+
    public synchronized int getUnlockedExtraCount(UUID playerId) {
       PlayerBank bank = this.playerBanks.get(playerId);
-      return bank == null ? 0 : bank.subAccounts.size();
+      if (bank == null) {
+         return 0;
+      }
+      int count = 0;
+      for (Integer slot : bank.subAccounts.keySet()) {
+         if (slot != null && slot >= 2) {
+            count++;
+         }
+      }
+      return count;
    }
 
    public synchronized double getSubAccountsTotal(UUID playerId) {
@@ -283,42 +341,51 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    }
 
    public synchronized boolean depositToSubAccount(Player player, int slotNumber, double rawAmount) {
+      return this.depositToAccount(player, player.getUniqueId(), slotNumber, rawAmount);
+   }
+
+   public synchronized boolean depositToAccount(Player actor, UUID ownerId, int slotNumber, double rawAmount) {
       double amount = round2(rawAmount);
       double minTx = Math.max(0.01, this.config.getDouble("accounts.min-transaction-amount", 1.0));
       if (!Double.isFinite(amount) || amount < minTx) {
-         this.sendPath(player, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an.");
+         this.sendPath(actor, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an.");
          return false;
       }
-      PlayerBank bank = this.playerBanks.get(player.getUniqueId());
+      if (slotNumber == 1) {
+         this.ensurePrimaryAccount(ownerId);
+      }
+      PlayerBank bank = this.playerBanks.get(ownerId);
       SubAccount acc = bank == null ? null : bank.subAccounts.get(slotNumber);
-      if (acc == null) {
+      if (acc == null || !canAccessAccount(ownerId, actor.getUniqueId(), acc.members)) {
+         this.sendPath(actor, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
          return false;
       }
       double limit = this.config.getDouble("accounts.max-balance-per-account", 100000000000.0);
       if (limit > 0.0 && acc.balance + amount > limit) {
-         this.send(player, this.formattedText("messages.max-balance-reached",
+         this.send(actor, this.formattedText("messages.max-balance-reached",
             "&cDas Konto-Limit von &e%limit% &cwürde überschritten werden.",
             "%limit%", this.formatMoney(limit)));
          return false;
       }
 
       EconomyService eco = this.plugin.getEconomyService();
-      if (eco == null || !eco.has(player, amount)) {
-         this.send(player, this.formattedText("messages.not-enough-money",
-            "&cDu hast nicht genügend Guthaben auf deinem Hauptkonto (&e%balance%&c).",
-            "%balance%", this.formatMoney(eco == null ? 0.0 : eco.balance(player))));
+      if (eco == null || !eco.has(actor, amount)) {
+         this.send(actor, this.formattedText("messages.not-enough-money",
+            "&cDu hast nicht genügend Bargeld (&e%balance%&c).",
+            "%balance%", this.formatMoney(eco == null ? 0.0 : eco.balance(actor))));
          return false;
       }
-      if (!eco.withdraw(player, amount)) {
+      if (!eco.withdraw(actor, amount)) {
          return false;
       }
 
       acc.balance = round2(acc.balance + amount);
-      acc.addHistory(this.historyLine("&a+" + this.formatMoney(amount) + " &7(Einzahlung)"), this.maxHistory());
+      boolean isOwner = ownerId.equals(actor.getUniqueId());
+      acc.addHistory(this.historyLine("&a+" + this.formatMoney(amount) + (isOwner ? " &7(Einzahlung)" : " &7(Einzahlung von &f" + actor.getName() + "&7)")), this.maxHistory());
       this.saveDataNow();
 
-      player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
-      this.send(player, this.formattedText("messages.deposited",
+      actor.playSound(actor.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
+      this.send(actor, this.formattedText("messages.deposited",
          "&aDu hast &e%amount% &aauf &f%account% &aeingezahlt. &7Neuer Stand: &e%balance%",
          "%amount%", this.formatMoney(amount),
          "%account%", acc.name,
@@ -327,19 +394,27 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    }
 
    public synchronized boolean withdrawFromSubAccount(Player player, int slotNumber, double rawAmount) {
+      return this.withdrawFromAccount(player, player.getUniqueId(), slotNumber, rawAmount);
+   }
+
+   public synchronized boolean withdrawFromAccount(Player actor, UUID ownerId, int slotNumber, double rawAmount) {
       double amount = round2(rawAmount);
       double minTx = Math.max(0.01, this.config.getDouble("accounts.min-transaction-amount", 1.0));
       if (!Double.isFinite(amount) || amount < minTx) {
-         this.sendPath(player, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an.");
+         this.sendPath(actor, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an.");
          return false;
       }
-      PlayerBank bank = this.playerBanks.get(player.getUniqueId());
+      if (slotNumber == 1) {
+         this.ensurePrimaryAccount(ownerId);
+      }
+      PlayerBank bank = this.playerBanks.get(ownerId);
       SubAccount acc = bank == null ? null : bank.subAccounts.get(slotNumber);
-      if (acc == null) {
+      if (acc == null || !canAccessAccount(ownerId, actor.getUniqueId(), acc.members)) {
+         this.sendPath(actor, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
          return false;
       }
       if (acc.balance + 0.0001 < amount) {
-         this.send(player, this.formattedText("messages.not-enough-account-money",
+         this.send(actor, this.formattedText("messages.not-enough-account-money",
             "&cAuf diesem Konto sind nur &e%balance% &cverfügbar.",
             "%balance%", this.formatMoney(acc.balance)));
          return false;
@@ -351,21 +426,113 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       }
       double oldBal = acc.balance;
       acc.balance = round2(Math.max(0.0, acc.balance - amount));
-      if (!eco.deposit(player, amount)) {
+      if (!eco.deposit(actor, amount)) {
          acc.balance = oldBal;
          return false;
       }
 
-      acc.addHistory(this.historyLine("&c-" + this.formatMoney(amount) + " &7(Auszahlung)"), this.maxHistory());
+      boolean isOwner = ownerId.equals(actor.getUniqueId());
+      acc.addHistory(this.historyLine("&c-" + this.formatMoney(amount) + (isOwner ? " &7(Auszahlung)" : " &7(Auszahlung durch &f" + actor.getName() + "&7)")), this.maxHistory());
       this.saveDataNow();
 
-      player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 0.95f);
-      this.send(player, this.formattedText("messages.withdrawn",
+      actor.playSound(actor.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 0.95f);
+      this.send(actor, this.formattedText("messages.withdrawn",
          "&aDu hast &e%amount% &avon &f%account% &aausgezahlt. &7Neuer Stand: &e%balance%",
          "%amount%", this.formatMoney(amount),
          "%account%", acc.name,
          "%balance%", this.formatMoney(acc.balance)));
       return true;
+   }
+
+   public synchronized boolean addAccountMember(Player owner, int slotNumber, OfflinePlayer target) {
+      if (slotNumber == 1) {
+         this.ensurePrimaryAccount(owner.getUniqueId());
+      }
+      PlayerBank bank = this.playerBanks.get(owner.getUniqueId());
+      SubAccount acc = bank == null ? null : bank.subAccounts.get(slotNumber);
+      if (acc == null) {
+         return false;
+      }
+      if (target == null || target.getUniqueId() == null) {
+         this.send(owner, this.formattedText("messages.member-not-found",
+            "&cSpieler &e%player% &cwurde nicht gefunden (muss mindestens einmal auf dem Server gewesen sein).",
+            "%player%", "?"));
+         return false;
+      }
+      UUID targetId = target.getUniqueId();
+      String targetName = target.getName() != null ? target.getName() : targetId.toString().substring(0, 8);
+      if (targetId.equals(owner.getUniqueId())) {
+         this.sendPath(owner, "messages.member-self-error", "&cDu kannst dich nicht selbst als Mitglied hinzufügen.");
+         return false;
+      }
+      if (acc.members.containsKey(targetId)) {
+         this.send(owner, this.formattedText("messages.member-already-added",
+            "&e%player% &chat bereits Zugriff auf dieses Konto.",
+            "%player%", targetName));
+         return false;
+      }
+      int maxMembers = this.getMaxMembersPerAccount();
+      if (acc.members.size() >= maxMembers) {
+         this.send(owner, this.formattedText("messages.member-limit-reached",
+            "&cDieses Konto hat bereits die maximale Anzahl von &e%limit% &cMitgliedern erreicht.",
+            "%limit%", Integer.toString(maxMembers)));
+         return false;
+      }
+      acc.members.put(targetId, targetName);
+      acc.addHistory(this.historyLine("&b+Mitglied: &f" + targetName), this.maxHistory());
+      this.saveDataNow();
+      owner.playSound(owner.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.35f);
+      this.send(owner, this.formattedText("messages.member-added",
+         "&aSpieler &e%player% &awurde zu &f%account% &ahinzugefügt.",
+         "%player%", targetName,
+         "%account%", acc.name));
+      if (target.isOnline() && target.getPlayer() != null) {
+         this.send(target.getPlayer(), "&a&lKONTO GETEILT! &e" + owner.getName() + " &7hat dich zu Konto &f" + acc.name
+            + " &7hinzugefügt (&e/konto &7→ &bGeteilte Konten&7).");
+      }
+      return true;
+   }
+
+   public synchronized boolean removeAccountMember(Player owner, int slotNumber, UUID targetId) {
+      PlayerBank bank = this.playerBanks.get(owner.getUniqueId());
+      SubAccount acc = bank == null ? null : bank.subAccounts.get(slotNumber);
+      if (acc == null || targetId == null || !acc.members.containsKey(targetId)) {
+         return false;
+      }
+      String removedName = acc.members.remove(targetId);
+      acc.addHistory(this.historyLine("&c-Mitglied: &f" + removedName), this.maxHistory());
+      this.saveDataNow();
+      owner.playSound(owner.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 0.85f);
+      this.send(owner, this.formattedText("messages.member-removed",
+         "&cSpieler &e%player% &cwurde aus &f%account% &centfernt.",
+         "%player%", removedName,
+         "%account%", acc.name));
+      Player targetOnline = Bukkit.getPlayer(targetId);
+      if (targetOnline != null && targetOnline.isOnline()) {
+         this.send(targetOnline, "&cDein Zugriff auf das geteilte Konto &f" + acc.name + " &cvon &e" + owner.getName() + " &cwurde entfernt.");
+      }
+      return true;
+   }
+
+   private record SharedAccountRef(UUID ownerId, String ownerName, SubAccount account) {
+   }
+
+   private synchronized List<SharedAccountRef> getSharedAccountsFor(UUID viewerId) {
+      List<SharedAccountRef> out = new ArrayList<>();
+      for (Map.Entry<UUID, PlayerBank> entry : this.playerBanks.entrySet()) {
+         UUID ownerId = entry.getKey();
+         if (ownerId.equals(viewerId)) {
+            continue;
+         }
+         OfflinePlayer ownerOffline = Bukkit.getOfflinePlayer(ownerId);
+         String ownerName = ownerOffline.getName() != null ? ownerOffline.getName() : ownerId.toString().substring(0, 8);
+         for (SubAccount acc : entry.getValue().subAccounts.values()) {
+            if (acc.members.containsKey(viewerId)) {
+               out.add(new SharedAccountRef(ownerId, ownerName, acc));
+            }
+         }
+      }
+      return out;
    }
 
    public synchronized boolean transferBetweenSubAccounts(Player player, int fromSlot, int toSlot, double rawAmount) {
@@ -538,39 +705,48 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
       MenuHolder holder = this.createFramedMenu(45, "&8&l🏦 &6&lDEINE KONTEN &8&l🏦");
       EconomyService eco = this.plugin.getEconomyService();
-      double mainBal = eco == null ? 0.0 : round2(eco.balance(player));
+      double walletBal = eco == null ? 0.0 : round2(eco.balance(player));
+      SubAccount primary = this.ensurePrimaryAccount(player.getUniqueId());
       double bankBal = this.getSubAccountsTotal(player.getUniqueId());
-      double total = round2(mainBal + bankBal);
+      double total = round2(walletBal + bankBal);
       KristallFeature kristall = this.plugin.getKristallFeature();
       long kristalle = kristall != null && kristall.isEnabled() ? kristall.getBalance(player.getUniqueId()) : 0L;
       int maxExtra = this.getMaxExtraAccounts();
       int unlocked = this.getUnlockedExtraCount(player.getUniqueId());
+      List<SharedAccountRef> shared = this.getSharedAccountsFor(player.getUniqueId());
 
       // Top Center (Slot 4): Player Net Worth Summary
       this.put(holder, 4, this.playerHead(player, "&6&l" + player.getName() + "s Bank", List.of(
          "&8&m----------------------------",
-         "&7Hauptkonto: &e&l" + this.formatMoney(mainBal),
-         "&7Bank-Unterkonten: &a&l" + this.formatMoney(bankBal),
+         "&7Bargeld (Economy/TAB): &e&l" + this.formatMoney(walletBal),
+         "&7Bank-Konten (extern): &a&l" + this.formatMoney(bankBal),
          "&7Gesamtvermögen: &6&l" + this.formatMoney(total),
          "&8&m----------------------------",
          "&7Freigeschaltet: &f" + (1 + unlocked) + "&7/&f" + (1 + maxExtra) + " Konten",
          "&7Deine Kristalle: &b&l" + kristalle + " ✦"
       )), null);
 
-      // Row 3 (Centered Slots: 19, 21, 23, 25): Main Account + up to 3 Extra Accounts
-      this.put(holder, 19, this.makeItem(Material.GOLD_INGOT, "&c&lKONTO &8(&eHauptkonto&8)", List.of(
-         "&8&m------------------------",
-         "&7Aktueller Stand:",
-         "&f&l" + this.formatMoney(mainBal),
-         "&8&m------------------------",
-         "&7Dein aktives Haupt-Guthaben für",
-         "&7/markt, /sell, /pay & Auktionshaus.",
-         "",
-         "&e★ Standardkonto &8(immer aktiv)"
-      ), true), (p, click) -> {
-         p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
-         this.send(p, "&6&lHauptkonto: &f&l" + this.formatMoney(mainBal)
-            + " &7│ Klicke rechts auf ein Unterkonto zum Ein- oder Auszahlen!");
+      // Row 3 (Centered Slots: 19, 21, 23, 25): Konto #1 (always free & external!) + up to 3 Extra Accounts
+      List<String> primaryLore = new ArrayList<>();
+      primaryLore.add("&8&m------------------------");
+      primaryLore.add("&7Konto-Stand (extern):");
+      primaryLore.add("&a&l" + this.formatMoney(primary.balance));
+      primaryLore.add("&8&m------------------------");
+      primaryLore.add("&7Mitglieder: &b" + primary.members.size() + " Spieler");
+      if (!primary.history.isEmpty()) {
+         primaryLore.add("&7Letzte Buchung:");
+         primaryLore.add("&8• " + primary.history.get(primary.history.size() - 1));
+      }
+      primaryLore.add("");
+      primaryLore.add("&e★ Kostenloses Konto #1 &8(immer frei)");
+      primaryLore.add("&a▸ Linksklick: &fVerwalten & Mitglieder");
+      primaryLore.add("&e▸ Rechtsklick: &fUmbenennen");
+      this.put(holder, 19, this.makeItem(primary.icon, "&a&l" + primary.name + " &8(#1)", primaryLore, true), (p, click) -> {
+         if (click.isRightClick()) {
+            this.startRenamePrompt(p, 1);
+         } else {
+            this.openSubAccountGui(p, p.getUniqueId(), 1);
+         }
       });
 
       int[] extraSlots = {21, 23, 25};
@@ -585,21 +761,22 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          if (sub != null) {
             List<String> lore = new ArrayList<>();
             lore.add("&8&m------------------------");
-            lore.add("&7Konto-Stand:");
+            lore.add("&7Konto-Stand (extern):");
             lore.add("&a&l" + this.formatMoney(sub.balance));
             lore.add("&8&m------------------------");
+            lore.add("&7Mitglieder: &b" + sub.members.size() + " Spieler");
             if (!sub.history.isEmpty()) {
                lore.add("&7Letzte Buchung:");
                lore.add("&8• " + sub.history.get(sub.history.size() - 1));
-               lore.add("");
             }
-            lore.add("&a▸ Linksklick: &fVerwalten (Ein-/Auszahlen)");
+            lore.add("");
+            lore.add("&a▸ Linksklick: &fVerwalten & Mitglieder");
             lore.add("&e▸ Rechtsklick: &fUmbenennen");
             this.put(holder, guiSlot, this.makeItem(sub.icon, "&a&l" + sub.name + " &8(#" + accountNum + ")", lore, false), (p, click) -> {
                if (click.isRightClick()) {
                   this.startRenamePrompt(p, accountNum);
                } else {
-                  this.openSubAccountGui(p, accountNum);
+                  this.openSubAccountGui(p, p.getUniqueId(), accountNum);
                }
             });
          } else {
@@ -622,32 +799,39 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          }
       }
 
-      // Bottom Center Bar (39, 40, 41)
+      // Bottom Center Bar (38, 39, 40, 41, 42)
       ClanContext clanCtx = this.resolveClanContext(player);
       if (this.isClanKontoEnabled()) {
          if (clanCtx != null) {
-            this.put(holder, 39, this.makeItem(Material.GOLDEN_HELMET, "&6&lClan-Konto &8(" + clanCtx.clanName + ")", List.of(
+            this.put(holder, 38, this.makeItem(Material.GOLDEN_HELMET, "&6&lClan-Konto &8(" + clanCtx.clanName + ")", List.of(
                "&7Clan-Guthaben: &e&l" + this.formatMoney(this.getClanBalance(clanCtx.clanKey)),
                "&7Gemeinsame Kasse deines Clans.",
                "",
                "&a▸ Klick zum Öffnen &8(/clan konto)"
             ), true), (p, click) -> this.openClanKontoGui(p));
          } else {
-            this.put(holder, 39, this.makeItem(Material.IRON_HELMET, "&7Clan-Konto", List.of(
+            this.put(holder, 38, this.makeItem(Material.IRON_HELMET, "&7Clan-Konto", List.of(
                "&7Du bist aktuell in keinem Clan.",
                "&8Tritt einem Clan bei oder gründe einen mit /clan."
             ), false), null);
          }
       }
 
+      this.put(holder, 39, this.makeItem(Material.CHEST_MINECART, "&b&lGeteilte Konten &8(" + shared.size() + ")", List.of(
+         "&7Konten anderer Spieler, zu denen",
+         "&7du als Mitglied hinzugefügt wurdest.",
+         "",
+         shared.isEmpty() ? "&8Aktuell keine geteilten Konten." : "&b▸ Klick zum Öffnen (" + shared.size() + ")"
+      ), !shared.isEmpty()), (p, click) -> this.openSharedAccountsGui(p));
+
       this.put(holder, 40, this.makeItem(Material.BARRIER, "&c&lSchließen", List.of("&7Menü schließen"), false),
          (p, click) -> p.closeInventory());
 
       this.put(holder, 41, this.makeItem(Material.BOOK, "&e&lBank-Info", List.of(
-         "&7• Dein &eHauptkonto &7bleibt dein",
-         "&7  normales Guthaben (Scoreboard).",
-         "&7• Zusatzkonten schützen dein Geld",
-         "&7  sauber getrennt (z. B. Sparkonto).",
+         "&7• Alle Konten (#1-#4) sind &aextern",
+         "&7  vom normalen Economy-/TAB-Guthaben.",
+         "&7• Konto #1 ist &eimmer kostenlos&7,",
+         "&7  umbenennbar & mit Spielern teilbar!",
          "&7• Nutze &f/clan konto &7für deinen Clan!"
       ), false), null);
 
@@ -705,62 +889,39 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    }
 
    private void openSubAccountGui(Player player, int slotNumber) {
-      PlayerBank bank = this.playerBanks.get(player.getUniqueId());
+      this.openSubAccountGui(player, player.getUniqueId(), slotNumber);
+   }
+
+   private void openSubAccountGui(Player viewer, UUID ownerId, int slotNumber) {
+      if (slotNumber == 1) {
+         this.ensurePrimaryAccount(ownerId);
+      }
+      PlayerBank bank = this.playerBanks.get(ownerId);
       SubAccount acc = bank == null ? null : bank.subAccounts.get(slotNumber);
-      if (acc == null) {
-         this.openMainBankGui(player);
+      if (acc == null || !canAccessAccount(ownerId, viewer.getUniqueId(), acc.members)) {
+         this.openMainBankGui(viewer);
          return;
       }
 
+      boolean isOwner = ownerId.equals(viewer.getUniqueId());
       EconomyService eco = this.plugin.getEconomyService();
-      double mainBal = eco == null ? 0.0 : eco.balance(player);
+      double walletBal = eco == null ? 0.0 : eco.balance(viewer);
+      String ownerLabel = isOwner ? viewer.getName() : (Bukkit.getOfflinePlayer(ownerId).getName() != null ? Bukkit.getOfflinePlayer(ownerId).getName() : "Spieler");
       MenuHolder holder = this.createFramedMenu(45, "&8&l🏦 &a" + acc.name + " &8(#" + slotNumber + ")");
 
       // Top Center (Slot 4): Account Info
-      this.put(holder, 4, this.makeItem(acc.icon, "&a&l" + acc.name + " &8(#" + slotNumber + ")", List.of(
-         "&8&m------------------------",
-         "&7Konto-Stand: &a&l" + this.formatMoney(acc.balance),
-         "&7Hauptkonto: &e" + this.formatMoney(mainBal),
-         "&8&m------------------------"
-      ), true), null);
+      List<String> headerLore = new ArrayList<>();
+      headerLore.add("&8&m------------------------");
+      headerLore.add("&7Konto-Stand (extern): &a&l" + this.formatMoney(acc.balance));
+      headerLore.add("&7Dein Bargeld: &e" + this.formatMoney(walletBal));
+      if (!isOwner) {
+         headerLore.add("&7Inhaber: &f" + ownerLabel);
+      } else {
+         headerLore.add("&7Mitglieder: &b" + acc.members.size() + "&7/&f" + this.getMaxMembersPerAccount());
+      }
+      headerLore.add("&8&m------------------------");
+      this.put(holder, 4, this.makeItem(acc.icon, "&a&l" + acc.name + " &8(#" + slotNumber + ")", headerLore, true), null);
 
-      // Centered Row 3 (Slots 20, 21, 22, 23, 24)
-      this.put(holder, 20, this.makeItem(Material.LIME_DYE, "&a&lEinzahlen", List.of(
-         "&7Vom Hauptkonto auf dieses Konto",
-         "&7einzahlen (Schnellbeträge & Eigener Betrag).",
-         "",
-         "&a▸ Klick zum Einzahlen"
-      ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_DEPOSIT, slotNumber, 0));
-
-      this.put(holder, 21, this.makeItem(Material.RED_DYE, "&c&lAuszahlen", List.of(
-         "&7Von diesem Konto zurück auf dein",
-         "&7Hauptkonto auszahlen.",
-         "",
-         "&c▸ Klick zum Auszahlen"
-      ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_WITHDRAW, slotNumber, 0));
-
-      boolean hasOther = bank.subAccounts.size() > 1;
-      this.put(holder, 22, this.makeItem(Material.ENDER_CHEST, "&b&lUmbuchen", List.of(
-         "&7Geld direkt auf ein anderes deiner",
-         "&7Unterkonten verschieben.",
-         "",
-         hasOther ? "&b▸ Klick zum Umbuchen" : "&8(Benötigt mind. 2 Unterkonten)"
-      ), false), hasOther ? (p, click) -> this.openTransferTargetGui(p, slotNumber) : null);
-
-      this.put(holder, 23, this.makeItem(Material.NAME_TAG, "&e&lUmbenennen", List.of(
-         "&7Aktueller Name: &f" + acc.name,
-         "&7Ändere den Namen per Chat-Eingabe.",
-         "",
-         "&e▸ Klick zum Umbenennen"
-      ), false), (p, click) -> this.startRenamePrompt(p, slotNumber));
-
-      this.put(holder, 24, this.makeItem(Material.PAINTING, "&d&lIcon ändern", List.of(
-         "&7Wähle ein neues Symbol für dieses Konto.",
-         "",
-         "&d▸ Klick zur Auswahl"
-      ), false), (p, click) -> this.openIconPickerGui(p, slotNumber));
-
-      // Row 4 Center (Slot 31): Transaction History
       List<String> histLore = new ArrayList<>();
       histLore.add("&8&m----------------------------");
       if (acc.history.isEmpty()) {
@@ -772,13 +933,223 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             histLore.add("&8• " + rev.get(i));
          }
       }
-      this.put(holder, 31, this.makeItem(Material.PAPER, "&f&lKonto-Verlauf", histLore, false), null);
 
-      // Row 5 Center (Slot 40): Back
+      if (isOwner) {
+         // Centered Row 3 (Slots 20, 21, 22, 23, 24)
+         this.put(holder, 20, this.makeItem(Material.LIME_DYE, "&a&lEinzahlen", List.of(
+            "&7Von deinem Bargeld auf dieses Konto",
+            "&7einzahlen (Schnellbeträge & Eigener Betrag).",
+            "",
+            "&a▸ Klick zum Einzahlen"
+         ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_DEPOSIT, ownerId, slotNumber, 0));
+
+         this.put(holder, 21, this.makeItem(Material.RED_DYE, "&c&lAuszahlen", List.of(
+            "&7Von diesem Konto zurück auf dein",
+            "&7Bargeld (Economy) auszahlen.",
+            "",
+            "&c▸ Klick zum Auszahlen"
+         ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_WITHDRAW, ownerId, slotNumber, 0));
+
+         boolean hasOther = bank.subAccounts.size() > 1;
+         this.put(holder, 22, this.makeItem(Material.ENDER_CHEST, "&b&lUmbuchen", List.of(
+            "&7Geld direkt auf ein anderes deiner",
+            "&7Konten verschieben.",
+            "",
+            hasOther ? "&b▸ Klick zum Umbuchen" : "&8(Benötigt mind. 2 Konten)"
+         ), false), hasOther ? (p, click) -> this.openTransferTargetGui(p, slotNumber) : null);
+
+         this.put(holder, 23, this.makeItem(Material.NAME_TAG, "&e&lUmbenennen", List.of(
+            "&7Aktueller Name: &f" + acc.name,
+            "&7Ändere den Namen per Chat-Eingabe.",
+            "",
+            "&e▸ Klick zum Umbenennen"
+         ), false), (p, click) -> this.startRenamePrompt(p, slotNumber));
+
+         this.put(holder, 24, this.makeItem(Material.PAINTING, "&d&lIcon ändern", List.of(
+            "&7Wähle ein neues Symbol für dieses Konto.",
+            "",
+            "&d▸ Klick zur Auswahl"
+         ), false), (p, click) -> this.openIconPickerGui(p, slotNumber));
+
+         // Row 4 Centered (Slots 30, 32): Members Management & History
+         this.put(holder, 30, this.playerHead(viewer, "&b&lMitglieder verwalten &8(" + acc.members.size() + ")", List.of(
+            "&7Füge Spieler zu diesem Konto hinzu",
+            "&7oder entferne sie direkt im GUI.",
+            "&7Mitglieder können ein- & auszahlen.",
+            "",
+            "&b▸ Klick zum Verwalten"
+         )), (p, click) -> this.openMembersGui(p, slotNumber));
+
+         this.put(holder, 32, this.makeItem(Material.PAPER, "&f&lKonto-Verlauf", histLore, false), null);
+
+         // Row 5 Center (Slot 40): Back
+         this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zur Bank", List.of(), false),
+            (p, click) -> this.openMainBankGui(p));
+      } else {
+         // Shared-Member View (Centered Slots 20, 22, 24)
+         this.put(holder, 20, this.makeItem(Material.LIME_DYE, "&a&lEinzahlen", List.of(
+            "&7Von deinem Bargeld auf dieses",
+            "&7geteilte Konto einzahlen.",
+            "",
+            "&a▸ Klick zum Einzahlen"
+         ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_DEPOSIT, ownerId, slotNumber, 0));
+
+         this.put(holder, 22, this.makeItem(Material.PAPER, "&f&lKonto-Verlauf", histLore, false), null);
+
+         this.put(holder, 24, this.makeItem(Material.RED_DYE, "&c&lAuszahlen", List.of(
+            "&7Von diesem geteilten Konto auf",
+            "&7dein Bargeld auszahlen.",
+            "",
+            "&c▸ Klick zum Auszahlen"
+         ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_WITHDRAW, ownerId, slotNumber, 0));
+
+         this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zu Geteilte Konten", List.of(), false),
+            (p, click) -> this.openSharedAccountsGui(p));
+      }
+
+      viewer.openInventory(holder.inventory);
+   }
+
+   private void openMembersGui(Player owner, int slotNumber) {
+      if (slotNumber == 1) {
+         this.ensurePrimaryAccount(owner.getUniqueId());
+      }
+      PlayerBank bank = this.playerBanks.get(owner.getUniqueId());
+      SubAccount acc = bank == null ? null : bank.subAccounts.get(slotNumber);
+      if (acc == null) {
+         this.openMainBankGui(owner);
+         return;
+      }
+
+      MenuHolder holder = this.createFramedMenu(45, "&8&l👥 Mitglieder: &b" + acc.name);
+      int maxMembers = this.getMaxMembersPerAccount();
+      this.put(holder, 4, this.makeItem(acc.icon, "&b&lMitglieder von " + acc.name, List.of(
+         "&7Aktuelle Mitglieder: &f" + acc.members.size() + "&7/&f" + maxMembers,
+         "&7Klicke auf einen Spielerkopf, um",
+         "&7ihn sofort aus dem Konto zu entfernen."
+      ), true), null);
+
+      int[] memberSlots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25};
+      if (acc.members.isEmpty()) {
+         this.put(holder, 22, this.makeItem(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "&7Noch keine Mitglieder", List.of(
+            "&7Nutze unten &a+ Spieler hinzufügen",
+            "&7oder &bOnline-Spieler auswählen&7."
+         ), false), null);
+      } else {
+         int idx = 0;
+         for (Map.Entry<UUID, String> entry : new ArrayList<>(acc.members.entrySet())) {
+            if (idx >= memberSlots.length) {
+               break;
+            }
+            UUID memberId = entry.getKey();
+            String memberName = entry.getValue();
+            Player onlineMember = Bukkit.getPlayer(memberId);
+            boolean online = onlineMember != null && onlineMember.isOnline();
+            String displayName = online ? onlineMember.getName() : memberName;
+            ItemStack head = this.offlinePlayerHead(memberId, "&e&l" + displayName, List.of(
+               "&7Status: " + (online ? "&aOnline" : "&7Offline"),
+               "&7Zugriff: &fEinzahlen & Auszahlen",
+               "",
+               "&c▸ Klick zum Entfernen"
+            ));
+            this.put(holder, memberSlots[idx++], head, (p, click) -> {
+               this.removeAccountMember(p, slotNumber, memberId);
+               this.openMembersGui(p, slotNumber);
+            });
+         }
+      }
+
+      // Bottom Bar (39, 40, 41)
+      this.put(holder, 39, this.makeItem(Material.LIME_CONCRETE, "&a&l+ Spieler hinzufügen &8(Chat)", List.of(
+         "&7Gib einen beliebigen Spielernamen",
+         "&7im Chat ein (auch Offline-Spieler).",
+         "",
+         "&a▸ Klick zum Eingeben"
+      ), false), (p, click) -> this.startAddMemberPrompt(p, slotNumber));
+
+      this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zum Konto", List.of(), false),
+         (p, click) -> this.openSubAccountGui(p, p.getUniqueId(), slotNumber));
+
+      this.put(holder, 41, this.makeItem(Material.COMPASS, "&b&lOnline-Spieler auswählen", List.of(
+         "&7Wähle einen aktuell online befindlichen",
+         "&7Spieler direkt mit 1 Klick im GUI aus.",
+         "",
+         "&b▸ Klick zum Auswählen"
+      ), false), (p, click) -> this.openOnlineMemberPickerGui(p, slotNumber));
+
+      owner.openInventory(holder.inventory);
+   }
+
+   private void openOnlineMemberPickerGui(Player owner, int slotNumber) {
+      PlayerBank bank = this.playerBanks.get(owner.getUniqueId());
+      SubAccount acc = bank == null ? null : bank.subAccounts.get(slotNumber);
+      if (acc == null) {
+         this.openMainBankGui(owner);
+         return;
+      }
+
+      MenuHolder holder = this.createFramedMenu(45, "&8&l➕ Online-Spieler hinzufügen");
+      int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
+      int idx = 0;
+      for (Player online : Bukkit.getOnlinePlayers()) {
+         if (online.getUniqueId().equals(owner.getUniqueId()) || acc.members.containsKey(online.getUniqueId())) {
+            continue;
+         }
+         if (idx >= slots.length) {
+            break;
+         }
+         this.put(holder, slots[idx++], this.playerHead(online, "&a&l" + online.getName(), List.of(
+            "&7Status: &aOnline",
+            "",
+            "&a▸ Klick zum Hinzufügen zu &f" + acc.name
+         )), (p, click) -> {
+            this.addAccountMember(p, slotNumber, online);
+            this.openMembersGui(p, slotNumber);
+         });
+      }
+      if (idx == 0) {
+         this.put(holder, 22, this.makeItem(Material.BARRIER, "&7Keine weiteren Online-Spieler", List.of(
+            "&7Alle anderen Online-Spieler sind bereits",
+            "&7Mitglied oder es ist niemand sonst online.",
+            "&7Nutze &a+ Spieler hinzufügen (Chat) &7für Offline-Spieler."
+         ), false), null);
+      }
+
+      this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zu Mitglieder", List.of(), false),
+         (p, click) -> this.openMembersGui(p, slotNumber));
+      owner.openInventory(holder.inventory);
+   }
+
+   private void openSharedAccountsGui(Player viewer) {
+      List<SharedAccountRef> shared = this.getSharedAccountsFor(viewer.getUniqueId());
+      MenuHolder holder = this.createFramedMenu(45, "&8&l🤝 &b&lGETEILTE KONTEN");
+      this.put(holder, 4, this.makeItem(Material.CHEST_MINECART, "&b&lGeteilte Konten &8(" + shared.size() + ")", List.of(
+         "&7Hier siehst du alle Konten anderer",
+         "&7Spieler, auf die du Zugriff hast."
+      ), !shared.isEmpty()), null);
+
+      int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
+      if (shared.isEmpty()) {
+         this.put(holder, 22, this.makeItem(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "&7Keine geteilten Konten", List.of(
+            "&7Sobald dich jemand zu seinem Konto",
+            "&7hinzufügt, erscheint es direkt hier."
+         ), false), null);
+      } else {
+         for (int i = 0; i < shared.size() && i < slots.length; i++) {
+            SharedAccountRef ref = shared.get(i);
+            this.put(holder, slots[i], this.makeItem(ref.account.icon, "&b&l" + ref.account.name + " &8(#" + ref.account.slotNumber + ")", List.of(
+               "&8&m------------------------",
+               "&7Inhaber: &e" + ref.ownerName,
+               "&7Konto-Stand: &a&l" + this.formatMoney(ref.account.balance),
+               "&8&m------------------------",
+               "&a▸ Klick zum Öffnen (Ein-/Auszahlen)"
+            ), false), (p, click) -> this.openSubAccountGui(p, ref.ownerId, ref.account.slotNumber));
+         }
+      }
+
       this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zur Bank", List.of(), false),
          (p, click) -> this.openMainBankGui(p));
-
-      player.openInventory(holder.inventory);
+      viewer.openInventory(holder.inventory);
    }
 
    private void openTransferTargetGui(Player player, int fromSlot) {
@@ -913,7 +1284,12 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    }
 
    private void openAmountPickerGui(Player player, AmountMode mode, int slotA, int slotB) {
-      double available = this.availableSourceBalance(player, mode, slotA);
+      this.openAmountPickerGui(player, mode, player.getUniqueId(), slotA, slotB);
+   }
+
+   private void openAmountPickerGui(Player player, AmountMode mode, UUID ownerId, int slotA, int slotB) {
+      UUID effectiveOwner = ownerId == null ? player.getUniqueId() : ownerId;
+      double available = this.availableSourceBalance(player, effectiveOwner, mode, slotA);
       String title = switch (mode) {
          case SUB_DEPOSIT -> "&8&l➕ Betrag einzahlen";
          case SUB_WITHDRAW -> "&8&l➖ Betrag auszahlen";
@@ -934,24 +1310,24 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          double amt = presets[i];
          this.put(holder, presetSlots[i], this.makeItem(Material.GOLD_NUGGET, "&e&l" + this.formatMoney(amt), List.of(
             "&7Klick für sofortige Buchung."
-         ), false), (p, click) -> this.executeAmountAction(p, mode, slotA, slotB, amt));
+         ), false), (p, click) -> this.executeAmountAction(p, mode, effectiveOwner, slotA, slotB, amt));
       }
 
       double half = round2(available / 2.0);
       this.put(holder, 14, this.makeItem(Material.GOLD_INGOT, "&a&l50% &8(" + this.formatMoney(half) + ")", List.of(
          "&7Die Hälfte des verfügbaren Betrags."
-      ), false), (p, click) -> this.executeAmountAction(p, mode, slotA, slotB, half));
+      ), false), (p, click) -> this.executeAmountAction(p, mode, effectiveOwner, slotA, slotB, half));
 
       this.put(holder, 15, this.makeItem(Material.GOLD_BLOCK, "&6&lAlles &8(" + this.formatMoney(available) + ")", List.of(
          "&7Gesamtes verfügbares Guthaben."
-      ), true), (p, click) -> this.executeAmountAction(p, mode, slotA, slotB, available));
+      ), true), (p, click) -> this.executeAmountAction(p, mode, effectiveOwner, slotA, slotB, available));
 
       this.put(holder, 16, this.makeItem(Material.OAK_SIGN, "&b&lEigener Betrag", List.of(
          "&7Schreibe einen beliebigen Betrag",
          "&7in den Chat (z. B. &f2500&7, &f5k&7, &f1.5m&7)."
       ), false), (p, click) -> {
          p.closeInventory();
-         this.activePrompts.put(p.getUniqueId(), new ChatPrompt(PromptKind.AMOUNT, mode, slotA, slotB, System.currentTimeMillis() + 45000L));
+         this.activePrompts.put(p.getUniqueId(), new ChatPrompt(PromptKind.AMOUNT, mode, effectiveOwner, slotA, slotB, System.currentTimeMillis() + 45000L));
          this.sendPath(p, "messages.prompt-amount", "&aSchreibe den gewünschten Betrag in den Chat &7(z. B. &f500&7, &f10k&7, &f1.5m &7oder &cabbrechen&7).");
       });
 
@@ -959,19 +1335,19 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          if (mode == AmountMode.CLAN_DEPOSIT || mode == AmountMode.CLAN_WITHDRAW) {
             this.openClanKontoGui(p);
          } else {
-            this.openSubAccountGui(p, slotA);
+            this.openSubAccountGui(p, effectiveOwner, slotA);
          }
       });
 
       player.openInventory(holder.inventory);
    }
 
-   private double availableSourceBalance(Player player, AmountMode mode, int slotA) {
+   private double availableSourceBalance(Player player, UUID ownerId, AmountMode mode, int slotA) {
       EconomyService eco = this.plugin.getEconomyService();
       return switch (mode) {
          case SUB_DEPOSIT, CLAN_DEPOSIT -> eco == null ? 0.0 : round2(Math.max(0.0, eco.balance(player)));
          case SUB_WITHDRAW, SUB_TRANSFER -> {
-            PlayerBank b = this.playerBanks.get(player.getUniqueId());
+            PlayerBank b = this.playerBanks.get(ownerId);
             SubAccount a = b == null ? null : b.subAccounts.get(slotA);
             yield a == null ? 0.0 : round2(Math.max(0.0, a.balance));
          }
@@ -982,19 +1358,20 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       };
    }
 
-   private void executeAmountAction(Player player, AmountMode mode, int slotA, int slotB, double amount) {
+   private void executeAmountAction(Player player, AmountMode mode, UUID ownerId, int slotA, int slotB, double amount) {
+      UUID effectiveOwner = ownerId == null ? player.getUniqueId() : ownerId;
       switch (mode) {
          case SUB_DEPOSIT -> {
-            this.depositToSubAccount(player, slotA, amount);
-            this.openSubAccountGui(player, slotA);
+            this.depositToAccount(player, effectiveOwner, slotA, amount);
+            this.openSubAccountGui(player, effectiveOwner, slotA);
          }
          case SUB_WITHDRAW -> {
-            this.withdrawFromSubAccount(player, slotA, amount);
-            this.openSubAccountGui(player, slotA);
+            this.withdrawFromAccount(player, effectiveOwner, slotA, amount);
+            this.openSubAccountGui(player, effectiveOwner, slotA);
          }
          case SUB_TRANSFER -> {
             this.transferBetweenSubAccounts(player, slotA, slotB, amount);
-            this.openSubAccountGui(player, slotA);
+            this.openSubAccountGui(player, player.getUniqueId(), slotA);
          }
          case CLAN_DEPOSIT -> {
             this.depositToClanKonto(player, amount);
@@ -1009,8 +1386,14 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
    private void startRenamePrompt(Player player, int slotNumber) {
       player.closeInventory();
-      this.activePrompts.put(player.getUniqueId(), new ChatPrompt(PromptKind.RENAME, null, slotNumber, 0, System.currentTimeMillis() + 45000L));
+      this.activePrompts.put(player.getUniqueId(), new ChatPrompt(PromptKind.RENAME, null, player.getUniqueId(), slotNumber, 0, System.currentTimeMillis() + 45000L));
       this.sendPath(player, "messages.prompt-rename", "&aSchreibe den neuen Kontonamen in den Chat &7(max. 24 Zeichen oder &cabbrechen&7).");
+   }
+
+   private void startAddMemberPrompt(Player owner, int slotNumber) {
+      owner.closeInventory();
+      this.activePrompts.put(owner.getUniqueId(), new ChatPrompt(PromptKind.ADD_MEMBER, null, owner.getUniqueId(), slotNumber, 0, System.currentTimeMillis() + 45000L));
+      this.sendPath(owner, "messages.prompt-member", "&aSchreibe den Spielernamen zum Hinzufügen in den Chat &7(oder &cabbrechen&7).");
    }
 
    // -------------------------------------------------------------------------
@@ -1061,22 +1444,47 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       Bukkit.getScheduler().runTask(this.plugin, () -> {
          if (raw.equalsIgnoreCase("abbrechen") || raw.equalsIgnoreCase("cancel")) {
             this.sendPath(player, "messages.prompt-cancelled", "&7Eingabe abgebrochen.");
-            if (prompt.mode == AmountMode.CLAN_DEPOSIT || prompt.mode == AmountMode.CLAN_WITHDRAW) {
+            if (prompt.kind == PromptKind.ADD_MEMBER) {
+               this.openMembersGui(player, prompt.slotA);
+            } else if (prompt.mode == AmountMode.CLAN_DEPOSIT || prompt.mode == AmountMode.CLAN_WITHDRAW) {
                this.openClanKontoGui(player);
             } else {
-               this.openSubAccountGui(player, prompt.slotA);
+               this.openSubAccountGui(player, prompt.ownerId, prompt.slotA);
             }
             return;
          }
 
+         if (prompt.kind == PromptKind.ADD_MEMBER) {
+            Player exactOnline = Bukkit.getPlayerExact(raw);
+            OfflinePlayer target = exactOnline;
+            if (target == null) {
+               OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(raw);
+               if (cached != null && (cached.hasPlayedBefore() || cached.isOnline())) {
+                  target = cached;
+               }
+            }
+            if (target == null) {
+               this.send(player, this.formattedText("messages.member-not-found",
+                  "&cSpieler &e%player% &cwurde nicht gefunden (muss mindestens einmal auf dem Server gewesen sein).",
+                  "%player%", raw));
+            } else {
+               this.addAccountMember(player, prompt.slotA, target);
+            }
+            this.openMembersGui(player, prompt.slotA);
+            return;
+         }
+
          if (prompt.kind == PromptKind.RENAME) {
-            String clean = raw.replaceAll("[§&][0-9a-fk-orA-FK-OR]", "").trim();
-            if (clean.isEmpty() || clean.length() > 24) {
+            String clean = validateAccountName(raw);
+            if (clean == null) {
                this.send(player, "&cDer Kontoname muss zwischen 1 und 24 Zeichen lang sein.");
-               this.openSubAccountGui(player, prompt.slotA);
+               this.openSubAccountGui(player, player.getUniqueId(), prompt.slotA);
                return;
             }
             synchronized (this) {
+               if (prompt.slotA == 1) {
+                  this.ensurePrimaryAccount(player.getUniqueId());
+               }
                PlayerBank b = this.playerBanks.get(player.getUniqueId());
                SubAccount a = b == null ? null : b.subAccounts.get(prompt.slotA);
                if (a != null) {
@@ -1085,7 +1493,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
                   this.send(player, this.formattedText("messages.renamed", "&aKonto wurde in &f%name% &aumbenannt.", "%name%", clean));
                }
             }
-            this.openSubAccountGui(player, prompt.slotA);
+            this.openSubAccountGui(player, player.getUniqueId(), prompt.slotA);
             return;
          }
 
@@ -1095,10 +1503,10 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             amount = CompactAmountParser.parse(raw).doubleValue();
          } catch (Exception ex) {
             this.sendPath(player, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an (z. B. 500, 2.5k, 1m).");
-            this.openAmountPickerGui(player, prompt.mode, prompt.slotA, prompt.slotB);
+            this.openAmountPickerGui(player, prompt.mode, prompt.ownerId, prompt.slotA, prompt.slotB);
             return;
          }
-         this.executeAmountAction(player, prompt.mode, prompt.slotA, prompt.slotB, amount);
+         this.executeAmountAction(player, prompt.mode, prompt.ownerId, prompt.slotA, prompt.slotB, amount);
       });
    }
 
@@ -1207,31 +1615,36 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
    private void sendKontoSummary(Player player) {
       EconomyService eco = this.plugin.getEconomyService();
-      double mainBal = eco == null ? 0.0 : eco.balance(player);
-      double subTotal = this.getSubAccountsTotal(player.getUniqueId());
+      double walletBal = eco == null ? 0.0 : eco.balance(player);
+      this.ensurePrimaryAccount(player.getUniqueId());
+      double bankTotal = this.getSubAccountsTotal(player.getUniqueId());
       this.send(player, "&6&lDeine Bank-Übersicht:");
-      this.send(player, "&7• Hauptkonto: &e&l" + this.formatMoney(mainBal));
+      this.send(player, "&7• Bargeld (Economy): &e&l" + this.formatMoney(walletBal));
       PlayerBank bank = this.playerBanks.get(player.getUniqueId());
       if (bank != null) {
          for (SubAccount acc : bank.subAccounts.values()) {
-            this.send(player, "&7• #" + acc.slotNumber + " " + acc.name + ": &a&l" + this.formatMoney(acc.balance));
+            this.send(player, "&7• #" + acc.slotNumber + " " + acc.name + ": &a&l" + this.formatMoney(acc.balance)
+               + (acc.members.isEmpty() ? "" : " &8(" + acc.members.size() + " Mitglieder)"));
          }
       }
-      this.send(player, "&7• Gesamtvermögen: &6&l" + this.formatMoney(round2(mainBal + subTotal)));
+      this.send(player, "&7• Gesamtvermögen: &6&l" + this.formatMoney(round2(walletBal + bankTotal)));
    }
 
    private void handleDirectSubTransaction(Player player, String[] args, boolean deposit) {
       String cmdLabel = deposit ? "einzahlen" : "auszahlen";
       if (args.length < 3) {
-         this.send(player, "&7Verwendung: &f/konto " + cmdLabel + " <Konto-Nr 2-" + (1 + this.getMaxExtraAccounts()) + "> <Betrag>");
+         this.send(player, "&7Verwendung: &f/konto " + cmdLabel + " <Konto-Nr 1-" + (1 + this.getMaxExtraAccounts()) + "> <Betrag>");
          return;
       }
       int slot;
       try {
          slot = Integer.parseInt(args[1]);
       } catch (NumberFormatException ex) {
-         this.send(player, "&cUngültige Konto-Nummer. Nutze 2 bis " + (1 + this.getMaxExtraAccounts()) + ".");
+         this.send(player, "&cUngültige Konto-Nummer. Nutze 1 bis " + (1 + this.getMaxExtraAccounts()) + ".");
          return;
+      }
+      if (slot == 1) {
+         this.ensurePrimaryAccount(player.getUniqueId());
       }
       PlayerBank bank = this.playerBanks.get(player.getUniqueId());
       if (bank == null || !bank.subAccounts.containsKey(slot)) {
@@ -1266,6 +1679,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       boolean isAdmin = PermissionUtil.hasSystemPermission(this.plugin, sender, ADMIN_PERMISSION);
       List<String> unlockedSlots = new ArrayList<>();
       if (sender instanceof Player player) {
+         this.ensurePrimaryAccount(player.getUniqueId());
          PlayerBank bank = this.playerBanks.get(player.getUniqueId());
          if (bank != null) {
             for (Integer slot : bank.subAccounts.keySet()) {
@@ -1274,7 +1688,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          }
       }
       if (unlockedSlots.isEmpty()) {
-         for (int i = 2; i <= 1 + this.getMaxExtraAccounts(); i++) {
+         for (int i = 1; i <= 1 + this.getMaxExtraAccounts(); i++) {
             unlockedSlots.add(Integer.toString(i));
          }
       }
@@ -1299,7 +1713,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             return filterPrefixKonto(List.of("einzahlen", "auszahlen", "info"), args[1]);
          }
          if (first.equals("einzahlen") || first.equals("deposit") || first.equals("auszahlen") || first.equals("withdraw")) {
-            return filterPrefixKonto(slotSuggestions == null ? List.of("2", "3", "4") : slotSuggestions, args[1]);
+            return filterPrefixKonto(slotSuggestions == null ? List.of("1", "2", "3", "4") : slotSuggestions, args[1]);
          }
       }
       if (args.length == 3) {
@@ -1390,6 +1804,17 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
                      double bal = round2(Math.max(0.0, item.getDouble("balance", 0.0)));
                      SubAccount sub = new SubAccount(slotNum, name, icon, bal);
                      sub.history.addAll(item.getStringList("history"));
+                     ConfigurationSection memSec = item.getConfigurationSection("members");
+                     if (memSec != null) {
+                        for (String mUuidStr : memSec.getKeys(false)) {
+                           try {
+                              UUID mId = UUID.fromString(mUuidStr);
+                              String mName = memSec.getString(mUuidStr, mUuidStr.substring(0, 8));
+                              sub.members.put(mId, mName);
+                           } catch (IllegalArgumentException ignored) {
+                           }
+                        }
+                     }
                      bank.subAccounts.put(slotNum, sub);
                   } catch (NumberFormatException ignored) {
                   }
@@ -1425,6 +1850,11 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             yaml.set(p + ".icon", sub.icon.name());
             yaml.set(p + ".balance", round2(sub.balance));
             yaml.set(p + ".history", new ArrayList<>(sub.history));
+            if (!sub.members.isEmpty()) {
+               for (Map.Entry<UUID, String> m : sub.members.entrySet()) {
+                  yaml.set(p + ".members." + m.getKey(), m.getValue());
+               }
+            }
          }
       }
       for (Map.Entry<String, ClanBank> entry : this.clanBanks.entrySet()) {
@@ -1549,6 +1979,22 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       return stack;
    }
 
+   @SuppressWarnings("deprecation")
+   private ItemStack offlinePlayerHead(UUID uuid, String name, List<String> lore) {
+      ItemStack stack = this.makeItem(Material.PLAYER_HEAD, name, lore, false);
+      ItemMeta meta = stack.getItemMeta();
+      if (meta instanceof SkullMeta skull && uuid != null) {
+         Player online = Bukkit.getPlayer(uuid);
+         if (online != null) {
+            skull.setPlayerProfile(online.getPlayerProfile());
+         } else {
+            skull.setOwningPlayer(Bukkit.getOfflinePlayer(uuid));
+         }
+         stack.setItemMeta(skull);
+      }
+      return stack;
+   }
+
    @FunctionalInterface
    private interface MenuAction {
       void run(Player player, ClickType click);
@@ -1564,9 +2010,9 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       }
    }
 
-   private enum PromptKind { AMOUNT, RENAME }
+   private enum PromptKind { AMOUNT, RENAME, ADD_MEMBER }
 
-   private record ChatPrompt(PromptKind kind, AmountMode mode, int slotA, int slotB, long expiresAt) {
+   private record ChatPrompt(PromptKind kind, AmountMode mode, UUID ownerId, int slotA, int slotB, long expiresAt) {
    }
 
    static final class PlayerBank {
@@ -1579,6 +2025,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       Material icon;
       double balance;
       final List<String> history = new ArrayList<>();
+      final Map<UUID, String> members = new LinkedHashMap<>();
 
       SubAccount(int slotNumber, String name, Material icon, double balance) {
          this.slotNumber = slotNumber;

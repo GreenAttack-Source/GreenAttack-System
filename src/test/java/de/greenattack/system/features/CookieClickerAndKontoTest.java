@@ -142,8 +142,33 @@ class CookieClickerAndKontoTest {
       var kontoSlots = KontoFeature.completeKontoArgs(new String[]{"einzahlen", ""}, false, java.util.List.of("2", "3"));
       assertEquals(java.util.List.of("2", "3"), kontoSlots);
 
-      var kontoClanSubs = KontoFeature.completeKontoArgs(new String[]{"clan", ""}, false, java.util.List.of("2"));
+      var kontoClanSubs = KontoFeature.completeKontoArgs(new String[]{"clan", ""}, false, java.util.List.of("1", "2"));
       assertTrue(kontoClanSubs.contains("einzahlen"));
       assertTrue(kontoClanSubs.contains("auszahlen"));
+
+      var defaultSlots = KontoFeature.completeKontoArgs(new String[]{"einzahlen", ""}, false, null);
+      assertEquals(java.util.List.of("1", "2", "3", "4"), defaultSlots);
+   }
+
+   @Test
+   void kontoPrimaryAccountIsFreeRenameableAndSupportsMemberAccess() {
+      assertTrue(KontoFeature.isPrimarySlotFree(1));
+      assertFalse(KontoFeature.isPrimarySlotFree(2));
+      assertFalse(KontoFeature.isPrimarySlotFree(3));
+
+      assertEquals("Mein Tresor", KontoFeature.validateAccountName("&aMein Tresor"));
+      assertNull(KontoFeature.validateAccountName("   "));
+      assertNull(KontoFeature.validateAccountName("1234567890123456789012345"));
+
+      java.util.UUID owner = java.util.UUID.randomUUID();
+      java.util.UUID friend = java.util.UUID.randomUUID();
+      java.util.UUID stranger = java.util.UUID.randomUUID();
+      java.util.Map<java.util.UUID, String> members = new java.util.LinkedHashMap<>();
+      members.put(friend, "Alex");
+
+      assertTrue(KontoFeature.canAccessAccount(owner, owner, members));
+      assertTrue(KontoFeature.canAccessAccount(owner, friend, members));
+      assertFalse(KontoFeature.canAccessAccount(owner, stranger, members));
+      assertFalse(KontoFeature.canAccessAccount(owner, null, members));
    }
 }
