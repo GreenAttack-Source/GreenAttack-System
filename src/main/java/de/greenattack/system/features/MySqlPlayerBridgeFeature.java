@@ -74,8 +74,8 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    private static final String PLAYER_INDEX_TABLE = "mpb_player_index";
    private static final String LOCK_PREFIX = "gcplayer_";
    private static final long JOIN_LOCK_SECONDS = 5L;
-   private static final long SERVER_SWITCH_WAIT_MAX_MS = 3000L;
-   private static final long SERVER_SWITCH_STALE_MS = 8000L;
+   static final long SERVER_SWITCH_WAIT_MAX_MS = 6000L;
+   static final long SERVER_SWITCH_STALE_MS = 15000L;
    private static final ThreadLocal<Boolean> APPLYING_SYNC = ThreadLocal.withInitial(() -> Boolean.FALSE);
    private final Gson gson = new Gson();
    private final Set<UUID> syncingPlayers = ConcurrentHashMap.newKeySet();
@@ -884,6 +884,9 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          Economy economy = this.getEconomy();
          if (economy != null) {
             double current = economy.getBalance(player);
+            if (amount <= 0.0 && current >= 1000.0) {
+               this.plugin.getLogger().warning("[MySqlPlayerBridge] Hinweis: Guthaben von " + player.getName() + " wurde per DB-Sync von " + current + " auf " + amount + " gesetzt.");
+            }
             if (amount > current) {
                economy.depositPlayer(player, amount - current);
             } else if (amount < current) {
@@ -894,6 +897,9 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          EconomyService service = this.plugin.getEconomyService();
          if (service != null) {
             double current = service.balance(player);
+            if (amount <= 0.0 && current >= 1000.0) {
+               this.plugin.getLogger().warning("[MySqlPlayerBridge] Hinweis: Guthaben von " + player.getName() + " wurde per DB-Sync von " + current + " auf " + amount + " gesetzt.");
+            }
             if (amount > current) {
                service.deposit(player, amount - current);
             } else if (amount < current) {
@@ -927,6 +933,16 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       return uuid == null ? null : this.cachedNetworkNames.get(uuid);
    }
 
+   static boolean shouldAcceptMoneyPush(boolean forceOverwrite, boolean syncing, boolean localOnline, boolean loaded) {
+      if (forceOverwrite) {
+         return true;
+      }
+      if (syncing) {
+         return false;
+      }
+      return !localOnline || loaded;
+   }
+
    public void notifyBalanceChanged(UUID uuid, String playerName, double newBalance, boolean forceOverwrite) {
       if (uuid == null || !Double.isFinite(newBalance) || Boolean.TRUE.equals(APPLYING_SYNC.get())) {
          return;
@@ -934,7 +950,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       if (!this.isMoneySyncActive()) {
          return;
       }
-      if (!forceOverwrite && this.syncingPlayers.contains(uuid)) {
+      if (!shouldAcceptMoneyPush(forceOverwrite, this.syncingPlayers.contains(uuid), this.localOnlinePlayers.contains(uuid), this.loadedPlayers.contains(uuid))) {
          return;
       }
       this.cachedNetworkBalances.put(uuid, newBalance);
@@ -991,7 +1007,14 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    }
 
    private void flushPendingMoneyPushes() {
-      if (!this.isMoneySyncActive() || this.pendingMoneyPushes.isEmpty()) {
+      this.flushPendingMoneyPushesInternal(false);
+   }
+
+   private void flushPendingMoneyPushesInternal(boolean duringShutdown) {
+      boolean active = duringShutdown
+         ? (this.isEnabled() && this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.MONEY))
+         : this.isMoneySyncActive();
+      if (!active || this.pendingMoneyPushes.isEmpty()) {
          return;
       }
       Map<UUID, PendingMoneyPush> batch = new LinkedHashMap<>();
@@ -1781,6 +1804,9 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       ExecutorService executor = this.databaseExecutor;
       if (executor != null) {
          if (saveOnline && wasReady && this.hasEnabledModule()) {
+            if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.MONEY) && !this.pendingMoneyPushes.isEmpty()) {
+               executor.execute(() -> this.flushPendingMoneyPushesInternal(true));
+            }
             for (Player player : Bukkit.getOnlinePlayers()) {
                if (!this.loadedPlayers.contains(player.getUniqueId()) || this.syncingPlayers.contains(player.getUniqueId())) {
                   continue;
@@ -1807,7 +1833,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          executor.shutdown();
 
          try {
-            if (!executor.awaitTermination(5L, TimeUnit.SECONDS)) {
+            if (!executor.awaitTermination(10L, TimeUnit.SECONDS)) {
                executor.shutdownNow();
             }
          } catch (InterruptedException exception) {
