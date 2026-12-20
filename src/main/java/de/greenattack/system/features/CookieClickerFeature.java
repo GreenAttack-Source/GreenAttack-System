@@ -43,11 +43,13 @@ import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.TextDisplay;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockDamageEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
@@ -85,6 +87,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    private final Map<UUID, Integer> comboCounters = new ConcurrentHashMap<>();
    private final Map<UUID, Long> lastComboTime = new ConcurrentHashMap<>();
    private final Map<UUID, Long> lastLockoutNotice = new ConcurrentHashMap<>();
+   private final Map<UUID, Integer> lastHandledClickTick = new ConcurrentHashMap<>();
 
    private volatile boolean dirty;
    private BukkitTask hologramTask;
@@ -195,7 +198,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    // Left-Click Interaction & Block Protection
    // -------------------------------------------------------------------------
 
-   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = false)
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
    public void onHoneyBlockClick(PlayerInteractEvent event) {
       if (!this.isEnabled()) {
          return;
@@ -214,6 +217,74 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
 
       Player player = event.getPlayer();
       event.setCancelled(true);
+      event.setUseInteractedBlock(Event.Result.DENY);
+      event.setUseItemInHand(Event.Result.DENY);
+      this.resyncHoneyBlock(player, block);
+      this.processCookieClickOncePerTick(player, block, key);
+   }
+
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
+   public void onHoneyBlockDamage(BlockDamageEvent event) {
+      Block block = event.getBlock();
+      if (block.getType() != Material.HONEY_BLOCK) {
+         return;
+      }
+      BlockKey key = BlockKey.fromBlock(block);
+      if (!this.blocks.containsKey(key)) {
+         return;
+      }
+      event.setCancelled(true);
+      this.resyncHoneyBlock(event.getPlayer(), block);
+      if (this.isEnabled()) {
+         this.processCookieClickOncePerTick(event.getPlayer(), block, key);
+      }
+   }
+
+   /**
+    * Verhindert das Abbauen des Cookie-Clicker Honigblocks bei Linksklick (auch im Creative & Survival
+    * trotz Härte 0.0 von Honigblöcken) und wertet einen ungefangenen Instant-Break als Cookie-Klick.
+    */
+   @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
+   public void onBlockBreak(BlockBreakEvent event) {
+      Block block = event.getBlock();
+      if (block.getType() != Material.HONEY_BLOCK) {
+         return;
+      }
+      BlockKey key = BlockKey.fromBlock(block);
+      if (!this.blocks.containsKey(key)) {
+         return;
+      }
+      Player player = event.getPlayer();
+      event.setCancelled(true);
+      event.setDropItems(false);
+      this.resyncHoneyBlock(player, block);
+      if (this.isEnabled()) {
+         this.processCookieClickOncePerTick(player, block, key);
+      }
+   }
+
+   private void resyncHoneyBlock(Player player, Block block) {
+      if (player == null || block == null) {
+         return;
+      }
+      Location loc = block.getLocation();
+      try {
+         player.sendBlockChange(loc, block.getBlockData());
+         Bukkit.getScheduler().runTask(this.plugin, () -> {
+            if (player.isOnline() && block.getType() == Material.HONEY_BLOCK) {
+               player.sendBlockChange(loc, block.getBlockData());
+            }
+         });
+      } catch (Throwable ignored) {
+      }
+   }
+
+   private void processCookieClickOncePerTick(Player player, Block block, BlockKey key) {
+      int currentTick = Bukkit.getCurrentTick();
+      Integer prevTick = this.lastHandledClickTick.put(player.getUniqueId(), currentTick);
+      if (prevTick != null && prevTick == currentTick) {
+         return;
+      }
 
       if (!this.hasUsePermission(player)) {
          this.sendPath(player, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
@@ -265,8 +336,8 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
             color("&7um ihn &aautomatisch &7als Cookie Clicker"),
             color("&7inkl. Hologramm & Anti-AutoClicker zu verbinden!"),
             color("&8&m----------------------------"),
-            color("&e▸ Linksklick: &fCookies sammeln"),
-            color("&c▸ Admin-Abbau: &fSneaken + Abbauen oder /cc remove")
+            color("&e▸ Linksklick: &fCookies sammeln (unzerstörbar!)"),
+            color("&c▸ Entfernen (Admin): &f/cookieclicker remove")
          ));
          meta.addEnchant(Enchantment.UNBREAKING, 1, true);
          meta.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ATTRIBUTES);
@@ -317,37 +388,6 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    }
 
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-   public void onBlockBreak(BlockBreakEvent event) {
-      if (event.getBlock().getType() != Material.HONEY_BLOCK) {
-         return;
-      }
-      BlockKey key = BlockKey.fromBlock(event.getBlock());
-      if (!this.blocks.containsKey(key)) {
-         return;
-      }
-      Player player = event.getPlayer();
-      if (player.isSneaking() && PermissionUtil.hasSystemPermission(this.plugin, player, ADMIN_PERMISSION)) {
-         this.blocks.remove(key);
-         this.removeBlockHolograms(key);
-         this.dirty = true;
-         this.saveDataNow();
-         event.setDropItems(false);
-         if (player.getGameMode() != GameMode.CREATIVE) {
-            event.getBlock().getWorld().dropItemNaturally(event.getBlock().getLocation().add(0.5, 0.5, 0.5), this.createCookieClickerBlockItem(1));
-         }
-         this.send(player, this.formattedText(
-            "messages.block-removed",
-            "&aCookie-Clicker Honigblock bei &e%location% &awurde entfernt.",
-            "%location%", key.display()
-         ));
-         return;
-      }
-      event.setCancelled(true);
-      this.sendPath(player, "messages.cannot-break",
-         "&cDieser Cookie-Clicker Honigblock ist geschützt! Nutze &e/cookieclicker remove &coder Sneake als Admin zum Abbauen.");
-   }
-
-   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onEntityExplode(EntityExplodeEvent event) {
       event.blockList().removeIf(b -> b.getType() == Material.HONEY_BLOCK && this.blocks.containsKey(BlockKey.fromBlock(b)));
    }
@@ -385,6 +425,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       this.comboCounters.remove(id);
       this.lastComboTime.remove(id);
       this.lastLockoutNotice.remove(id);
+      this.lastHandledClickTick.remove(id);
    }
 
    private void playClickEffects(Player player, Location blockLoc, long gain, long totalCookies, double cps, long nowMs) {
