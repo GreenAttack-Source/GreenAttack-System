@@ -234,7 +234,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/playtime [Spieler]` (`/pt`) | `system.playtime.use`, `system.playtime.admin` | Zeigt die eigene oder fremde (netzwerkweite) Spielzeit. |
 | `/code <Code>` & `/codetop` | `system.code.use`, `system.code.top` | Löst einen Belohnungscode ein oder zeigt die meistgenutzten Codes. |
 | `/cookies [Spieler]` (`/cookie`) & `/cookietop` | `system.cookieclicker.use` | Zeigt deine gesammelten Cookies (Linksklick auf registrierte Honigblöcke mit personalisiertem `TextDisplay`-Hologramm & Anti-AutoClicker) bzw. die Top-10-Rangliste. |
-| `/cookieclicker <set [here]\|remove\|list\|give\|setcookies\|reset\|reload>` (`/cc`) | `system.cookieclicker.admin`, `system.cookieclicker.alerts` | Registriert/entfernt geschützte Cookie-Clicker-Honigblöcke, verwaltet Cookies und konfiguriert den Anti-AutoClicker-Schutz. |
+| `/cookieclicker <giveblock [Spieler] [Menge]\|set [here]\|remove\|list\|give\|setcookies\|reset\|reload>` (`/cc`) | `system.cookieclicker.admin`, `system.cookieclicker.alerts` | Gibt platzierbare Cookie-Clicker-Honigblöcke (automatisch beim Platzieren verbunden), registriert/entfernt Blöcke, verwaltet Cookies und konfiguriert den Anti-AutoClicker-Schutz. |
 | `/codecreate`, `/codeconfig`, `/codedelete`, `/codereset` | `system.code.admin` | Erstellt, konfiguriert, löscht oder setzt Belohnungscodes zurück. |
 | `/kit set` | `system.kit.admin` | Speichert das Starterkit für neue Spieler. |
 | `/news` (`/updates`) & `/newsconfig <add\|delete\|clear>` | `system.news.view`, `system.news.config` | Zeigt das Neuigkeiten-Buch bzw. bearbeitet dessen Einträge. |

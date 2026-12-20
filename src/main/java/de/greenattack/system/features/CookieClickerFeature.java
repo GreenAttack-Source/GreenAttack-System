@@ -38,6 +38,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -50,11 +51,16 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.GameMode;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
@@ -71,6 +77,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    public static final String ALERTS_PERMISSION = "system.cookieclicker.alerts";
 
    private final File dataFile = this.featureFile("data.yml");
+   private final NamespacedKey blockItemKey;
    private final Map<BlockKey, BlockKey> blocks = new ConcurrentHashMap<>();
    private final Map<UUID, PlayerCookieData> players = new ConcurrentHashMap<>();
    private final Map<UUID, AutoClickerState> clickStates = new ConcurrentHashMap<>();
@@ -85,6 +92,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
 
    public CookieClickerFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "cookieclicker");
+      this.blockItemKey = new NamespacedKey(plugin, "cookie_clicker_block_item");
       ConfigDefaults.merge(plugin, this.config, "features/cookieclicker/config.yml");
       this.loadData();
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
@@ -243,6 +251,71 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       this.updateHologramForPlayer(player, key, block.getLocation());
    }
 
+   /** Erstellt den platzierbaren Cookie-Clicker-Honigblock (automatisch beim Platzieren verbunden). */
+   @SuppressWarnings("deprecation")
+   public ItemStack createCookieClickerBlockItem(int amount) {
+      int safeAmount = Math.max(1, Math.min(64, amount));
+      ItemStack stack = new ItemStack(Material.HONEY_BLOCK, safeAmount);
+      ItemMeta meta = stack.getItemMeta();
+      if (meta != null) {
+         meta.setDisplayName(color("&6&l🍪 Cookie Clicker &8(Honigblock)"));
+         meta.setLore(List.of(
+            color("&8&m----------------------------"),
+            color("&7Platziere diesen Honigblock in der Welt,"),
+            color("&7um ihn &aautomatisch &7als Cookie Clicker"),
+            color("&7inkl. Hologramm & Anti-AutoClicker zu verbinden!"),
+            color("&8&m----------------------------"),
+            color("&e▸ Linksklick: &fCookies sammeln"),
+            color("&c▸ Admin-Abbau: &fSneaken + Abbauen oder /cc remove")
+         ));
+         meta.addEnchant(Enchantment.UNBREAKING, 1, true);
+         meta.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ATTRIBUTES);
+         meta.getPersistentDataContainer().set(this.blockItemKey, PersistentDataType.BYTE, (byte) 1);
+         stack.setItemMeta(meta);
+      }
+      return stack;
+   }
+
+   public boolean isCookieClickerBlockItem(ItemStack item) {
+      if (item == null || item.getType() != Material.HONEY_BLOCK || !item.hasItemMeta()) {
+         return false;
+      }
+      ItemMeta meta = item.getItemMeta();
+      return meta != null && meta.getPersistentDataContainer().has(this.blockItemKey, PersistentDataType.BYTE);
+   }
+
+   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+   public void onCookieBlockPlace(BlockPlaceEvent event) {
+      ItemStack item = event.getItemInHand();
+      if (!this.isCookieClickerBlockItem(item)) {
+         return;
+      }
+      Player player = event.getPlayer();
+      if (!this.isEnabled()) {
+         event.setCancelled(true);
+         this.sendPath(player, "messages.disabled", "&cDer Cookie Clicker ist derzeit deaktiviert.");
+         return;
+      }
+      if (!PermissionUtil.hasSystemPermission(this.plugin, player, ADMIN_PERMISSION)) {
+         event.setCancelled(true);
+         this.sendPath(player, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+         return;
+      }
+
+      Block placed = event.getBlockPlaced();
+      BlockKey key = BlockKey.fromBlock(placed);
+      this.blocks.put(key, key);
+      this.dirty = true;
+      this.saveDataNow();
+      Bukkit.getScheduler().runTask(this.plugin, this::refreshAllHolograms);
+      player.playSound(placed.getLocation().add(0.5, 0.5, 0.5), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.35f);
+      this.send(player, this.formattedText(
+         "messages.block-placed",
+         "&aCookie-Clicker Honigblock bei &e%location% &aplatziert & automatisch verbunden!",
+         "%location%", key.display()
+      ));
+   }
+
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onBlockBreak(BlockBreakEvent event) {
       if (event.getBlock().getType() != Material.HONEY_BLOCK) {
@@ -252,9 +325,26 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       if (!this.blocks.containsKey(key)) {
          return;
       }
+      Player player = event.getPlayer();
+      if (player.isSneaking() && PermissionUtil.hasSystemPermission(this.plugin, player, ADMIN_PERMISSION)) {
+         this.blocks.remove(key);
+         this.removeBlockHolograms(key);
+         this.dirty = true;
+         this.saveDataNow();
+         event.setDropItems(false);
+         if (player.getGameMode() != GameMode.CREATIVE) {
+            event.getBlock().getWorld().dropItemNaturally(event.getBlock().getLocation().add(0.5, 0.5, 0.5), this.createCookieClickerBlockItem(1));
+         }
+         this.send(player, this.formattedText(
+            "messages.block-removed",
+            "&aCookie-Clicker Honigblock bei &e%location% &awurde entfernt.",
+            "%location%", key.display()
+         ));
+         return;
+      }
       event.setCancelled(true);
-      this.sendPath(event.getPlayer(), "messages.cannot-break",
-         "&cDieser Cookie-Clicker Honigblock ist geschützt! Nutze &e/cookieclicker remove &czum Entfernen.");
+      this.sendPath(player, "messages.cannot-break",
+         "&cDieser Cookie-Clicker Honigblock ist geschützt! Nutze &e/cookieclicker remove &coder Sneake als Admin zum Abbauen.");
    }
 
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -804,6 +894,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
 
       String sub = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
       switch (sub) {
+         case "giveblock", "block", "item" -> this.handleGiveBlock(sender, args);
          case "set" -> this.handleSetBlock(sender, args);
          case "remove", "del", "delete" -> this.handleRemoveBlock(sender);
          case "list" -> this.handleListBlocks(sender);
@@ -816,6 +907,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
          }
          default -> {
             this.send(sender, "&6&lCookie Clicker Admin-Befehle:");
+            this.send(sender, "&e/cookieclicker giveblock [Spieler] [Menge] &8- &7Gibt einen platzierbaren Cookie-Clicker Honigblock");
             this.send(sender, "&e/cookieclicker set [here] &8- &7Registriert den angeschauten Honigblock (oder platziert einen)");
             this.send(sender, "&e/cookieclicker remove &8- &7Entfernt den angeschauten Cookie-Clicker Block");
             this.send(sender, "&e/cookieclicker list &8- &7Listet alle Cookie-Clicker Blöcke auf");
@@ -826,6 +918,48 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
          }
       }
       return true;
+   }
+
+   private void handleGiveBlock(CommandSender sender, String[] args) {
+      Player target;
+      int amount = 1;
+      if (args.length < 2) {
+         if (!(sender instanceof Player self)) {
+            this.send(sender, "&7Verwendung: &f/cookieclicker giveblock <Spieler> [Menge]");
+            return;
+         }
+         target = self;
+      } else {
+         target = Bukkit.getPlayerExact(args[1]);
+         if (target == null) {
+            this.send(sender, "&cSpieler &e" + args[1] + " &cist aktuell nicht online.");
+            return;
+         }
+         if (args.length >= 3) {
+            try {
+               amount = Math.max(1, Math.min(64, Integer.parseInt(args[2])));
+            } catch (NumberFormatException ex) {
+               this.send(sender, "&cBitte gib eine gültige Anzahl zwischen 1 und 64 an.");
+               return;
+            }
+         }
+      }
+
+      ItemStack blockItem = this.createCookieClickerBlockItem(amount);
+      Map<Integer, ItemStack> overflow = target.getInventory().addItem(blockItem);
+      for (ItemStack extra : overflow.values()) {
+         target.getWorld().dropItemNaturally(target.getLocation(), extra);
+      }
+      target.playSound(target.getLocation(), Sound.ENTITY_ITEM_PICKUP, 0.8f, 1.2f);
+      this.send(sender, this.formattedText(
+         "messages.block-given",
+         "&aDu hast &e%player% &a%amount%x &6Cookie-Clicker Honigblock &agegeben! &7Einfach platzieren zum Verbinden.",
+         "%player%", target.getName(),
+         "%amount%", Integer.toString(amount)
+      ));
+      if (!target.equals(sender)) {
+         this.send(target, "&aDu hast &e" + amount + "x &6Cookie-Clicker Honigblock &aerhalten! Platziere ihn, um ihn zu verbinden.");
+      }
    }
 
    private void handleCookiesCommand(CommandSender sender, String[] args) {
@@ -1047,6 +1181,9 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
 
    @Override
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+      if (!this.isEnabled()) {
+         return List.of();
+      }
       String cmd = command.getName().toLowerCase(Locale.ROOT);
       if (cmd.equals("cookies")) {
          if (args.length == 1) {
@@ -1060,20 +1197,35 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       if (!PermissionUtil.hasSystemPermission(this.plugin, sender, ADMIN_PERMISSION)) {
          return List.of();
       }
-      if (args.length == 1) {
-         return filterPrefix(List.of("set", "remove", "list", "give", "setcookies", "reset", "reload"), args[0]);
+      List<String> players = args.length == 2 ? OfflinePlayerNames.suggest(sender, args[1]) : List.of();
+      return completeAdminArgs(args, players);
+   }
+
+   /** Reine, testbare Tab-Complete-Logik für /cookieclicker (/cc). */
+   static List<String> completeAdminArgs(String[] args, List<String> playerSuggestions) {
+      if (args == null || args.length == 0) {
+         return List.of("giveblock", "block", "set", "remove", "list", "give", "setcookies", "reset", "reload");
       }
+      if (args.length == 1) {
+         return filterPrefix(List.of("giveblock", "block", "set", "remove", "list", "give", "setcookies", "reset", "reload"), args[0]);
+      }
+      String sub = args[0].toLowerCase(Locale.ROOT);
       if (args.length == 2) {
-         String sub = args[0].toLowerCase(Locale.ROOT);
          if (sub.equals("set")) {
             return filterPrefix(List.of("here"), args[1]);
          }
-         if (sub.equals("give") || sub.equals("setcookies") || sub.equals("reset")) {
-            return OfflinePlayerNames.suggest(sender, args[1]);
+         if (sub.equals("giveblock") || sub.equals("block") || sub.equals("item")
+            || sub.equals("give") || sub.equals("setcookies") || sub.equals("reset")) {
+            return filterPrefix(playerSuggestions == null ? List.of() : playerSuggestions, args[1]);
          }
       }
-      if (args.length == 3 && (args[0].equalsIgnoreCase("give") || args[0].equalsIgnoreCase("setcookies"))) {
-         return filterPrefix(List.of("10", "100", "1000", "1k", "10k"), args[2]);
+      if (args.length == 3) {
+         if (sub.equals("giveblock") || sub.equals("block") || sub.equals("item")) {
+            return filterPrefix(List.of("1", "2", "5", "10"), args[2]);
+         }
+         if (sub.equals("give") || sub.equals("setcookies")) {
+            return filterPrefix(List.of("10", "100", "1000", "1k", "10k", "100k"), args[2]);
+         }
       }
       return List.of();
    }

@@ -1065,7 +1065,7 @@ public final class HelpMenuGui implements Listener {
                 anyPerm(List.of(DiscordSyncFeature.PERM_ADMIN, DiscordSyncFeature.PERM_ADMIN_ALT), List.of())));
 
         list.add(new CommandEntry("cookieclicker", "cookieclicker", Category.ADMIN, Material.HONEYCOMB,
-                "Verwaltet Cookie-Clicker Honigblöcke & Cookies.", "/cookieclicker <set|remove|list|give|reload>", List.of("cc"), false, true,
+                "Verwaltet Cookie-Clicker Honigblöcke & Cookies.", "/cookieclicker <giveblock|set|remove|list|give|reload>", List.of("cc"), false, true,
                 () -> this.isFeatureEnabled(this.plugin.getCookieClickerFeature()),
                 perm(CookieClickerFeature.ADMIN_PERMISSION)));
 

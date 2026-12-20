@@ -240,7 +240,7 @@ commands:
   cookieclicker:
     description: Verwaltet Cookie-Clicker Honigblöcke, Spieler-Cookies und Reload.
     aliases: [cc]
-    usage: /cookieclicker <set [here]|remove|list|give|setcookies|reset|reload>
+    usage: /cookieclicker <giveblock [Spieler] [Menge]|set [here]|remove|list|give|setcookies|reset|reload>
   cookies:
     description: Zeigt deine aktuellen Cookies oder die eines anderen Spielers an.
     aliases: [cookie]
@@ -251,7 +251,7 @@ commands:
   konto:
     description: Öffnet dein Bank- und Konten-GUI (Hauptkonto + bis zu 3 weitere Konten & Clan-Konto).
     aliases: [bank, konten]
-    usage: /konto [clan|reload]
+    usage: /konto [clan|info|einzahlen|auszahlen|reload]
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.

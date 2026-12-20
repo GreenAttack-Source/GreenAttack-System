@@ -1133,28 +1133,195 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          return true;
       }
 
-      if (args.length >= 1 && args[0].equalsIgnoreCase("clan")) {
-         this.openClanKontoGui(player);
+      if (!this.hasUsePermission(player)) {
+         this.sendPath(player, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
          return true;
       }
 
-      this.openMainBankGui(player);
+      if (args.length == 0) {
+         this.openMainBankGui(player);
+         return true;
+      }
+
+      String sub = args[0].toLowerCase(Locale.ROOT);
+      switch (sub) {
+         case "clan" -> {
+            String[] clanSub = args.length > 1 ? java.util.Arrays.copyOfRange(args, 1, args.length) : new String[0];
+            this.handleClanKontoSubcommand(player, clanSub);
+         }
+         case "info" -> this.sendKontoSummary(player);
+         case "einzahlen", "deposit" -> this.handleDirectSubTransaction(player, args, true);
+         case "auszahlen", "withdraw" -> this.handleDirectSubTransaction(player, args, false);
+         default -> this.openMainBankGui(player);
+      }
       return true;
+   }
+
+   public void handleClanKontoSubcommand(Player player, String[] subArgs) {
+      if (!this.isClanKontoEnabled()) {
+         this.sendPath(player, "messages.clan-konto-disabled", "&cDas Clan-Konto ist derzeit deaktiviert.");
+         return;
+      }
+      if (subArgs == null || subArgs.length == 0) {
+         this.openClanKontoGui(player);
+         return;
+      }
+      String action = subArgs[0].toLowerCase(Locale.ROOT);
+      switch (action) {
+         case "info" -> {
+            ClanContext ctx = this.resolveClanContext(player);
+            if (ctx == null) {
+               this.sendPath(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+               return;
+            }
+            this.send(player, "&6&lClan-Konto (" + ctx.clanName + "): &e&l" + this.formatMoney(this.getClanBalance(ctx.clanKey))
+               + " &8│ &7Auszahlen: " + (ctx.canWithdraw ? "&aErlaubt" : "&cNicht erlaubt"));
+         }
+         case "einzahlen", "deposit" -> {
+            if (subArgs.length < 2) {
+               this.send(player, "&7Verwendung: &f/clan konto einzahlen <Betrag>");
+               return;
+            }
+            double amt = this.parseAmountOrZero(subArgs[1]);
+            if (amt <= 0.0) {
+               this.sendPath(player, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an (z. B. 500, 2.5k, 1m).");
+               return;
+            }
+            this.depositToClanKonto(player, amt);
+         }
+         case "auszahlen", "withdraw" -> {
+            if (subArgs.length < 2) {
+               this.send(player, "&7Verwendung: &f/clan konto auszahlen <Betrag>");
+               return;
+            }
+            double amt = this.parseAmountOrZero(subArgs[1]);
+            if (amt <= 0.0) {
+               this.sendPath(player, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an (z. B. 500, 2.5k, 1m).");
+               return;
+            }
+            this.withdrawFromClanKonto(player, amt);
+         }
+         default -> this.openClanKontoGui(player);
+      }
+   }
+
+   private void sendKontoSummary(Player player) {
+      EconomyService eco = this.plugin.getEconomyService();
+      double mainBal = eco == null ? 0.0 : eco.balance(player);
+      double subTotal = this.getSubAccountsTotal(player.getUniqueId());
+      this.send(player, "&6&lDeine Bank-Übersicht:");
+      this.send(player, "&7• Hauptkonto: &e&l" + this.formatMoney(mainBal));
+      PlayerBank bank = this.playerBanks.get(player.getUniqueId());
+      if (bank != null) {
+         for (SubAccount acc : bank.subAccounts.values()) {
+            this.send(player, "&7• #" + acc.slotNumber + " " + acc.name + ": &a&l" + this.formatMoney(acc.balance));
+         }
+      }
+      this.send(player, "&7• Gesamtvermögen: &6&l" + this.formatMoney(round2(mainBal + subTotal)));
+   }
+
+   private void handleDirectSubTransaction(Player player, String[] args, boolean deposit) {
+      String cmdLabel = deposit ? "einzahlen" : "auszahlen";
+      if (args.length < 3) {
+         this.send(player, "&7Verwendung: &f/konto " + cmdLabel + " <Konto-Nr 2-" + (1 + this.getMaxExtraAccounts()) + "> <Betrag>");
+         return;
+      }
+      int slot;
+      try {
+         slot = Integer.parseInt(args[1]);
+      } catch (NumberFormatException ex) {
+         this.send(player, "&cUngültige Konto-Nummer. Nutze 2 bis " + (1 + this.getMaxExtraAccounts()) + ".");
+         return;
+      }
+      PlayerBank bank = this.playerBanks.get(player.getUniqueId());
+      if (bank == null || !bank.subAccounts.containsKey(slot)) {
+         this.send(player, "&cKonto #" + slot + " ist noch nicht freigeschaltet. Öffne &e/konto &czum Freischalten.");
+         return;
+      }
+      double amt = this.parseAmountOrZero(args[2]);
+      if (amt <= 0.0) {
+         this.sendPath(player, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an (z. B. 500, 2.5k, 1m).");
+         return;
+      }
+      if (deposit) {
+         this.depositToSubAccount(player, slot, amt);
+      } else {
+         this.withdrawFromSubAccount(player, slot, amt);
+      }
+   }
+
+   private double parseAmountOrZero(String raw) {
+      try {
+         return CompactAmountParser.parse(raw).doubleValue();
+      } catch (Exception ex) {
+         return 0.0;
+      }
    }
 
    @Override
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+      if (!this.isEnabled()) {
+         return List.of();
+      }
+      boolean isAdmin = PermissionUtil.hasSystemPermission(this.plugin, sender, ADMIN_PERMISSION);
+      List<String> unlockedSlots = new ArrayList<>();
+      if (sender instanceof Player player) {
+         PlayerBank bank = this.playerBanks.get(player.getUniqueId());
+         if (bank != null) {
+            for (Integer slot : bank.subAccounts.keySet()) {
+               unlockedSlots.add(Integer.toString(slot));
+            }
+         }
+      }
+      if (unlockedSlots.isEmpty()) {
+         for (int i = 2; i <= 1 + this.getMaxExtraAccounts(); i++) {
+            unlockedSlots.add(Integer.toString(i));
+         }
+      }
+      return completeKontoArgs(args, isAdmin, unlockedSlots);
+   }
+
+   /** Reine, testbare Tab-Complete-Logik für /konto (/bank, /konten). */
+   static List<String> completeKontoArgs(String[] args, boolean isAdmin, List<String> slotSuggestions) {
+      if (args == null || args.length == 0) {
+         return List.of("clan", "info", "einzahlen", "auszahlen");
+      }
       if (args.length == 1) {
-         List<String> opts = new ArrayList<>();
-         opts.add("clan");
-         if (PermissionUtil.hasSystemPermission(this.plugin, sender, ADMIN_PERMISSION)) {
+         List<String> opts = new ArrayList<>(List.of("clan", "info", "einzahlen", "auszahlen"));
+         if (isAdmin) {
             opts.add("reload");
          }
-         String low = args[0].toLowerCase(Locale.ROOT);
-         opts.removeIf(s -> !s.startsWith(low));
-         return opts;
+         return filterPrefixKonto(opts, args[0]);
+      }
+      String first = args[0].toLowerCase(Locale.ROOT);
+      if (args.length == 2) {
+         if (first.equals("clan")) {
+            return filterPrefixKonto(List.of("einzahlen", "auszahlen", "info"), args[1]);
+         }
+         if (first.equals("einzahlen") || first.equals("deposit") || first.equals("auszahlen") || first.equals("withdraw")) {
+            return filterPrefixKonto(slotSuggestions == null ? List.of("2", "3", "4") : slotSuggestions, args[1]);
+         }
+      }
+      if (args.length == 3) {
+         if (first.equals("einzahlen") || first.equals("deposit") || first.equals("auszahlen") || first.equals("withdraw")) {
+            return filterPrefixKonto(List.of("100", "1000", "10000", "1k", "10k", "100k"), args[2]);
+         }
+         if (first.equals("clan") && (args[1].equalsIgnoreCase("einzahlen") || args[1].equalsIgnoreCase("auszahlen"))) {
+            return filterPrefixKonto(List.of("100", "1000", "10000", "1k", "10k", "100k"), args[2]);
+         }
       }
       return List.of();
+   }
+
+   private static List<String> filterPrefixKonto(List<String> options, String prefix) {
+      String low = prefix == null ? "" : prefix.toLowerCase(Locale.ROOT);
+      List<String> out = new ArrayList<>();
+      for (String opt : options) {
+         if (opt.toLowerCase(Locale.ROOT).startsWith(low)) {
+            out.add(opt);
+         }
+      }
+      return out;
    }
 
    // -------------------------------------------------------------------------

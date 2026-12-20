@@ -1023,7 +1023,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          case "bank": {
             Player player = this.requirePlayer(sender);
             if (player != null) {
-               this.openClanKonto(player);
+               String[] subArgs = args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0];
+               this.handleClanKonto(player, subArgs);
             }
             break;
          }
@@ -3024,12 +3025,16 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    void openClanKonto(Player player) {
+      this.handleClanKonto(player, new String[0]);
+   }
+
+   void handleClanKonto(Player player, String[] subArgs) {
       KontoFeature konto = this.plugin.getKontoFeature();
       if (konto == null || !konto.isClanKontoEnabled()) {
          this.tell(player, "messages.konto-disabled", "&cDas Clan-Konto ist derzeit deaktiviert.");
          return;
       }
-      konto.openClanKontoGui(player);
+      konto.handleClanKontoSubcommand(player, subArgs);
    }
 
    void openTresor(Player player, int page) {
@@ -4161,6 +4166,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                   }
                   break;
                }
+               case "konto":
+               case "bank":
+                  options.addAll(Arrays.asList("einzahlen", "auszahlen", "info"));
+                  break;
                default:
                   break;
             }
@@ -4189,6 +4198,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                      options.add(Integer.toString(i));
                   }
                }
+            } else if ((first.equals("konto") || first.equals("bank"))
+               && (args[1].equalsIgnoreCase("einzahlen") || args[1].equalsIgnoreCase("auszahlen"))) {
+               options.addAll(Arrays.asList("100", "1000", "10000", "1k", "10k", "100k"));
             }
          } else if (args.length == 4 && args[0].equalsIgnoreCase("role") && args[1].equalsIgnoreCase("perm")) {
             options.addAll(ClanModel.PERMISSIONS);

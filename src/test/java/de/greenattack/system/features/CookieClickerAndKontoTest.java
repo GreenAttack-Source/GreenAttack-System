@@ -115,4 +115,35 @@ class CookieClickerAndKontoTest {
       assertFalse(parsed.contains("unknown_perm"));
       assertEquals("members_view,konto_withdraw", ClanModel.joinPermissions(parsed));
    }
+
+   @Test
+   void tabCompletionCoversCookieClickerGiveblockAndKontoCommands() {
+      var ccRoot = CookieClickerFeature.completeAdminArgs(new String[]{""}, java.util.List.of("Tobia", "Alex"));
+      assertTrue(ccRoot.contains("giveblock"));
+      assertTrue(ccRoot.contains("block"));
+      assertTrue(ccRoot.contains("set"));
+      assertTrue(ccRoot.contains("remove"));
+
+      var ccGiveBlockPlayers = CookieClickerFeature.completeAdminArgs(new String[]{"giveblock", "to"}, java.util.List.of("Tobia", "Alex"));
+      assertEquals(java.util.List.of("Tobia"), ccGiveBlockPlayers);
+
+      var ccGiveBlockAmounts = CookieClickerFeature.completeAdminArgs(new String[]{"giveblock", "Tobia", ""}, java.util.List.of("Tobia"));
+      assertTrue(ccGiveBlockAmounts.contains("1"));
+
+      var kontoUser = KontoFeature.completeKontoArgs(new String[]{""}, false, java.util.List.of("2", "3"));
+      assertTrue(kontoUser.contains("clan"));
+      assertTrue(kontoUser.contains("einzahlen"));
+      assertTrue(kontoUser.contains("auszahlen"));
+      assertFalse(kontoUser.contains("reload"));
+
+      var kontoAdmin = KontoFeature.completeKontoArgs(new String[]{"re"}, true, java.util.List.of("2"));
+      assertEquals(java.util.List.of("reload"), kontoAdmin);
+
+      var kontoSlots = KontoFeature.completeKontoArgs(new String[]{"einzahlen", ""}, false, java.util.List.of("2", "3"));
+      assertEquals(java.util.List.of("2", "3"), kontoSlots);
+
+      var kontoClanSubs = KontoFeature.completeKontoArgs(new String[]{"clan", ""}, false, java.util.List.of("2"));
+      assertTrue(kontoClanSubs.contains("einzahlen"));
+      assertTrue(kontoClanSubs.contains("auszahlen"));
+   }
 }
