@@ -735,14 +735,27 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       return row;
    }
 
+   static Map<String, Object> captureMoneyValue(boolean providerEnabled, double balance) {
+      if (!providerEnabled || !Double.isFinite(balance) || balance < 0.0) {
+         return Map.of();
+      }
+      return Map.of("money", balance);
+   }
+
    private Map<String, Object> captureMoney(Player player) {
+      EconomyService service = this.plugin.getEconomyService();
+      if (service instanceof de.greenattack.system.economy.GreenAttackEconomyService ga) {
+         return captureMoneyValue(true, ga.localBalanceDirect(player.getUniqueId()));
+      }
+      if (service != null) {
+         return captureMoneyValue(true, service.balance(player));
+      }
       Economy economy = this.getEconomy();
       if (economy != null) {
-         return Map.of("money", economy.getBalance(player));
-      }
-      EconomyService service = this.plugin.getEconomyService();
-      if (service != null) {
-         return Map.of("money", service.balance(player));
+         if (!economy.isEnabled()) {
+            return Map.of();
+         }
+         return captureMoneyValue(true, economy.getBalance(player));
       }
       this.warn("Vault-/Economy-Modul ist aktiviert, aber kein Economy-Anbieter verfügbar.");
       return Map.of();

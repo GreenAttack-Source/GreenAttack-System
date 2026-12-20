@@ -27,4 +27,15 @@ class MySqlPlayerBridgeMoneyProtectionTest {
       assertTrue(MySqlPlayerBridgeFeature.SERVER_SWITCH_WAIT_MAX_MS >= 6000L);
       assertTrue(MySqlPlayerBridgeFeature.SERVER_SWITCH_STALE_MS >= 15000L);
    }
+
+   @Test
+   void disabledEconomyProviderNeverWritesFakeZeroOnShutdown() {
+      assertTrue(MySqlPlayerBridgeFeature.captureMoneyValue(false, 0.0).isEmpty());
+      assertTrue(MySqlPlayerBridgeFeature.captureMoneyValue(false, 21124.57).isEmpty());
+      assertTrue(MySqlPlayerBridgeFeature.captureMoneyValue(true, Double.NaN).isEmpty());
+      assertTrue(MySqlPlayerBridgeFeature.captureMoneyValue(true, -5.0).isEmpty());
+      var valid = MySqlPlayerBridgeFeature.captureMoneyValue(true, 21124.57);
+      assertTrue(valid.containsKey("money"));
+      org.junit.jupiter.api.Assertions.assertEquals(21124.57, (Double) valid.get("money"), 0.0001);
+   }
 }
