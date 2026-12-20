@@ -237,6 +237,21 @@ commands:
     description: Zeigt oder verwaltet die aktuelle Geld-Meta für /markt und /sell.
     aliases: [meta]
     usage: /geldmeta [next|set <Material> [Multiplikator] [Minuten]|stop|sync|status|reload]
+  cookieclicker:
+    description: Verwaltet Cookie-Clicker Honigblöcke, Spieler-Cookies und Reload.
+    aliases: [cc]
+    usage: /cookieclicker <set [here]|remove|list|give|setcookies|reset|reload>
+  cookies:
+    description: Zeigt deine aktuellen Cookies oder die eines anderen Spielers an.
+    aliases: [cookie]
+    usage: /cookies [Spieler]
+  cookietop:
+    description: Zeigt die Top 10 Cookie-Sammler des Servers.
+    usage: /cookietop
+  konto:
+    description: Öffnet dein Bank- und Konten-GUI (Hauptkonto + bis zu 3 weitere Konten & Clan-Konto).
+    aliases: [bank, konten]
+    usage: /konto [clan|reload]
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
@@ -296,6 +311,31 @@ permissions:
       system.resetdeath: true
       system.geldmeta.use: true
       system.geldmeta.admin: true
+      system.cookieclicker.use: true
+      system.cookieclicker.alerts: true
+      system.cookieclicker.admin: true
+      system.konto.use: true
+      system.konto.admin: true
+  system.cookieclicker.use:
+    description: Allows clicking registered Cookie Clicker honey blocks and viewing /cookies and /cookietop.
+    default: true
+  system.cookieclicker.alerts:
+    description: Receives Anti-AutoClicker staff alerts for the Cookie Clicker.
+    default: op
+  system.cookieclicker.admin:
+    description: Allows placing/removing Cookie Clicker honey blocks and managing cookies with /cookieclicker.
+    default: op
+    children:
+      system.cookieclicker.use: true
+      system.cookieclicker.alerts: true
+  system.konto.use:
+    description: Allows opening and using the personal Bank / Konto GUI (/konto, /bank).
+    default: true
+  system.konto.admin:
+    description: Allows reloading and administering the Konto system (/konto reload).
+    default: op
+    children:
+      system.konto.use: true
   system.geldmeta.use:
     description: Allows viewing the current Geld-Meta item and bonus with /geldmeta (/meta).
     default: true

@@ -181,6 +181,14 @@ public final class ClanMenus {
             p.closeInventory();
             this.feature.openTresor(p, 1);
          });
+      if (this.feature.isClanKontoAvailable()) {
+         this.put(holder, 21, this.item("GOLD_INGOT", "&6&lKonto", lines(
+               "&7Clan-Guthaben: &e&l" + this.feature.clanKontoBalanceLabel(me.clanKey),
+               "&7Gemeinsame Bank-Kasse deines Clans.",
+               "&7Einzahlen, Auszahlen & Verlauf.",
+               "&aKlick zum Öffnen &7(oder &f/clan konto&7)")),
+            (p, right) -> this.feature.openClanKonto(p));
+      }
       if (ClanModel.OWNER.equals(me.roleKey)) {
          this.put(holder, 27, this.item("TNT", "&cClan löschen", lines("&7Klick: &f/clan delete", "&7Die Löschung muss bestätigt werden.")), (p, right) -> {
             p.closeInventory();

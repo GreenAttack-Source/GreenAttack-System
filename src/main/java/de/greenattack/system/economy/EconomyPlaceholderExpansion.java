@@ -50,6 +50,44 @@ public final class EconomyPlaceholderExpansion extends PlaceholderExpansion {
       String key = parameter.toLowerCase(Locale.ROOT);
       int decimalPlaces = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
 
+      if (key.startsWith("cookies")) {
+         var cc = this.plugin.getCookieClickerFeature();
+         if (cc == null || !cc.isEnabled()) {
+            return "0";
+         }
+         long cookies = cc.getCookies(player.getUniqueId());
+         return switch (key) {
+            case "cookies" -> Long.toString(cookies);
+            case "cookies_formatted" -> cc.formatCookies(cookies);
+            case "cookies_clicks" -> Long.toString(cc.getTotalClicks(player.getUniqueId()));
+            case "cookies_rank" -> Integer.toString(cc.getRank(player.getUniqueId()));
+            default -> null;
+         };
+      }
+
+      if (key.startsWith("konto_") || key.startsWith("clan_konto")) {
+         var konto = this.plugin.getKontoFeature();
+         if (konto == null || !konto.isEnabled()) {
+            return "0";
+         }
+         double subTotal = konto.getSubAccountsTotal(player.getUniqueId());
+         double netWorth = konto.getTotalNetWorth(player);
+         return switch (key) {
+            case "konto_bank" -> formatBalance(subTotal, decimalPlaces, true);
+            case "konto_bank_formatted" -> konto.formatMoney(subTotal);
+            case "konto_total" -> formatBalance(netWorth, decimalPlaces, true);
+            case "konto_total_formatted" -> konto.formatMoney(netWorth);
+            case "konto_slots" -> Integer.toString(1 + konto.getUnlockedExtraCount(player.getUniqueId()));
+            case "clan_konto", "clan_konto_formatted" -> {
+               var clan = this.plugin.getClanFeature();
+               String cKey = clan != null ? clan.clanKeyOf(player.getUniqueId()) : null;
+               double cBal = cKey != null ? konto.getClanBalance(cKey) : 0.0;
+               yield key.endsWith("_formatted") ? konto.formatMoney(cBal) : formatBalance(cBal, decimalPlaces, true);
+            }
+            default -> null;
+         };
+      }
+
       return switch (key) {
          case "balance", "eco_balance", "economy_balance", "money_balance" -> formatBalance(balance, decimalPlaces, false);
          case "balance_commas", "eco_balance_commas", "economy_balance_commas", "money_balance_commas" -> formatBalance(balance, decimalPlaces, true);

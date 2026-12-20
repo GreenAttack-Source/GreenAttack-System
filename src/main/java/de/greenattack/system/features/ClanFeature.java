@@ -1019,6 +1019,14 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          case "tresor":
             this.handleTresorCommand(sender, args);
             break;
+         case "konto":
+         case "bank": {
+            Player player = this.requirePlayer(sender);
+            if (player != null) {
+               this.openClanKonto(player);
+            }
+            break;
+         }
          case "transfer": {
             Player player = this.requirePlayer(sender);
             if (player != null && this.requireArgs(sender, args, 2, "transfer <Spieler>")) {
@@ -2996,6 +3004,34 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       this.openTresor(player, page);
    }
 
+   void openMainMenu(Player player) {
+      if (this.menus != null) {
+         this.menus.openMain(player);
+      }
+   }
+
+   boolean isClanKontoAvailable() {
+      KontoFeature konto = this.plugin.getKontoFeature();
+      return konto != null && konto.isClanKontoEnabled();
+   }
+
+   String clanKontoBalanceLabel(String clanKey) {
+      KontoFeature konto = this.plugin.getKontoFeature();
+      if (konto == null) {
+         return "0.00$";
+      }
+      return konto.formatMoney(konto.getClanBalance(clanKey));
+   }
+
+   void openClanKonto(Player player) {
+      KontoFeature konto = this.plugin.getKontoFeature();
+      if (konto == null || !konto.isClanKontoEnabled()) {
+         this.tell(player, "messages.konto-disabled", "&cDas Clan-Konto ist derzeit deaktiviert.");
+         return;
+      }
+      konto.openClanKontoGui(player);
+   }
+
    void openTresor(Player player, int page) {
       Snapshot current = this.snapshot;
       MemberData me = current.members.get(player.getUniqueId());
@@ -4049,7 +4085,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          MemberData me = current.members.get(player.getUniqueId());
          if (args.length == 1) {
             options.addAll(Arrays.asList("menu", "create", "invite", "accept", "deny", "join", "leave", "delete", "info", "list", "top", "members", "kick", "setrole", "roles",
-               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "transfer", "help"));
+               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "konto", "transfer", "help"));
             PendingDeleteConfirmation pending = this.pendingDeleteConfirmations.get(player.getUniqueId());
             if (me == null || !ClanModel.OWNER.equals(me.roleKey) || pending == null || !pending.clanKey().equals(me.clanKey)
                || (!player.hasPermission(DELETE_CONFIRM_BYPASS_PERMISSION) && pending.expiresAt() <= System.currentTimeMillis())) {

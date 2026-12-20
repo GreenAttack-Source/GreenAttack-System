@@ -1,0 +1,71 @@
+# ============================================================
+# GREENATTACK-SYSTEM - KONTO & CLAN-KONTO SYSTEM (v5.6.3)
+# Das Hauptkonto (Slot 1) ist dein normales Economy-Guthaben.
+# Bis zu 3 weitere Unterkonten lassen sich mit Geld oder Kristallen freischalten.
+# Jeder Clan erhält zusätzlich ein eigenes Clan-Konto (/clan konto & im /clan GUI).
+# ============================================================
+enabled: true
+
+accounts:
+  # Maximalanzahl freischaltbarer Zusatzkonten (zusätzlich zum 1 Hauptkonto; Standard: 3 -> insgesamt 4 Konten)
+  max-extra-accounts: 3
+  # Maximales Guthaben pro Unterkonto (0 = unbegrenzt)
+  max-balance-per-account: 100000000000.0
+  # Mindestbetrag für Ein-/Auszahlungen
+  min-transaction-amount: 1.0
+  # Maximale Anzahl gespeicherter Verlaufseinträge pro Konto
+  max-history-entries: 12
+
+  # Preise zum Freischalten der Zusatzkonten (Slot 2, 3, 4).
+  # Setze money <= 0 oder kristalle <= 0, um eine Zahlungsart für diesen Slot zu deaktivieren.
+  unlock:
+    slot-2:
+      default-name: "Sparkonto"
+      default-icon: "EMERALD"
+      money: 25000.0
+      kristalle: 250
+    slot-3:
+      default-name: "Handelskonto"
+      default-icon: "DIAMOND"
+      money: 100000.0
+      kristalle: 750
+    slot-4:
+      default-name: "Tresor-Konto"
+      default-icon: "NETHERITE_INGOT"
+      money: 250000.0
+      kristalle: 1500
+
+clan-konto:
+  enabled: true
+  # Maximales Guthaben im Clan-Konto (0 = unbegrenzt)
+  max-balance: 1000000000000.0
+  # Ob normale Mitglieder einzahlen dürfen (Standard: true)
+  members-can-deposit: true
+  # Auszahlen wird über die Clan-Rollen-Berechtigung 'konto_withdraw' gesteuert (Owner hat sie immer).
+  max-history-entries: 15
+
+messages:
+  disabled: "&cDas Konto-System ist derzeit deaktiviert."
+  clan-konto-disabled: "&cDas Clan-Konto ist derzeit deaktiviert."
+  no-permission: "&cDazu hast du keine Berechtigung."
+  player-only: "&cDieser Befehl kann nur von Spielern ausgeführt werden."
+  not-in-clan: "&cDu bist in keinem Clan."
+  no-clan-withdraw-permission: "&cDeine Clan-Rolle hat kein Recht zum Auszahlen aus dem Clan-Konto (&e'Clan-Konto auszahlen'&c)."
+  invalid-amount: "&cBitte gib einen gültigen Betrag größer als 0 an (z. B. 500, 2.5k, 1m)."
+  not-enough-money: "&cDu hast nicht genügend Guthaben auf deinem Hauptkonto (&e%balance%&c)."
+  not-enough-account-money: "&cAuf diesem Konto sind nur &e%balance% &cverfügbar."
+  not-enough-kristalle: "&cDu hast nicht genügend Kristalle (&e%kristalle%&c benötigt: &b%cost%&c)."
+  max-balance-reached: "&cDas Konto-Limit von &e%limit% &cwürde überschritten werden."
+  deposited: "&aDu hast &e%amount% &aauf &f%account% &aeingezahlt. &7Neuer Stand: &e%balance%"
+  withdrawn: "&aDu hast &e%amount% &avon &f%account% &aausgezahlt. &7Neuer Stand: &e%balance%"
+  transferred: "&aDu hast &e%amount% &avon &f%from% &anach &f%to% &aumgebucht."
+  unlocked-money: "&a&lKONTO FREIGESCHALTET! &7Du hast &e%account% &7für &e%cost% &7freigeschaltet!"
+  unlocked-kristalle: "&a&lKONTO FREIGESCHALTET! &7Du hast &e%account% &7für &b%cost% Kristalle &7freigeschaltet!"
+  renamed: "&aKonto wurde in &f%name% &aumbenannt."
+  icon-changed: "&aKonto-Icon wurde aktualisiert."
+  clan-deposited: "&aDu hast &e%amount% &ain das Clan-Konto von &e%clan% &aeingezahlt. &7Stand: &e%balance%"
+  clan-withdrawn: "&aDu hast &e%amount% &aaus dem Clan-Konto von &e%clan% &aausgezahlt. &7Stand: &e%balance%"
+  prompt-amount: "&aSchreibe den gewünschten Betrag in den Chat &7(z. B. &f500&7, &f10k&7, &f1.5m &7oder &cabbrechen&7)."
+  prompt-rename: "&aSchreibe den neuen Kontonamen in den Chat &7(max. 24 Zeichen oder &cabbrechen&7)."
+  prompt-cancelled: "&7Eingabe abgebrochen."
+  reloaded: "&aKonto-Konfiguration wurde neu geladen."

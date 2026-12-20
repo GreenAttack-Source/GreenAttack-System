@@ -1,0 +1,88 @@
+# ============================================================
+# GREENATTACK-SYSTEM - COOKIE CLICKER (v5.6.3)
+# Linksklick auf registrierte Honigblöcke sammelt Cookies.
+# Personalisiertes TextDisplay-Hologramm über jedem Honigblock (ohne NMS!).
+# Upgrades folgen in v5.6.4.
+# ============================================================
+enabled: true
+
+clicker:
+  # Cookies pro gültigem Linksklick (Basiswert vor zukünftigen Upgrades)
+  base-cookies-per-click: 1
+  # Sound & Partikel bei jedem Klick
+  sound:
+    enabled: true
+    name: "entity.item.pickup"
+    volume: 0.65
+    base-pitch: 1.0
+    max-pitch: 1.85
+  particles:
+    enabled: true
+  actionbar:
+    enabled: true
+    format: "&6&l🍪 +%gain% Cookie &8│ &eGesamt: &f&l%cookies% &8│ &7%cps% CPS"
+
+hologram:
+  enabled: true
+  # Höhe über dem Honigblock-Boden (1.45 = direkt sauber über dem Block)
+  y-offset: 1.45
+  # Sichtweite in Blöcken für das personalisierte Spieler-Hologramm
+  view-distance: 24.0
+  # Hintergrundfarbe (ARGB Hex, z. B. "B412141A" = leicht transparent dunkel)
+  background-argb: "B412141A"
+  lines:
+    - "&6&l✦ COOKIE CLICKER ✦"
+    - "&eDeine Cookies: &f&l%cookies%"
+    - "&7Tempo: &a%cps% CPS &8• &7Rang: &e#%rank%"
+    - "&a&l» Linksklick auf den Honigblock! «"
+    - "&8Upgrades kommen in v5.6.4"
+
+anti-autoclicker:
+  enabled: true
+  # Maximal erlaubte Klicks pro Sekunde (CPS)
+  max-cps: 14
+  # Minimaler Abstand zwischen zwei gültigen Klicks in Millisekunden
+  min-interval-ms: 45
+  # Muster-Erkennung gegen konstante Auto-Clicker/Makros (auch unterhalb von max-cps!)
+  consistency-check:
+    enabled: true
+    # Anzahl aufeinanderfolgender Klick-Intervalle für die Analyse
+    sample-size: 12
+    # Maximale Durchschnitts-Intervallzeit (ms), ab der schnelle Klickserien geprüft werden
+    max-mean-interval-ms: 230.0
+    # Verdächtig niedrige Standardabweichung (ms) -> typisch für Auto-Clicker
+    min-stddev-ms: 9.5
+    # Anteil der Intervalle innerhalb von +/- 4 ms um den Median (0.85 = 85%)
+    max-tight-cluster-ratio: 0.85
+  # Temporäre Sperre (Sekunden) beim Erkennen eines Auto-Clickers
+  lockout-seconds: 15
+  # Verdoppelt die Sperrzeit bei wiederholten Verstößen bis max-lockout-seconds
+  escalate-lockout: true
+  max-lockout-seconds: 120
+  # Benachrichtigt Teammitglieder mit system.cookieclicker.alerts oder system.anticheat.alerts
+  notify-staff: true
+  log-to-console: true
+  # Optional: Befehl nach X Verstößen in einer Session (0 = deaktiviert, nur Block + Sperre)
+  punish-after-violations: 0
+  punish-command: "kick %player% Auto-Clicker erkannt (Cookie Clicker)"
+
+messages:
+  disabled: "&cDer Cookie Clicker ist derzeit deaktiviert."
+  no-permission: "&cDazu hast du keine Berechtigung."
+  player-only: "&cDieser Befehl kann nur von Spielern ausgeführt werden."
+  block-set: "&aCookie-Clicker Honigblock bei &e%location% &aregistriert! &7Spieler können jetzt mit Linksklick Cookies sammeln."
+  block-already-set: "&eDieser Honigblock ist bereits als Cookie Clicker registriert."
+  block-removed: "&aCookie-Clicker Honigblock bei &e%location% &awurde entfernt."
+  block-not-found: "&cKein registrierter Cookie-Clicker Honigblock im Blickfeld gefunden."
+  look-at-honey: "&cBitte schaue direkt auf einen &eHonigblock &c(oder nutze &f/cookieclicker set here&c, um einen Honigblock zu platzieren)."
+  cannot-break: "&cDieser Cookie-Clicker Honigblock ist geschützt! Nutze &e/cookieclicker remove &czum Entfernen."
+  autoclicker-blocked: "&c&lAUTO-CLICKER ERKANNT! &7Deine Klicks wurden als Cheat blockiert (&c%reason%&7). Sperre: &e%seconds%s&7."
+  locked-out: "&cDu bist wegen Auto-Clicker-Verdachts noch &e%seconds%s &cfür den Cookie Clicker gesperrt."
+  staff-alert: "&4[Anti-AutoClicker] &e%player% &7wurde am Cookie Clicker blockiert &8(&c%reason% &8• &f%cps% CPS &8• &fσ=%stddev%ms&8)"
+  cookies-self: "&6🍪 &7Du hast aktuell &e&l%cookies% Cookies &8(&7Gesamt-Klicks: &f%clicks% &8• &7Rang: &e#%rank%&8)."
+  cookies-other: "&6🍪 &e%player% &7hat aktuell &e&l%cookies% Cookies &8(&7Gesamt-Klicks: &f%clicks% &8• &7Rang: &e#%rank%&8)."
+  top-header: "&8&m------&r &6&l🍪 COOKIE TOP 10 &8&m------"
+  top-entry: "&e#%rank% &f%player% &8» &6&l%cookies% Cookies"
+  top-empty: "&7Es wurden noch keine Cookies gesammelt."
+  admin-updated: "&aCookies von &e%player% &aauf &e%cookies% &agesetzt."
+  reloaded: "&aCookie-Clicker Konfiguration wurde neu geladen."

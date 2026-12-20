@@ -20,7 +20,7 @@ final class ClanModel {
    /** Rechte, die einer Rolle zugewiesen werden können. Der Owner hat immer alle. */
    static final List<String> PERMISSIONS = List.of(
       "roles_view", "roles_edit", "members_view", "invite", "kick", "role_assign", "home_use", "home_set",
-      "chunks", "color", "rename", "tag", "settings");
+      "chunks", "color", "rename", "tag", "settings", "konto_withdraw");
 
    private ClanModel() {
    }
@@ -53,6 +53,8 @@ final class ClanModel {
             return "Clan-Tag ändern";
          case "settings":
             return "Einstellungen (Beitritt)";
+         case "konto_withdraw":
+            return "Clan-Konto auszahlen";
          default:
             return permission;
       }

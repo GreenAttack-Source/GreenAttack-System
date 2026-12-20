@@ -10,6 +10,7 @@ import de.greenattack.system.features.AdminFeature;
 import de.greenattack.system.features.ClanFeature;
 import de.greenattack.system.features.ClaimFeature;
 import de.greenattack.system.features.CodeFeature;
+import de.greenattack.system.features.CookieClickerFeature;
 import de.greenattack.system.features.DiscordSyncFeature;
 import de.greenattack.system.features.ECFeature;
 import de.greenattack.system.features.EconomyFeature;
@@ -23,6 +24,7 @@ import de.greenattack.system.features.ISignFeature;
 import de.greenattack.system.features.ItemDatabaseFeature;
 import de.greenattack.system.features.KristallFeature;
 import de.greenattack.system.features.KitFeature;
+import de.greenattack.system.features.KontoFeature;
 import de.greenattack.system.features.MarketFeature;
 import de.greenattack.system.features.MonitoringFeature;
 import de.greenattack.system.features.MsgFeature;
@@ -84,8 +86,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class GreenAttackSystemPlugin extends JavaPlugin implements Listener {
    private static final int FEATURE_FOLDER_LAYOUT_VERSION = 4;
    private static final Set<String> CURRENT_FEATURE_FOLDERS = Set.of(
-      "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "create-cmds", "db", "discordsync", "duel", "economy", "enderchest",
-      "fly", "gamemode", "geldmeta", "home", "inventory", "isign", "kit", "kristall", "market",
+      "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "cookieclicker", "create-cmds", "db", "discordsync", "duel", "economy", "enderchest",
+      "fly", "gamemode", "geldmeta", "home", "inventory", "isign", "kit", "konto", "kristall", "market",
       "monitoring", "msg", "mysqlplayerbridge", "news", "playtime", "pvp", "rank", "rtp", "sell", "spawn", "teleportsystem", "veinminer"
    );
    private static final String DEFAULT_BYPASS_PERMISSION = "system.playerlimitbreak";
@@ -123,6 +125,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private DuelFeature duelFeature;
    private DiscordSyncFeature discordSyncFeature;
    private GeldMetaFeature geldMetaFeature;
+   private CookieClickerFeature cookieClickerFeature;
+   private KontoFeature kontoFeature;
    private UpdateChecker updateChecker;
    private HelpMenuGui helpMenuGui;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
@@ -344,6 +348,16 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"GeldMetaFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
+      try {
+         this.cookieClickerFeature = new CookieClickerFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"CookieClickerFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.kontoFeature = new KontoFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"KontoFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
       this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
       this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
       this.registerFeatureCommand("db", this.itemDatabaseFeature, this.itemDatabaseFeature);
@@ -384,6 +398,10 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("unlink", this.discordSyncFeature, this.discordSyncFeature);
       this.registerFeatureCommand("galink", this.discordSyncFeature, this.discordSyncFeature);
       this.registerFeatureCommand("geldmeta", this.geldMetaFeature, this.geldMetaFeature);
+      this.registerFeatureCommand("cookieclicker", this.cookieClickerFeature, this.cookieClickerFeature);
+      this.registerFeatureCommand("cookies", this.cookieClickerFeature, this.cookieClickerFeature);
+      this.registerFeatureCommand("cookietop", this.cookieClickerFeature, this.cookieClickerFeature);
+      this.registerFeatureCommand("konto", this.kontoFeature, this.kontoFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
@@ -542,6 +560,14 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
    public GeldMetaFeature getGeldMetaFeature() {
       return this.geldMetaFeature;
+   }
+
+   public CookieClickerFeature getCookieClickerFeature() {
+      return this.cookieClickerFeature;
+   }
+
+   public KontoFeature getKontoFeature() {
+      return this.kontoFeature;
    }
 
    public UpdateChecker getUpdateChecker() {
@@ -730,6 +756,12 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
       if (this.geldMetaFeature != null) {
          this.geldMetaFeature.shutdownFeature();
+      }
+      if (this.cookieClickerFeature != null) {
+         this.cookieClickerFeature.shutdown();
+      }
+      if (this.kontoFeature != null) {
+         this.kontoFeature.shutdown();
       }
       if (this.updateChecker != null) {
          this.updateChecker.shutdown();
@@ -1117,6 +1149,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.duelFeature, List.of("duel", "dueladmin"), List.of("system.duel", "system.duel.watch", "system.duel.admin", "system.duel.admin.setkit", "system.duel.admin.delkit")),
          new FeatureBinding(this.discordSyncFeature, List.of("link", "unlink", "galink"), List.of("system.discordsync.link", "system.discordsync.unlink", "system.discordsync.admin", "greenattacklink.admin")),
          new FeatureBinding(this.geldMetaFeature, List.of("geldmeta"), List.of("system.geldmeta.use", "system.geldmeta.admin")),
+         new FeatureBinding(this.cookieClickerFeature, List.of("cookieclicker", "cookies", "cookietop"), List.of("system.cookieclicker.use", "system.cookieclicker.alerts", "system.cookieclicker.admin")),
+         new FeatureBinding(this.kontoFeature, List.of("konto"), List.of("system.konto.use", "system.konto.admin")),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
       );
@@ -1416,6 +1450,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       count += this.reloadModule(this.duelFeature, () -> this.duelFeature.reloadFeature(), failed);
       count += this.reloadModule(this.discordSyncFeature, () -> this.discordSyncFeature.reloadFeature(), failed);
       count += this.reloadModule(this.geldMetaFeature, () -> this.geldMetaFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.cookieClickerFeature, () -> this.cookieClickerFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.kontoFeature, () -> this.kontoFeature.reloadFeature(), failed);
 
       this.reloadSafely("Feature-Commands", this::syncEnabledFeatures, failed);
       this.reloadSafely("Placeholders", this::syncPlaceholderExpansions, failed);

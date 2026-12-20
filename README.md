@@ -1,6 +1,6 @@
 # GreenAttack-System
 
-**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **33 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
+**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **35 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Konto-Bank-System & Clan-Konto (`/konto`, `/clan konto`)**, **Cookie Clicker am Honigblock (inkl. personalisiertem Hologramm & Anti-AutoClicker)**, **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
 - **Kompatibilität**: **ausschließlich PaperMC** (Minecraft: Java Edition) – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (**Java 21+**, **ohne NMS**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
@@ -14,7 +14,7 @@
 ## Inhaltsverzeichnis
 
 1. [Installation & Grundkonfiguration (`config.yml`)](#installation--grundkonfiguration-configyml)
-2. [Alle 33 Feature-Module im Überblick](#alle-33-feature-module-im-überblick)
+2. [Alle 35 Feature-Module im Überblick](#alle-35-feature-module-im-überblick)
    - [Chunk-Claims & Gebietsschutz](#1-chunk-claims--gebietsschutz-featureschunks)
    - [Persönliches `/pvp`-System & `%pvp%` für TAB](#2-persönliches-pvp-system--pvp-für-tab-featurespvp)
    - [1v1-Duel-System & flache Duel-Arena-Welt](#3-1v1-duel-system--flache-duel-arena-welt-featuresduel)
@@ -35,7 +35,7 @@
 ## Installation & Grundkonfiguration (`config.yml`)
 
 1. Lade die aktuelle `GreenAttack-System-<Version>.jar` aus den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases) herunter und lege sie in den `plugins/`-Ordner deines Paper-Servers (Java 21+ erforderlich).
-2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 33 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
+2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 35 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
 3. Jedes Feature lässt sich in seiner eigenen `config.yml` über `enabled: true` / `enabled: false` einzeln ein- oder ausschalten. Deaktivierte Features schalten automatisch auch ihre Befehle und Berechtigungen ab.
 4. Änderungen an der Haupt- oder Feature-Konfiguration können im laufenden Betrieb über **`/ga reload`** (`/greenattack reload`) neu geladen werden. Das interaktive Befehls-Hilfemenü öffnest du jederzeit mit **`/ga help`** (`/greenattack help`).
 
@@ -54,7 +54,7 @@
 
 ---
 
-## Alle 33 Feature-Module im Überblick
+## Alle 35 Feature-Module im Überblick
 
 ### 1. Chunk-Claims & Gebietsschutz (`features/chunks/`)
 - **Spieler- & Clan-Claims sauber getrennt**: Einzelspieler-Chunks liegen in `features/chunks/chunks.yml`, Clan-Chunks und Clan-Chunk-Settings getrennt in `features/clans/chunks.yml`. Werden Einträge entfernt oder Clans aufgelöst, bereinigt das Plugin betroffene Chunks automatisch in **Overworld, Nether und End**.
@@ -191,6 +191,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/clan` & `@clan <Nachricht>` | `system.clan.use`, `system.clan.create`, `system.clan.color` | Öffnet das Clan-Menü (Mitglieder, Rollen, Homes, Farbe, Chunks, Tresor, Settings-GUI) bzw. sendet Clan-Chat. |
 | `/clan chunk <claim\|unclaim\|list\|tp [Nr\|set]>` | `system.clan.use` (+ Clan-Rollenrecht) | Verwaltet Clan-Chunks und deren Teleport-Punkte (`features/clans/chunks.yml`). |
 | `/clan tresor [Seite]` | `system.clan.use` (+ Clan-Rollenrecht) | Öffnet den gemeinsamen mehrseitigen Clan-Tresor. |
+| `/clan konto` (`/clan bank`) | `system.clan.use` (+ Clan-Rollenrecht `konto_withdraw` zum Auszahlen) | Öffnet das mittig zentrierte **Clan-Konto-GUI** (auch über das neue „Konto“-Icon im `/clan`-Menü erreichbar) mit Einzahlen, Auszahlen & Transaktionsverlauf. |
 | `/clanadmin <disband\|kick\|settag\|setcolor\|tresor\|settings\|chunk\|home\|homes\|delhome>` | `system.clan.admin`, `clan.delete.confirm.bypass` | Vollständige Clan-Administration inkl. Tresor-, Settings-GUI- und Clan-Chunk-Zugriff. |
 
 ### Wirtschaft, Markt, Aktionshaus, Kristalle & Ränge
@@ -198,6 +199,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | Befehl & Aliase | Berechtigung(en) | Funktion |
 | --- | --- | --- |
 | `/balance [Spieler]` (`/bal`) & `/balancetop` (`/baltop`) | `system.eco.balance` | Zeigt Kontostand bzw. die (bei aktiver Bridge MySQL-synchronisierte) Rangliste. |
+| `/konto [clan\|reload]` (`/bank`, `/konten`) | `system.konto.use`, `system.konto.admin` | Öffnet das zentrierte **Bank-GUI**: 1 Hauptkonto (Economy) + bis zu 3 per **Geld oder Kristallen** freischaltbare Unterkonten (Einzahlen, Auszahlen, Umbuchen, Umbenennen, Icon-Wahl, Verlauf) & Direktzugang zum Clan-Konto. |
 | `/pay <Spieler> <Betrag>` & `/payinfo [Anzahl]` | `system.pay`, `system.pay.admin` | Sendet Geld (`1k`, `1m` unterstützt) bzw. zeigt letzte Zahlungen an. |
 | `/eco <give\|take\|set\|reset\|balance> <Spieler> [Betrag]` | `system.eco` | Administrative Guthaben-Verwaltung. |
 | `/sell` | `system.sell` | Öffnet das Item-Verkaufsmenü. |
@@ -231,6 +233,8 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/msg <Spieler> <Text>` (`/tell`, `/w`, `/whisper`), `/r <Text>` (`/reply`), `/msglogs [Seite]` | `system.msg.use`, `system.msg.see` | Private Nachrichten senden, beantworten und Protokolle einsehen. |
 | `/playtime [Spieler]` (`/pt`) | `system.playtime.use`, `system.playtime.admin` | Zeigt die eigene oder fremde (netzwerkweite) Spielzeit. |
 | `/code <Code>` & `/codetop` | `system.code.use`, `system.code.top` | Löst einen Belohnungscode ein oder zeigt die meistgenutzten Codes. |
+| `/cookies [Spieler]` (`/cookie`) & `/cookietop` | `system.cookieclicker.use` | Zeigt deine gesammelten Cookies (Linksklick auf registrierte Honigblöcke mit personalisiertem `TextDisplay`-Hologramm & Anti-AutoClicker) bzw. die Top-10-Rangliste. |
+| `/cookieclicker <set [here]\|remove\|list\|give\|setcookies\|reset\|reload>` (`/cc`) | `system.cookieclicker.admin`, `system.cookieclicker.alerts` | Registriert/entfernt geschützte Cookie-Clicker-Honigblöcke, verwaltet Cookies und konfiguriert den Anti-AutoClicker-Schutz. |
 | `/codecreate`, `/codeconfig`, `/codedelete`, `/codereset` | `system.code.admin` | Erstellt, konfiguriert, löscht oder setzt Belohnungscodes zurück. |
 | `/kit set` | `system.kit.admin` | Speichert das Starterkit für neue Spieler. |
 | `/news` (`/updates`) & `/newsconfig <add\|delete\|clear>` | `system.news.view`, `system.news.config` | Zeigt das Neuigkeiten-Buch bzw. bearbeitet dessen Einträge. |
@@ -270,6 +274,8 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | **Kristalle** | `%kristall_balance_formatted%` | Kristallstand mit Tausendertrennzeichen |
 | **Kristalle** | `%kristall_balance_formatted_k%` | Kompakter Kristallstand (`k`, `m`, `b`, `t`) |
 | **Clans** | `%clan_tag%`, `%clan_tag_plain%`, `%clan_name%`, `%clan_role%`, `%clan_members%` | Farbiger Clan-Tag, unformatierter Tag, Clan-Name, eigene Rolle, Mitgliederzahl |
+| **Konto & Clan-Konto** | `%greenattack_konto_bank%`, `%greenattack_konto_total%`, `%greenattack_konto_slots%`, `%greenattack_clan_konto%` | Summe aller Bank-Unterkonten, Gesamtvermögen, freigeschaltete Konten & Clan-Konto-Stand (jeweils auch mit `_formatted`) |
+| **Cookie Clicker** | `%greenattack_cookies%`, `%greenattack_cookies_formatted%`, `%greenattack_cookies_clicks%`, `%greenattack_cookies_rank%` | Aktuelle Cookies, formatierte Cookies, Gesamt-Klicks & Cookie-Rang |
 
 ---
 
@@ -281,4 +287,4 @@ Voraussetzung ist ein installiertes **JDK 21** (oder neuer). Im Projektverzeichn
 .\gradlew.bat clean test build --no-daemon
 ```
 
-Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.2.jar`.
+Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.3.jar`.

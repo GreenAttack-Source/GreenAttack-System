@@ -1,9 +1,11 @@
 package de.greenattack.system;
 
 import de.greenattack.system.features.AktionshausFeature;
+import de.greenattack.system.features.CookieClickerFeature;
 import de.greenattack.system.features.DiscordSyncFeature;
 import de.greenattack.system.features.FeatureModule;
 import de.greenattack.system.features.GeldMetaFeature;
+import de.greenattack.system.features.KontoFeature;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -955,6 +957,21 @@ public final class HelpMenuGui implements Listener {
                 () -> this.isFeatureEnabled(this.plugin.getDiscordSyncFeature()),
                 perm(DiscordSyncFeature.PERM_UNLINK)));
 
+        list.add(new CommandEntry("konto", "konto", Category.ECONOMY, Material.GOLD_BLOCK,
+                "Öffnet dein Bank-GUI (Konten & Clan-Konto).", "/konto [clan]", List.of("bank", "konten"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getKontoFeature()),
+                perm(KontoFeature.USE_PERMISSION)));
+
+        list.add(new CommandEntry("cookies", "cookies", Category.UTILITY, Material.COOKIE,
+                "Zeigt deine gesammelten Cookies & deinen Rang.", "/cookies [Spieler]", List.of("cookie"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getCookieClickerFeature()),
+                perm(CookieClickerFeature.USE_PERMISSION)));
+
+        list.add(new CommandEntry("cookietop", "cookietop", Category.UTILITY, Material.HONEY_BLOCK,
+                "Zeigt die Top 10 Cookie-Sammler.", "/cookietop", List.of(), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getCookieClickerFeature()),
+                perm(CookieClickerFeature.USE_PERMISSION)));
+
         // ==================== ADMIN & TEAM ====================
         list.add(new CommandEntry("greenattack", "ga", Category.ADMIN, Material.EMERALD_ORE,
                 "Hilfemenü, Reload & Server-Slots.", "/ga <help|reload|slots <Anzahl>>", List.of("greenattack"), false, true,
@@ -1046,6 +1063,11 @@ public final class HelpMenuGui implements Listener {
                 "Verwaltet Discord-Sync (Reload/Sync).", "/galink <reload|sync|status>", List.of(), false, true,
                 () -> this.isFeatureEnabled(this.plugin.getDiscordSyncFeature()),
                 anyPerm(List.of(DiscordSyncFeature.PERM_ADMIN, DiscordSyncFeature.PERM_ADMIN_ALT), List.of())));
+
+        list.add(new CommandEntry("cookieclicker", "cookieclicker", Category.ADMIN, Material.HONEYCOMB,
+                "Verwaltet Cookie-Clicker Honigblöcke & Cookies.", "/cookieclicker <set|remove|list|give|reload>", List.of("cc"), false, true,
+                () -> this.isFeatureEnabled(this.plugin.getCookieClickerFeature()),
+                perm(CookieClickerFeature.ADMIN_PERMISSION)));
 
         return List.copyOf(list);
     }
