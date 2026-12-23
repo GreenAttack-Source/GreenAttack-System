@@ -193,6 +193,42 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       return bank == null ? 0.0 : round2(Math.max(0.0, bank.balance));
    }
 
+   public synchronized double adminSetClanBalance(String clanKey, double rawAmount, String actorName) {
+      if (clanKey == null || clanKey.isBlank() || !Double.isFinite(rawAmount) || rawAmount < 0.0) {
+         return -1.0;
+      }
+      ClanBank bank = this.clanBanks.computeIfAbsent(clanKey.toLowerCase(Locale.ROOT), k -> new ClanBank());
+      double prev = bank.balance;
+      double next = round2(Math.max(0.0, rawAmount));
+      bank.balance = next;
+      String sign = next >= prev ? "&a+" + this.formatMoney(next - prev) : "&c-" + this.formatMoney(prev - next);
+      bank.addHistory(this.historyLine(sign + " &7(Admin-Set: &f" + this.formatMoney(next) + " &7durch &e" + actorName + "&7)"), this.maxClanHistory());
+      this.saveDataNow();
+      return next;
+   }
+
+   public synchronized double adminModifyClanBalance(String clanKey, double rawDelta, String actorName) {
+      if (clanKey == null || clanKey.isBlank() || !Double.isFinite(rawDelta) || rawDelta == 0.0) {
+         return -1.0;
+      }
+      ClanBank bank = this.clanBanks.computeIfAbsent(clanKey.toLowerCase(Locale.ROOT), k -> new ClanBank());
+      double next = round2(Math.max(0.0, bank.balance + rawDelta));
+      double actualDelta = round2(next - bank.balance);
+      bank.balance = next;
+      String sign = actualDelta >= 0.0 ? "&a+" + this.formatMoney(actualDelta) : "&c-" + this.formatMoney(Math.abs(actualDelta));
+      bank.addHistory(this.historyLine(sign + " &7(Admin durch &e" + actorName + "&7)"), this.maxClanHistory());
+      this.saveDataNow();
+      return next;
+   }
+
+   public void openAdminClanHistoryGui(Player admin, String clanKey, String clanLabel) {
+      if (admin == null || clanKey == null || clanKey.isBlank()) {
+         return;
+      }
+      ClanBank bank = this.clanBanks.computeIfAbsent(clanKey.toLowerCase(Locale.ROOT), k -> new ClanBank());
+      this.openHistoryGui(admin, clanLabel == null || clanLabel.isBlank() ? clanKey : clanLabel, bank.history, 0, admin::closeInventory);
+   }
+
    public String formatMoney(double amount) {
       EconomyService eco = this.plugin.getEconomyService();
       if (eco != null) {

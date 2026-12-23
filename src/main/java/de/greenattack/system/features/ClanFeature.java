@@ -4064,7 +4064,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.tell(sender, "messages.no-permission", "&cDazu hast du keine Rechte.");
          return;
       }
-      final String usage = "&7Verwendung: &f/clanadmin <disband <Clan> [confirm] | kick <Spieler> | settag <Clan> <Tag> | setcolor <Clan> <Farbe> | tresor <Clan> [Seite] | settings <Clan> | chunk <Clan> <claim|unclaim|tp|list|title> | home <Clan> [Home] | homes <Clan> | delhome <Clan> <Home>>";
+      final String usage = "&7Verwendung: &f/clanadmin <disband <Clan> [confirm] | kick <Spieler> | settag <Clan> <Tag> | setcolor <Clan> <Farbe> | tresor <Clan> [Seite] | settings <Clan> | chunk <Clan> <claim|unclaim|tp|list|title> | home <Clan> [Home] | homes <Clan> | delhome <Clan> <Home> | konto <Clan> <info|set|give|take|history> | subgroup <Clan> <list|create|delete|rename|setowner|addmember|removemember|role|settings|chunk>>";
       if (args.length == 0) {
          this.tell(sender, "messages.usage-admin", usage);
          return;
@@ -4089,6 +4089,14 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }
       if (sub.equals("home") || sub.equals("homes") || sub.equals("delhome")) {
          this.handleAdminHomes(sender, sub, args);
+         return;
+      }
+      if (sub.equals("konto") || sub.equals("bank")) {
+         this.handleAdminKonto(sender, args);
+         return;
+      }
+      if (sub.equals("subgroup") || sub.equals("subgroups") || sub.equals("sub") || sub.equals("untergruppe") || sub.equals("untergruppen")) {
+         this.handleAdminSubgroup(sender, args);
          return;
       }
       switch (sub) {
@@ -4204,6 +4212,453 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
          }
       });
+   }
+
+   private void handleAdminKonto(CommandSender sender, String[] args) {
+      KontoFeature konto = this.plugin.getKontoFeature();
+      if (konto == null || !konto.isClanKontoEnabled()) {
+         this.tell(sender, "messages.konto-disabled", "&cDas Clan-Konto ist derzeit deaktiviert.");
+         return;
+      }
+      if (args.length < 2) {
+         this.send(sender, "&7Verwendung: &f/clanadmin konto <Clan> <info|set <Betrag>|give <Betrag>|take <Betrag>|history>");
+         return;
+      }
+      ClanData clan = this.findClanByName(this.snapshot, args[1]);
+      if (clan == null) {
+         this.tell(sender, "messages.unknown-clan", "&cDen Clan &e%clan% &cgibt es nicht.", "clan", args[1]);
+         return;
+      }
+      String tag = this.formatTag(clan);
+      String action = args.length >= 3 ? args[2].toLowerCase(Locale.ROOT) : "info";
+      switch (action) {
+         case "info" -> {
+            double bal = konto.getClanBalance(clan.key);
+            this.send(sender, "&6&lClan-Konto &r" + tag + " &8(&e" + clan.name + "&8)&6: &e&l" + konto.formatMoney(bal));
+         }
+         case "history", "verlauf" -> {
+            Player player = this.requirePlayer(sender);
+            if (player != null) {
+               konto.openAdminClanHistoryGui(player, clan.key, tag + " &8(&e" + clan.name + "&8)");
+            }
+         }
+         case "set", "give", "add", "take", "remove" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/clanadmin konto " + clan.name + " " + action + " <Betrag>");
+               return;
+            }
+            double amt;
+            try {
+               amt = CompactAmountParser.parse(args[3]).doubleValue();
+            } catch (Exception ex) {
+               this.send(sender, "&cBitte gib einen gültigen Betrag an (z. B. 500, 10k, 1.5m).");
+               return;
+            }
+            if (!Double.isFinite(amt) || amt < 0.0 || (!action.equals("set") && amt <= 0.0)) {
+               this.send(sender, "&cBitte gib einen gültigen Betrag an.");
+               return;
+            }
+            double updated;
+            if (action.equals("set")) {
+               updated = konto.adminSetClanBalance(clan.key, amt, sender.getName());
+            } else if (action.equals("give") || action.equals("add")) {
+               updated = konto.adminModifyClanBalance(clan.key, amt, sender.getName());
+            } else {
+               updated = konto.adminModifyClanBalance(clan.key, -amt, sender.getName());
+            }
+            if (updated < 0.0) {
+               this.send(sender, "&cClan-Konto konnte nicht aktualisiert werden.");
+               return;
+            }
+            this.send(sender, "&aClan-Konto von &r" + tag + " &8(&e" + clan.name + "&8) &aaktualisiert. Neuer Stand: &e&l" + konto.formatMoney(updated));
+         }
+         default -> this.send(sender, "&7Verwendung: &f/clanadmin konto <Clan> <info|set <Betrag>|give <Betrag>|take <Betrag>|history>");
+      }
+   }
+
+   private void handleAdminSubgroup(CommandSender sender, String[] args) {
+      if (this.subgroupManager == null) {
+         this.send(sender, "&cDas Clan-Untergruppen-System ist nicht geladen.");
+         return;
+      }
+      final String usage = "&7Verwendung: &f/clanadmin subgroup <Clan> <list|create <Name> <Besitzer>|delete <Sub>|rename <Sub> <Neu>|setowner <Sub> <Spieler>|addmember <Sub> <Spieler>|removemember <Sub> <Spieler>|role <Sub> <list|create|delete|assign>|settings <Sub> [pvp|explosion] [true|false]|chunk <Sub> <claim|unclaim|clear>>";
+      if (args.length < 2) {
+         this.send(sender, usage);
+         return;
+      }
+      Snapshot current = this.snapshot;
+      ClanData clan = this.findClanByName(current, args[1]);
+      if (clan == null) {
+         this.tell(sender, "messages.unknown-clan", "&cDen Clan &e%clan% &cgibt es nicht.", "clan", args[1]);
+         return;
+      }
+      String tag = this.formatTag(clan);
+      String action = args.length >= 3 ? args[2].toLowerCase(Locale.ROOT) : "list";
+      switch (action) {
+         case "list" -> {
+            List<ClanSubgroupManager.SubgroupData> subs = this.subgroupManager.listSubgroups(clan.key);
+            if (subs.isEmpty()) {
+               this.send(sender, "&7Clan &r" + tag + " &8(&e" + clan.name + "&8) &7hat noch keine Untergruppen.");
+               return;
+            }
+            this.send(sender, "&b&lUntergruppen von &r" + tag + " &8(&e" + clan.name + "&8, &f" + subs.size() + "&8):");
+            for (ClanSubgroupManager.SubgroupData s : subs) {
+               String ownerName = this.getClanSubgroupOwnerName(clan.key, s.key);
+               int chunks = this.countSubgroupChunks(clan.key, s.key);
+               boolean pvp = this.isEffectiveSubgroupSettingEnabled(clan.key, s.key, "pvp_member");
+               boolean expl = this.isEffectiveSubgroupSettingEnabled(clan.key, s.key, "explosion");
+               sender.sendMessage(color(" &8▪ &b" + s.name + " &8│ &7Besitzer: &6★ " + ownerName
+                  + " &8│ &7Mitglieder: &f" + s.members.size() + " &8│ &7Rollen: &f" + s.roles.size()
+                  + " &8│ &7Chunks: &f" + chunks + " &8│ &7PvP: " + (pvp ? "&aAN" : "&cAUS") + " &7Expl: " + (expl ? "&aAN" : "&cAUS")));
+            }
+         }
+         case "create" -> {
+            if (args.length < 5) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " create <Name> <Besitzer>");
+               return;
+            }
+            String validName = this.subgroupManager.validateName(args[3]);
+            if (validName == null) {
+               this.tellSub(sender, "invalid-name", "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein.",
+                  "min", Integer.toString(this.subgroupManager.minNameLength()),
+                  "max", Integer.toString(this.subgroupManager.maxNameLength()));
+               return;
+            }
+            MemberData targetOwner = this.findMemberInClan(current, clan.key, args[4]);
+            if (targetOwner == null) {
+               this.send(sender, "&cSpieler &e" + args[4] + " &cist kein Mitglied von &r" + tag + "&c.");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData created = this.subgroupManager.createSubgroup(clan.key, validName, targetOwner.uuid);
+            if (created == null) {
+               this.tellSub(sender, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.", "name", validName);
+               return;
+            }
+            this.send(sender, "&aUntergruppe &b" + created.name + " &afür &r" + tag + " &aerstellt (Besitzer: &f" + targetOwner.name + "&a).");
+         }
+         case "delete", "remove" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " delete <Untergruppe>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData deleted = this.subgroupManager.deleteSubgroup(clan.key, args[3]);
+            if (deleted == null) {
+               this.send(sender, "&cUntergruppe &e" + args[3] + " &cwurde in &r" + tag + " &cnicht gefunden.");
+               return;
+            }
+            ClaimFeature claimFeature = this.plugin.getClaimFeature();
+            if (claimFeature != null) {
+               claimFeature.removeSubgroupChunks(clan.key, deleted.key);
+            }
+            this.send(sender, "&cUntergruppe &b" + deleted.name + " &cin &r" + tag + " &cwurde administrativ gelöscht (alle Chunks freigegeben).");
+         }
+         case "rename" -> {
+            if (args.length < 5) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " rename <Untergruppe> <NeuerName>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(clan.key, args[3]);
+            if (existing == null) {
+               this.send(sender, "&cUntergruppe &e" + args[3] + " &cwurde in &r" + tag + " &cnicht gefunden.");
+               return;
+            }
+            String validName = this.subgroupManager.validateName(args[4]);
+            if (validName == null) {
+               this.tellSub(sender, "invalid-name", "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein.",
+                  "min", Integer.toString(this.subgroupManager.minNameLength()),
+                  "max", Integer.toString(this.subgroupManager.maxNameLength()));
+               return;
+            }
+            ClanSubgroupManager.RenameOutcome outcome = this.subgroupManager.renameSubgroup(clan.key, existing.key, validName);
+            if (!outcome.success()) {
+               this.send(sender, "&cUntergruppe konnte nicht umbenannt werden (" + outcome.reason() + ").");
+               return;
+            }
+            ClaimFeature claimFeature = this.plugin.getClaimFeature();
+            if (claimFeature != null) {
+               claimFeature.renameSubgroupChunks(clan.key, existing.key, outcome.updated().key, outcome.updated().name);
+            }
+            this.send(sender, "&aUntergruppe in &r" + tag + " &awurde in &b" + outcome.updated().name + " &aumbenannt.");
+         }
+         case "setowner" -> {
+            if (args.length < 5) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " setowner <Untergruppe> <Spieler>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData subData = this.subgroupManager.getSubgroup(clan.key, args[3]);
+            if (subData == null) {
+               this.send(sender, "&cUntergruppe &e" + args[3] + " &cnicht gefunden.");
+               return;
+            }
+            MemberData target = this.findMemberInClan(current, clan.key, args[4]);
+            if (target == null) {
+               this.send(sender, "&cSpieler &e" + args[4] + " &cist kein Mitglied von &r" + tag + "&c.");
+               return;
+            }
+            this.subgroupManager.setOwner(clan.key, subData.key, target.uuid);
+            this.send(sender, "&aBesitzer von &b" + subData.name + " &7(&r" + tag + "&7) &aist jetzt &f" + target.name + "&a.");
+         }
+         case "addmember" -> {
+            if (args.length < 5) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " addmember <Untergruppe> <Spieler>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData subData = this.subgroupManager.getSubgroup(clan.key, args[3]);
+            if (subData == null) {
+               this.send(sender, "&cUntergruppe &e" + args[3] + " &cnicht gefunden.");
+               return;
+            }
+            MemberData target = this.findMemberInClan(current, clan.key, args[4]);
+            if (target == null) {
+               this.send(sender, "&cSpieler &e" + args[4] + " &cist kein Mitglied von &r" + tag + "&c.");
+               return;
+            }
+            if (!this.subgroupManager.addMember(clan.key, subData.key, target.uuid)) {
+               this.send(sender, "&e" + target.name + " &cist bereits Mitglied oder Besitzer von &b" + subData.name + "&c.");
+               return;
+            }
+            this.send(sender, "&a&f" + target.name + " &awurde zu &b" + subData.name + " &7(&r" + tag + "&7) &ahinzugefügt.");
+         }
+         case "removemember" -> {
+            if (args.length < 5) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " removemember <Untergruppe> <Spieler>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData subData = this.subgroupManager.getSubgroup(clan.key, args[3]);
+            if (subData == null) {
+               this.send(sender, "&cUntergruppe &e" + args[3] + " &cnicht gefunden.");
+               return;
+            }
+            MemberData target = this.findMemberInClan(current, clan.key, args[4]);
+            if (target == null || !this.subgroupManager.removeMember(clan.key, subData.key, target.uuid)) {
+               this.send(sender, "&cSpieler &e" + args[4] + " &cist kein Mitglied von &b" + subData.name + "&c.");
+               return;
+            }
+            this.send(sender, "&c&f" + target.name + " &cwurde aus &b" + subData.name + " &7(&r" + tag + "&7) &centfernt.");
+         }
+         case "role", "roles" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " role <Untergruppe> <list|create <Name> <Gewicht>|delete <Rolle>|assign <Spieler> <Rolle>>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData subData = this.subgroupManager.getSubgroup(clan.key, args[3]);
+            if (subData == null) {
+               this.send(sender, "&cUntergruppe &e" + args[3] + " &cnicht gefunden.");
+               return;
+            }
+            subData.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
+            String rAct = args.length >= 5 ? args[4].toLowerCase(Locale.ROOT) : "list";
+            switch (rAct) {
+               case "list" -> {
+                  this.send(sender, "&d&lRollen in &b" + subData.name + " &7(&r" + tag + "&7):");
+                  for (ClanSubgroupManager.SubgroupRole r : subData.sortedRoles()) {
+                     String perms = r.key.equals(ClanSubgroupManager.ROLE_OWNER) ? "alle" : (r.permissions.isEmpty() ? "keine" : String.join(", ", r.permissions));
+                     sender.sendMessage(color(" &8▪ &e" + r.name + " &8(Gewicht: &f" + r.weight + "&8) &7Rechte: &f" + perms));
+                  }
+               }
+               case "create" -> {
+                  if (args.length < 7 || !args[6].matches("[0-9]{1,4}")) {
+                     this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " role " + subData.name + " create <Name> <Gewicht 2-999>");
+                     return;
+                  }
+                  String rName = ClanSubgroupManager.validateRoleName(args[5]);
+                  int weight = Integer.parseInt(args[6]);
+                  if (rName == null || weight <= ClanSubgroupManager.MEMBER_WEIGHT || weight >= ClanSubgroupManager.OWNER_WEIGHT) {
+                     this.send(sender, "&cUngültiger Rollenname oder Gewicht (2-999).");
+                     return;
+                  }
+                  ClanSubgroupManager.SubgroupRole created = this.subgroupManager.createRole(clan.key, subData.key, rName, weight);
+                  if (created == null) {
+                     this.send(sender, "&cRolle &e" + rName + " &cexistiert bereits.");
+                  } else {
+                     this.send(sender, "&aUntergruppen-Rolle &e" + created.name + " &a(Gewicht &f" + created.weight + "&a) in &b" + subData.name + " &aerstellt.");
+                  }
+               }
+               case "delete" -> {
+                  if (args.length < 6) {
+                     this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " role " + subData.name + " delete <Rolle>");
+                     return;
+                  }
+                  if (!this.subgroupManager.deleteRole(clan.key, subData.key, args[5])) {
+                     this.send(sender, "&cRolle &e" + args[5] + " &ckonnte nicht gelöscht werden (unbekannt oder Systemrolle).");
+                  } else {
+                     this.send(sender, "&cUntergruppen-Rolle &e" + args[5] + " &cin &b" + subData.name + " &cgelöscht.");
+                  }
+               }
+               case "assign", "set" -> {
+                  if (args.length < 7) {
+                     this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " role " + subData.name + " assign <Spieler> <Rolle>");
+                     return;
+                  }
+                  MemberData target = this.findMemberInClan(current, clan.key, args[5]);
+                  if (target == null || !this.subgroupManager.assignRole(clan.key, subData.key, target.uuid, args[6])) {
+                     this.send(sender, "&cRolle konnte nicht zugewiesen werden (Spieler muss Mitglied der Untergruppe und Rolle gültig sein).");
+                  } else {
+                     this.send(sender, "&a&f" + target.name + " &ahat jetzt die Rolle &e" + args[6] + " &ain &b" + subData.name + "&a.");
+                  }
+               }
+               default -> this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " role " + subData.name + " <list|create|delete|assign>");
+            }
+         }
+         case "settings", "setting" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " settings <Untergruppe> [pvp|explosion] [true|false]");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData subData = this.subgroupManager.getSubgroup(clan.key, args[3]);
+            if (subData == null) {
+               this.send(sender, "&cUntergruppe &e" + args[3] + " &cnicht gefunden.");
+               return;
+            }
+            if (args.length == 4) {
+               boolean mainPvp = this.isClanChunkSettingEnabled(clan.key, "pvp_member");
+               boolean mainExpl = this.isClanChunkSettingEnabled(clan.key, "explosion");
+               this.send(sender, "&6&lSettings für &b" + subData.name + " &7(&r" + tag + "&7): "
+                  + "&7PvP: " + (ClanSubgroupManager.effectiveSetting(mainPvp, subData.pvpMember) ? "&aAN" : "&cAUS")
+                  + " &8(Haupt: " + (mainPvp ? "AN" : "AUS") + ", Sub: " + (subData.pvpMember ? "AN" : "AUS") + ") &8│ "
+                  + "&7Explosion: " + (ClanSubgroupManager.effectiveSetting(mainExpl, subData.explosion) ? "&aAN" : "&cAUS")
+                  + " &8(Haupt: " + (mainExpl ? "AN" : "AUS") + ", Sub: " + (subData.explosion ? "AN" : "AUS") + ")");
+               return;
+            }
+            String sKey = switch (args[4].toLowerCase(Locale.ROOT)) {
+               case "pvp", "pvp_member", "pvpmember" -> "pvp_member";
+               case "explosion", "explosions", "tnt" -> "explosion";
+               default -> "";
+            };
+            if (sKey.isEmpty()) {
+               this.send(sender, "&cUnbekanntes Setting. Nutze &fpvp &coder &fexplosion&c.");
+               return;
+            }
+            boolean next;
+            if (args.length >= 6) {
+               String val = args[5].toLowerCase(Locale.ROOT);
+               boolean desired = val.equals("true") || val.equals("an") || val.equals("on") || val.equals("1");
+               boolean cur = this.subgroupManager.isSubgroupSettingEnabled(clan.key, subData.key, sKey);
+               next = (cur == desired) ? cur : this.subgroupManager.toggleSubgroupSetting(clan.key, subData.key, sKey);
+            } else {
+               next = this.subgroupManager.toggleSubgroupSetting(clan.key, subData.key, sKey);
+            }
+            boolean mainOn = this.isClanChunkSettingEnabled(clan.key, sKey);
+            this.send(sender, "&aUntergruppen-Setting &e" + sKey + " &afür &b" + subData.name + " &aauf " + (next ? "&aAN" : "&cAUS")
+               + " &agesetzt. &8(Effektiv: " + (ClanSubgroupManager.effectiveSetting(mainOn, next) ? "&aAN" : "&cAUS") + "&8)");
+         }
+         case "chunk", "chunks" -> {
+            if (args.length < 5) {
+               this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " chunk <Untergruppe> <claim|unclaim|clear>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData subData = this.subgroupManager.getSubgroup(clan.key, args[3]);
+            if (subData == null) {
+               this.send(sender, "&cUntergruppe &e" + args[3] + " &cnicht gefunden.");
+               return;
+            }
+            ClaimFeature claimFeature = this.plugin.getClaimFeature();
+            if (claimFeature == null || !claimFeature.isEnabled()) {
+               this.send(sender, "&cDas Claim-Feature ist nicht verfügbar.");
+               return;
+            }
+            String cAct = args[4].toLowerCase(Locale.ROOT);
+            switch (cAct) {
+               case "claim" -> {
+                  Player player = this.requirePlayer(sender);
+                  if (player != null) {
+                     this.send(player, claimFeature.claimSubgroupChunk(player, clan.key, clan.name, subData.key, subData.name, 0));
+                  }
+               }
+               case "unclaim" -> {
+                  Player player = this.requirePlayer(sender);
+                  if (player != null) {
+                     this.send(player, claimFeature.unclaimSubgroupChunk(player, clan.key, subData.key, subData.name));
+                  }
+               }
+               case "clear" -> {
+                  claimFeature.removeSubgroupChunks(clan.key, subData.key);
+                  this.send(sender, "&cAlle Untergruppen-Chunks von &b" + subData.name + " &7(&r" + tag + "&7) &cwurden freigegeben.");
+               }
+               default -> this.send(sender, "&7Verwendung: &f/clanadmin subgroup " + clan.name + " chunk " + subData.name + " <claim|unclaim|clear>");
+            }
+         }
+         default -> this.send(sender, usage);
+      }
+   }
+
+   private MemberData findMemberInClan(Snapshot current, String clanKey, String name) {
+      if (current == null || clanKey == null || name == null) {
+         return null;
+      }
+      for (MemberData m : current.membersOf(clanKey)) {
+         if (m.name != null && m.name.equalsIgnoreCase(name)) {
+            return m;
+         }
+      }
+      return null;
+   }
+
+   static List<String> completeAdminSubgroupArgs(String[] args, List<String> subgroupNames, List<String> clanMemberNames, List<String> roleNames) {
+      if (args == null || args.length < 3) {
+         return List.of();
+      }
+      if (args.length == 3) {
+         return List.of("list", "create", "delete", "rename", "setowner", "addmember", "removemember", "role", "settings", "chunk");
+      }
+      String act = args[2].toLowerCase(Locale.ROOT);
+      if (args.length == 4) {
+         if (act.equals("delete") || act.equals("remove") || act.equals("rename") || act.equals("setowner")
+            || act.equals("addmember") || act.equals("removemember") || act.equals("role") || act.equals("roles")
+            || act.equals("settings") || act.equals("setting") || act.equals("chunk") || act.equals("chunks")) {
+            return subgroupNames == null ? List.of() : subgroupNames;
+         }
+         return List.of();
+      }
+      if (args.length == 5) {
+         return switch (act) {
+            case "create", "setowner", "addmember", "removemember" -> clanMemberNames == null ? List.of() : clanMemberNames;
+            case "role", "roles" -> List.of("list", "create", "delete", "assign");
+            case "settings", "setting" -> List.of("pvp", "explosion");
+            case "chunk", "chunks" -> List.of("claim", "unclaim", "clear");
+            default -> List.of();
+         };
+      }
+      if (args.length == 6) {
+         if (act.equals("settings") || act.equals("setting")) {
+            return List.of("true", "false");
+         }
+         if (act.equals("role") || act.equals("roles")) {
+            String rAct = args[4].toLowerCase(Locale.ROOT);
+            if (rAct.equals("delete")) {
+               return roleNames == null ? List.of() : roleNames;
+            }
+            if (rAct.equals("assign") || rAct.equals("set")) {
+               return clanMemberNames == null ? List.of() : clanMemberNames;
+            }
+         }
+      }
+      if (args.length == 7 && (act.equals("role") || act.equals("roles"))) {
+         String rAct = args[4].toLowerCase(Locale.ROOT);
+         if (rAct.equals("assign") || rAct.equals("set")) {
+            return roleNames == null ? List.of() : roleNames;
+         }
+         if (rAct.equals("create")) {
+            return List.of("10", "25", "50", "100");
+         }
+      }
+      return List.of();
+   }
+
+   static List<String> completeAdminKontoArgs(String[] args) {
+      if (args == null) {
+         return List.of();
+      }
+      if (args.length == 3) {
+         return List.of("info", "set", "give", "take", "history");
+      }
+      if (args.length == 4) {
+         String act = args[2].toLowerCase(Locale.ROOT);
+         if (act.equals("set") || act.equals("give") || act.equals("add") || act.equals("take") || act.equals("remove")) {
+            return List.of("100", "1000", "10000", "1k", "10k", "100k");
+         }
+      }
+      return List.of();
    }
 
    private void handleAdminDisband(CommandSender sender, String[] args) {
@@ -4709,7 +5164,36 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             return List.of();
          }
          if (args.length == 1) {
-            options.addAll(Arrays.asList("disband", "kick", "settag", "setcolor", "tresor", "settings", "chunk", "home", "homes", "delhome"));
+            options.addAll(Arrays.asList("disband", "kick", "settag", "setcolor", "tresor", "settings", "chunk", "home", "homes", "delhome", "konto", "subgroup"));
+         } else if (args.length >= 3 && (args[0].equalsIgnoreCase("konto") || args[0].equalsIgnoreCase("bank"))) {
+            options.addAll(completeAdminKontoArgs(args));
+         } else if (args.length >= 3 && (args[0].equalsIgnoreCase("subgroup") || args[0].equalsIgnoreCase("subgroups")
+            || args[0].equalsIgnoreCase("sub") || args[0].equalsIgnoreCase("untergruppe") || args[0].equalsIgnoreCase("untergruppen"))) {
+            ClanData subClan = this.findClanByName(current, args[1]);
+            List<String> subNames = new ArrayList<>();
+            List<String> memNames = new ArrayList<>();
+            List<String> roleNames = new ArrayList<>();
+            if (subClan != null) {
+               if (this.subgroupManager != null) {
+                  for (ClanSubgroupManager.SubgroupData sd : this.subgroupManager.listSubgroups(subClan.key)) {
+                     subNames.add(sd.name);
+                  }
+                  if (args.length >= 4) {
+                     ClanSubgroupManager.SubgroupData selected = this.subgroupManager.getSubgroup(subClan.key, args[3]);
+                     if (selected != null) {
+                        for (ClanSubgroupManager.SubgroupRole r : selected.sortedRoles()) {
+                           if (!ClanSubgroupManager.ROLE_OWNER.equals(r.key)) {
+                              roleNames.add(r.name);
+                           }
+                        }
+                     }
+                  }
+               }
+               for (MemberData m : current.membersOf(subClan.key)) {
+                  memNames.add(m.name);
+               }
+            }
+            options.addAll(completeAdminSubgroupArgs(args, subNames, memNames, roleNames));
          } else if (args.length == 2 && args[0].equalsIgnoreCase("kick")) {
             for (MemberData member : current.members.values()) {
                options.add(member.name);

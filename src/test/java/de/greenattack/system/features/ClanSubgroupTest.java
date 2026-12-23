@@ -126,4 +126,31 @@ class ClanSubgroupTest {
       // Clan-Verwalter mit 'subgroups'-Recht darf immer
       assertTrue(ClanSubgroupManager.hasSubgroupPermission(outsider, true, false, true, sub, "chunks"));
    }
+
+   @Test
+   void clanAdminKontoAndSubgroupTabCompletionCoversAllNewActions() {
+      var kontoActions = ClanFeature.completeAdminKontoArgs(new String[]{"konto", "TeamWater", ""});
+      assertTrue(kontoActions.contains("info"));
+      assertTrue(kontoActions.contains("set"));
+      assertTrue(kontoActions.contains("give"));
+      assertTrue(kontoActions.contains("take"));
+      assertTrue(kontoActions.contains("history"));
+
+      var kontoAmounts = ClanFeature.completeAdminKontoArgs(new String[]{"konto", "TeamWater", "set", ""});
+      assertTrue(kontoAmounts.contains("1k"));
+
+      var subActions = ClanFeature.completeAdminSubgroupArgs(new String[]{"subgroup", "TeamWater", ""}, java.util.List.of("Bauteam"), java.util.List.of("Tobia"), java.util.List.of("Bauleiter"));
+      assertTrue(subActions.contains("list"));
+      assertTrue(subActions.contains("create"));
+      assertTrue(subActions.contains("delete"));
+      assertTrue(subActions.contains("role"));
+      assertTrue(subActions.contains("settings"));
+      assertTrue(subActions.contains("chunk"));
+
+      var subSettings = ClanFeature.completeAdminSubgroupArgs(new String[]{"subgroup", "TeamWater", "settings", "Bauteam", ""}, java.util.List.of("Bauteam"), java.util.List.of("Tobia"), java.util.List.of());
+      assertEquals(java.util.List.of("pvp", "explosion"), subSettings);
+
+      var subRoles = ClanFeature.completeAdminSubgroupArgs(new String[]{"subgroup", "TeamWater", "role", "Bauteam", "assign", "Tobia", ""}, java.util.List.of("Bauteam"), java.util.List.of("Tobia"), java.util.List.of("Bauleiter"));
+      assertEquals(java.util.List.of("Bauleiter"), subRoles);
+   }
 }
