@@ -28,7 +28,7 @@
    - [Discord-Account-Sync (`LuckPerms → Discord`)](#11-discord-account-sync-luckperms--discord-featuresdiscordsync)
 3. [Vollständige Befehls- & Berechtigungsübersicht](#vollständige-befehls--berechtigungsübersicht)
 4. [Platzhalter (TAB & PlaceholderAPI)](#platzhalter-tab--placeholderapi)
-5. [Selbst bauen & entwickeln](#selbst-bauen--entwickeln)
+5. [Lizenz & Nutzungsrechte](#lizenz--nutzungsrechte)
 
 ---
 
@@ -287,12 +287,9 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 
 ---
 
-## Selbst bauen & entwickeln
+## Lizenz & Nutzungsrechte
 
-Voraussetzung ist ein installiertes **JDK 21** (oder neuer). Im Projektverzeichnis baut folgender Befehl die Plugin-JAR sowie das Source-Archiv und führt alle JUnit-5-Tests aus:
+Dieses Projekt steht unter **`All rights reserved`** (siehe [LICENSE](LICENSE)).
 
-```powershell
-.\gradlew.bat clean test build --no-daemon
-```
-
-Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.6.jar`.
+- Die Nutzung der offiziell veröffentlichten `.jar`-Datei aus den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases) ist im Rahmen der Lizenzvorgaben vorgesehen.
+- **Ausdrücklich nicht gestattet** ohne vorherige schriftliche Genehmigung sind das Weiterbauen, Modifizieren, Dekompilieren, Veröffentlichen von Ableitungen oder Weiterverbreiten des Quellcodes sowie eigener Builds.
