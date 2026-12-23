@@ -1048,6 +1048,55 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       return clan == null ? "" : this.formatTag(clan);
    }
 
+   public String getClanDisplayName(String clanKey) {
+      if (clanKey == null || clanKey.isEmpty()) {
+         return "";
+      }
+      ClanData clan = this.snapshot.clans.get(clanKey);
+      return clan == null ? "" : clan.name;
+   }
+
+   public String getClanSubgroupOwnerName(String clanKey, String subgroupKey) {
+      if (this.subgroupManager == null || clanKey == null || subgroupKey == null) {
+         return "Keiner";
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || sub.ownerId == null) {
+         return "Keiner";
+      }
+      MemberData member = this.snapshot.members.get(sub.ownerId);
+      if (member != null && member.name != null && !member.name.isBlank()) {
+         return member.name;
+      }
+      org.bukkit.OfflinePlayer offline = Bukkit.getOfflinePlayer(sub.ownerId);
+      return offline.getName() != null ? offline.getName() : sub.ownerId.toString().substring(0, 8);
+   }
+
+   public List<String> getClanSubgroupMemberNames(String clanKey, String subgroupKey) {
+      if (this.subgroupManager == null || clanKey == null || subgroupKey == null) {
+         return List.of();
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || sub.members.isEmpty()) {
+         return List.of();
+      }
+      List<String> names = new ArrayList<>();
+      for (UUID mId : sub.members) {
+         if (mId.equals(sub.ownerId)) {
+            continue;
+         }
+         MemberData member = this.snapshot.members.get(mId);
+         if (member != null && member.name != null && !member.name.isBlank()) {
+            names.add(member.name);
+         } else {
+            org.bukkit.OfflinePlayer offline = Bukkit.getOfflinePlayer(mId);
+            names.add(offline.getName() != null ? offline.getName() : mId.toString().substring(0, 8));
+         }
+      }
+      names.sort(String.CASE_INSENSITIVE_ORDER);
+      return names;
+   }
+
    public List<String> getClanMemberNames(String clanKey) {
       if (clanKey == null || clanKey.isEmpty()) {
          return List.of();

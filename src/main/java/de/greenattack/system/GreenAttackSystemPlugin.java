@@ -694,6 +694,18 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       return this.clanFeature == null ? List.of() : this.clanFeature.getClanMemberNames(clanKey);
    }
 
+   public String getClanDisplayName(String clanKey) {
+      return this.clanFeature == null ? "" : this.clanFeature.getClanDisplayName(clanKey);
+   }
+
+   public String getClanSubgroupOwnerName(String clanKey, String subgroupKey) {
+      return this.clanFeature == null ? "Keiner" : this.clanFeature.getClanSubgroupOwnerName(clanKey, subgroupKey);
+   }
+
+   public List<String> getClanSubgroupMemberNames(String clanKey, String subgroupKey) {
+      return this.clanFeature == null ? List.of() : this.clanFeature.getClanSubgroupMemberNames(clanKey, subgroupKey);
+   }
+
    private void ensureGlobalPrefix() {
       String current = this.getConfig().getString("messages.prefix");
       if (current == null

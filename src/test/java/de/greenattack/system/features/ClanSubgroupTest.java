@@ -53,4 +53,21 @@ class ClanSubgroupTest {
       assertTrue(ClanSubgroupManager.canBuildInSubgroup(clanAdmin, true, sub));
       assertFalse(ClanSubgroupManager.canBuildInSubgroup(otherClanMember, false, sub));
    }
+
+   @Test
+   void subgroupChunkActionbarAndInfoFormattingIncludeClanAndSubgroupDetails() {
+      assertEquals("[WATER] &8» &bBauteam", ClaimFeature.formatSubgroupOwnerLabel("[WATER]", "Bauteam"));
+      assertEquals("[WATER]", ClaimFeature.formatSubgroupOwnerLabel("[WATER]", ""));
+
+      var lines = ClaimFeature.formatSubgroupInfoLines("[WATER]", "TeamWater", "Bauteam", "AQUVEX_THUNDER", java.util.List.of("Cediber", "Alex"));
+      assertEquals(3, lines.size());
+      assertTrue(lines.get(1).contains("[WATER]"));
+      assertTrue(lines.get(1).contains("TeamWater"));
+      assertTrue(lines.get(1).contains("Bauteam"));
+      assertTrue(lines.get(2).contains("AQUVEX_THUNDER"));
+      assertTrue(lines.get(2).contains("Cediber, Alex"));
+
+      var emptyMemberLines = ClaimFeature.formatSubgroupInfoLines("[WATER]", "TeamWater", "Bauteam", "AQUVEX_THUNDER", java.util.List.of());
+      assertTrue(emptyMemberLines.get(2).contains("keine weiteren"));
+   }
 }
