@@ -628,9 +628,9 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
       player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.85f, 1.3f);
       this.send(player, this.formattedText("messages.clan-deposited",
-         "&aDu hast &e%amount% &ain das Clan-Konto von &e%clan% &aeingezahlt. &7Stand: &e%balance%",
+         "&aDu hast &e%amount% &ain das Clan-Konto von &r%clan% &aeingezahlt. &7Stand: &e%balance%",
          "%amount%", this.formatMoney(amount),
-         "%clan%", ctx.clanName,
+         "%clan%", ctx.clanTag,
          "%balance%", this.formatMoney(bank.balance)));
       return true;
    }
@@ -682,9 +682,9 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
       player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.85f, 0.95f);
       this.send(player, this.formattedText("messages.clan-withdrawn",
-         "&aDu hast &e%amount% &aaus dem Clan-Konto von &e%clan% &aausgezahlt. &7Stand: &e%balance%",
+         "&aDu hast &e%amount% &aaus dem Clan-Konto von &r%clan% &aausgezahlt. &7Stand: &e%balance%",
          "%amount%", this.formatMoney(amount),
-         "%clan%", ctx.clanName,
+         "%clan%", ctx.clanTag,
          "%balance%", this.formatMoney(bank.balance)));
       return true;
    }
@@ -803,7 +803,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       ClanContext clanCtx = this.resolveClanContext(player);
       if (this.isClanKontoEnabled()) {
          if (clanCtx != null) {
-            this.put(holder, 38, this.makeItem(Material.GOLDEN_HELMET, "&6&lClan-Konto &8(" + clanCtx.clanName + ")", List.of(
+            this.put(holder, 38, this.makeItem(Material.GOLDEN_HELMET, "&6&lClan-Konto &r" + clanCtx.clanTag, List.of(
                "&7Clan-Guthaben: &e&l" + this.formatMoney(this.getClanBalance(clanCtx.clanKey)),
                "&7Gemeinsame Kasse deines Clans.",
                "",
@@ -1223,10 +1223,10 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       EconomyService eco = this.plugin.getEconomyService();
       double mainBal = eco == null ? 0.0 : eco.balance(player);
       ClanBank bank = this.clanBanks.computeIfAbsent(ctx.clanKey, k -> new ClanBank());
-      MenuHolder holder = this.createFramedMenu(45, "&8&l🏰 &6&lCLAN-KONTO: &e" + ctx.clanName);
+      MenuHolder holder = this.createFramedMenu(45, "&8&l🏰 &6&lCLAN-KONTO: &r" + ctx.clanTag);
 
       // Top Center (Slot 4): Clan Account Overview
-      this.put(holder, 4, this.makeItem(Material.GOLD_BLOCK, "&6&lClan-Konto &8(" + ctx.clanName + ")", List.of(
+      this.put(holder, 4, this.makeItem(Material.GOLD_BLOCK, "&6&lClan-Konto &r" + ctx.clanTag, List.of(
          "&8&m----------------------------",
          "&7Clan-Guthaben: &e&l" + this.formatMoney(bank.balance),
          "&7Dein Hauptkonto: &f" + this.formatMoney(mainBal),
@@ -1252,7 +1252,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          "&a▸ Klick zum Öffnen des Verlaufs-GUI"
       ), false), (p, click) -> this.openHistoryGui(
          p,
-         "Clan " + ctx.clanName,
+         ctx.clanTag,
          bank.history,
          0,
          () -> this.openClanKontoGui(p)
@@ -1588,7 +1588,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
                this.sendPath(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
                return;
             }
-            this.send(player, "&6&lClan-Konto (" + ctx.clanName + "): &e&l" + this.formatMoney(this.getClanBalance(ctx.clanKey))
+            this.send(player, "&6&lClan-Konto &r" + ctx.clanTag + "&6: &e&l" + this.formatMoney(this.getClanBalance(ctx.clanKey))
                + " &8│ &7Auszahlen: " + (ctx.canWithdraw ? "&aErlaubt" : "&cNicht erlaubt"));
          }
          case "einzahlen", "deposit" -> {
@@ -1748,7 +1748,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    // Clan Bridge Helper
    // -------------------------------------------------------------------------
 
-   private record ClanContext(String clanKey, String clanName, String roleName, boolean canWithdraw) {
+   private record ClanContext(String clanKey, String clanName, String clanTag, String roleName, boolean canWithdraw) {
    }
 
    private ClanContext resolveClanContext(Player player) {
@@ -1770,7 +1770,11 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       }
       String roleName = snap.role(me.clanKey, me.roleKey).name;
       boolean canWithdraw = ClanModel.OWNER.equals(me.roleKey) || snap.can(me, "konto_withdraw");
-      return new ClanContext(clan.key.toLowerCase(Locale.ROOT), clan.name, roleName, canWithdraw);
+      String formattedTag = clanFeature.formatTag(clan);
+      String tagWithName = (formattedTag != null && !formattedTag.isBlank())
+         ? formattedTag + " &8(&e" + clan.name + "&8)"
+         : "&e" + clan.name;
+      return new ClanContext(clan.key.toLowerCase(Locale.ROOT), clan.name, tagWithName, roleName, canWithdraw);
    }
 
    // -------------------------------------------------------------------------

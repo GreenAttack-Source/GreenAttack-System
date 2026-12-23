@@ -669,9 +669,10 @@ public final class ClanMenus {
       int maxChunks = sm.maxChunksPerSubgroup();
       boolean canManage = current.can(me, "subgroups");
 
-      MenuHolder holder = this.open(player, 45, "&8Untergruppen: &b" + clan.name);
+      String clanTag = this.feature.formatTag(clan);
+      MenuHolder holder = this.open(player, 45, "&8Untergruppen: &r" + clanTag);
       this.put(holder, 4, this.item(sm.defaultIconName(), "&b&lUntergruppen &8(" + list.size() + "/" + (maxSub <= 0 ? "∞" : maxSub) + ")", lines(
-         "&7Clan: &e" + clan.name,
+         "&7Clan: &r" + clanTag + " &8(&e" + clan.name + "&8)",
          "&7Chunk-Limit pro Untergruppe: &f" + (maxChunks <= 0 ? "∞" : maxChunks),
          "&7Verwalten-Recht: " + (canManage ? "&aJa" : "&7Nur eigene Untergruppen"))), null);
 

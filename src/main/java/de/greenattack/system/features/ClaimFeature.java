@@ -3053,7 +3053,7 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       this.rebuildConnectedClaimCounts();
       this.updateClaimEntry(player, player.getLocation(), true);
       String limitText = maxSubgroupChunks <= 0 ? "∞" : Integer.toString(maxSubgroupChunks);
-      return "&aUntergruppen-Chunk für &b" + subgroupName + " &7(&e" + clanName + "&7) &agesichert. &7(&f" + (current + 1) + "&7/&f" + limitText + "&7)";
+      return "&aUntergruppen-Chunk für &r" + this.displayClanBase(claim) + " &8» &b" + subgroupName + " &agesichert. &7(&f" + (current + 1) + "&7/&f" + limitText + "&7)";
    }
 
    public String unclaimSubgroupChunk(Player player, String clanKey, String subgroupKey, String subgroupName) {
@@ -3152,7 +3152,7 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       this.rebuildConnectedClaimCounts();
       this.updateClaimEntry(player, player.getLocation(), true);
       String limitText = maxClanChunks <= 0 ? "∞" : Integer.toString(maxClanChunks);
-      return "&aClan-Chunk für &e" + clanName + " &agesichert. &7(&f" + (current + 1) + "&7/&f" + limitText + "&7)";
+      return "&aClan-Chunk für &r" + this.displayClanBase(claim) + " &agesichert. &7(&f" + (current + 1) + "&7/&f" + limitText + "&7)";
    }
 
    public void removeClanChunks(String clanKey) {
