@@ -69,5 +69,18 @@ class ClanSubgroupTest {
 
       var emptyMemberLines = ClaimFeature.formatSubgroupInfoLines("[WATER]", "TeamWater", "Bauteam", "AQUVEX_THUNDER", java.util.List.of());
       assertTrue(emptyMemberLines.get(2).contains("keine weiteren"));
+
+      var playerLines = ClaimFeature.formatPlayerChunkInfoLines("AQUVEX_THUNDER", java.util.List.of("Cediber"));
+      assertEquals(2, playerLines.size());
+      assertTrue(playerLines.get(0).contains("Spieler-Chunk"));
+      assertTrue(playerLines.get(1).contains("AQUVEX_THUNDER"));
+      assertTrue(playerLines.get(1).contains("Cediber"));
+
+      var clanLines = ClaimFeature.formatClanChunkInfoLines("[WATER]", "TeamWater", java.util.List.of("AQUVEX_THUNDER", "Cediber"));
+      assertEquals(2, clanLines.size());
+      assertTrue(clanLines.get(0).contains("Clan-Chunk"));
+      assertTrue(clanLines.get(1).contains("[WATER]"));
+      assertFalse(clanLines.get(1).contains("TeamWater"));
+      assertTrue(clanLines.get(1).contains("AQUVEX_THUNDER, Cediber"));
    }
 }

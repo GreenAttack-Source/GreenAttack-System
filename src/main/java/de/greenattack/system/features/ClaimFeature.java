@@ -613,6 +613,7 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          return;
       }
       this.rebuildConnectedClaimCounts();
+      this.updateClaimEntry(player, player.getLocation(), true);
       this.send(player, this.config.getString("messages.claimed", "&aChunk gesichert. &7Claims: &f%count%&7/&f%limit%")
          .replace("%count%", Integer.toString(this.countClaims(player.getUniqueId())))
          .replace("%limit%", unlimited ? "∞" : Integer.toString(maxClaims))
@@ -1007,6 +1008,24 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       return base + " &8» &b" + subgroupName;
    }
 
+   public static List<String> formatPlayerChunkInfoLines(String ownerName, List<String> trusted) {
+      String ownerText = (ownerName == null || ownerName.isBlank()) ? "Spieler" : ownerName;
+      String trustedText = (trusted == null || trusted.isEmpty()) ? "&7keine weiteren" : "&f" + String.join(", ", trusted);
+      return List.of(
+         "&a&lSpieler-Chunk",
+         " &8▪ &7Besitzer: &6★ " + ownerText + " &8│ &7Vertraut: " + trustedText
+      );
+   }
+
+   public static List<String> formatClanChunkInfoLines(String clanTag, String clanName, List<String> members) {
+      String tagDisplay = (clanTag != null && !clanTag.isBlank()) ? clanTag : ("&e[" + (clanName == null ? "" : clanName) + "]");
+      String membersText = (members == null || members.isEmpty()) ? "&7keine" : "&f" + String.join(", ", members);
+      return List.of(
+         "&a&lClan-Chunk",
+         " &8▪ &7Clan: &r" + tagDisplay + " &8│ &7Mitglieder: " + membersText
+      );
+   }
+
    public static List<String> formatSubgroupInfoLines(String clanTag, String clanName, String subgroupName, String subgroupOwner, List<String> subgroupMembers) {
       String tagDisplay = (clanTag != null && !clanTag.isBlank()) ? clanTag : ("&e[" + (clanName == null ? "" : clanName) + "]");
       String ownerText = (subgroupOwner == null || subgroupOwner.isBlank()) ? "Keiner" : subgroupOwner;
@@ -1018,6 +1037,16 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       );
    }
 
+   private void sendFormattedInfoBlock(Player player, List<String> lines) {
+      if (lines == null || lines.isEmpty()) {
+         return;
+      }
+      this.send(player, lines.get(0));
+      for (int i = 1; i < lines.size(); i++) {
+         player.sendMessage(color(lines.get(i)));
+      }
+   }
+
    private void showInfo(Player player) {
       Claim claim = this.claims.get(key(player.getLocation().getChunk()));
       if (claim == null) {
@@ -1025,30 +1054,25 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          return;
       }
       if (!claim.clanKey.isEmpty()) {
+         String clanTag = this.plugin.getFormattedClanTag(claim.clanKey);
+         String clanName = this.plugin.getClanDisplayName(claim.clanKey);
+         if (clanName == null || clanName.isBlank()) {
+            clanName = claim.clanName;
+         }
          if (!claim.subgroupKey.isEmpty()) {
-            String clanTag = this.plugin.getFormattedClanTag(claim.clanKey);
-            String clanName = this.plugin.getClanDisplayName(claim.clanKey);
-            if (clanName == null || clanName.isBlank()) {
-               clanName = claim.clanName;
-            }
             String subName = claim.subgroupName.isBlank() ? claim.subgroupKey : claim.subgroupName;
             String subOwner = this.plugin.getClanSubgroupOwnerName(claim.clanKey, claim.subgroupKey);
             List<String> subMembers = this.plugin.getClanSubgroupMemberNames(claim.clanKey, claim.subgroupKey);
-            List<String> lines = formatSubgroupInfoLines(clanTag, clanName, subName, subOwner, subMembers);
-            this.send(player, lines.get(0));
-            for (int i = 1; i < lines.size(); i++) {
-               player.sendMessage(color(lines.get(i)));
-            }
+            this.sendFormattedInfoBlock(player, formatSubgroupInfoLines(clanTag, clanName, subName, subOwner, subMembers));
             return;
          }
          List<String> members = this.plugin.getClanMemberNames(claim.clanKey);
-         String template = this.config.getString("messages.info-clan", "&aClaim von &e%owner%&a. Mitglieder: &f%members%");
-         this.send(player, formatClaimInfoMessage(template, this.displayOwner(claim), members));
+         this.sendFormattedInfoBlock(player, formatClanChunkInfoLines(clanTag, clanName, members));
          return;
       }
       List<String> trusted = new ArrayList<>(claim.trusted.values());
-      String template = this.config.getString("messages.info", "&aClaim von &e%owner%&a. Vertraut: &f%trusted%");
-      this.send(player, formatClaimInfoMessage(template, this.displayOwner(claim), trusted));
+      trusted.sort(String.CASE_INSENSITIVE_ORDER);
+      this.sendFormattedInfoBlock(player, formatPlayerChunkInfoLines(claim.ownerName, trusted));
    }
 
    private void showHelp(Player player) {
@@ -3126,6 +3150,7 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          return "&cDer Clan-Chunk konnte nicht gespeichert werden.";
       }
       this.rebuildConnectedClaimCounts();
+      this.updateClaimEntry(player, player.getLocation(), true);
       String limitText = maxClanChunks <= 0 ? "∞" : Integer.toString(maxClanChunks);
       return "&aClan-Chunk für &e" + clanName + " &agesichert. &7(&f" + (current + 1) + "&7/&f" + limitText + "&7)";
    }
