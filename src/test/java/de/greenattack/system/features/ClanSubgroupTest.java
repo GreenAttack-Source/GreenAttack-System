@@ -191,4 +191,45 @@ class ClanSubgroupTest {
       assertEquals("bauleiter", dst.memberRoles.get(memberA));
       assertEquals(ClanSubgroupManager.ROLE_MEMBER, dst.memberRoles.get(memberB));
    }
+
+   @Test
+   void playerSubgroupTabCompletionCoversAllActionsChunksRolesAndSettings() {
+      var subs = java.util.List.of("Bauteam", "PvP");
+      var clanMems = java.util.List.of("Tobia", "Cediber");
+      var subMems = java.util.List.of("Cediber");
+      var allRoles = java.util.List.of("Besitzer", "Bauleiter", "Mitglied");
+      var editableRoles = java.util.List.of("Bauleiter", "Mitglied");
+      var customRoles = java.util.List.of("Bauleiter");
+
+      var actions = ClanFeature.completePlayerSubgroupArgs(new String[]{"subgroups", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      assertTrue(actions.contains("chunk"));
+      assertTrue(actions.contains("roles"));
+      assertTrue(actions.contains("role"));
+      assertTrue(actions.contains("settings"));
+      assertTrue(actions.contains("create"));
+      assertTrue(actions.contains("delete"));
+
+      var subPick = ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppen", "chunk", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      assertEquals(subs, subPick);
+
+      var chunkActs = ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppen", "chunk", "Bauteam", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      assertEquals(java.util.List.of("claim", "unclaim", "clear", "info"), chunkActs);
+
+      var roleActs = ClanFeature.completePlayerSubgroupArgs(new String[]{"subgroups", "role", "Bauteam", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      assertTrue(roleActs.contains("create"));
+      assertTrue(roleActs.contains("delete"));
+      assertTrue(roleActs.contains("weight"));
+      assertTrue(roleActs.contains("perm"));
+      assertTrue(roleActs.contains("assign"));
+
+      var rolePerms = ClanFeature.completePlayerSubgroupArgs(new String[]{"subgroups", "role", "Bauteam", "perm", "Bauleiter", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      assertTrue(rolePerms.contains("chunks"));
+      assertTrue(rolePerms.contains("settings"));
+
+      var rolePermState = ClanFeature.completePlayerSubgroupArgs(new String[]{"subgroups", "role", "Bauteam", "perm", "Bauleiter", "chunks", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      assertEquals(java.util.List.of("on", "off"), rolePermState);
+
+      var settingsKeys = ClanFeature.completePlayerSubgroupArgs(new String[]{"subgroups", "settings", "Bauteam", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      assertEquals(java.util.List.of("pvp", "explosion"), settingsKeys);
+   }
 }

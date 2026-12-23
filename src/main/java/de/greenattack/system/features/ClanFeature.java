@@ -1658,8 +1658,12 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             if (player != null) {
                if (!this.isSubgroupsEnabled()) {
                   this.tellSub(player, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
-               } else if (this.menus != null) {
-                  this.menus.openSubgroups(player);
+               } else if (args.length == 1) {
+                  if (this.menus != null) {
+                     this.menus.openSubgroups(player);
+                  }
+               } else {
+                  this.handlePlayerSubgroupCommand(player, args);
                }
             }
             break;
@@ -4660,6 +4664,636 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       return List.of();
    }
 
+   private void handlePlayerSubgroupCommand(Player player, String[] args) {
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
+      ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
+      String action = args[1].toLowerCase(Locale.ROOT);
+      String tag = this.formatTag(clan);
+
+      switch (action) {
+         case "menu", "gui" -> {
+            if (this.menus == null) {
+               return;
+            }
+            if (args.length >= 3) {
+               ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+               if (sub == null) {
+                  this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+                  return;
+               }
+               this.menus.openSubgroupDetail(player, sub.key);
+            } else {
+               this.menus.openSubgroups(player);
+            }
+         }
+         case "list" -> {
+            List<ClanSubgroupManager.SubgroupData> subs = this.subgroupManager.listSubgroups(clan.key);
+            if (subs.isEmpty()) {
+               this.send(player, "&7Dein Clan &r" + tag + " &7hat aktuell noch keine Untergruppen.");
+               return;
+            }
+            this.send(player, "&b&lUntergruppen von &r" + tag + " &7(" + subs.size() + "):");
+            for (ClanSubgroupManager.SubgroupData s : subs) {
+               String ownerName = this.getClanSubgroupOwnerName(clan.key, s.key);
+               int chunks = this.countSubgroupChunks(clan.key, s.key);
+               player.sendMessage(color(" &8▪ &b" + s.name + " &8│ &7Besitzer: &e" + ownerName
+                  + " &8│ &7Mitglieder: &f" + s.members.size() + " &8│ &7Chunks: &f" + chunks));
+            }
+         }
+         case "info" -> {
+            if (args.length < 3) {
+               this.send(player, "&7Verwendung: &f/clan subgroups info <Untergruppe>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            sub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
+            String ownerName = this.getClanSubgroupOwnerName(clan.key, sub.key);
+            int chunks = this.countSubgroupChunks(clan.key, sub.key);
+            int maxChunks = this.subgroupManager.maxChunksPerSubgroup();
+            boolean mainPvp = this.isClanChunkSettingEnabled(clan.key, "pvp_member");
+            boolean effPvp = ClanSubgroupManager.effectiveSetting("pvp_member", mainPvp, sub.pvpMember);
+            this.send(player, "&b&lUntergruppe &f" + sub.name + " &7(&r" + tag + "&7):");
+            player.sendMessage(color(" &8▪ &7Besitzer: &e★ " + ownerName));
+            player.sendMessage(color(" &8▪ &7Mitglieder: &f" + sub.members.size() + " &8│ &7Rollen: &f" + sub.roles.size()));
+            player.sendMessage(color(" &8▪ &7Chunks: &f" + chunks + "&7/&f" + (maxChunks <= 0 ? "∞" : maxChunks)));
+            player.sendMessage(color(" &8▪ &7PvP Member: " + (effPvp ? "&aAN" : "&cAUS")
+               + " &8│ &7Explosionen: " + (sub.explosion ? "&aAN" : "&cAUS")));
+         }
+         case "create" -> {
+            if (args.length < 3) {
+               this.send(player, "&7Verwendung: &f/clan subgroups create <Name> [Besitzer]");
+               return;
+            }
+            if (!current.can(me, "subgroups")) {
+               this.tellSub(player, "no-create-permission", "&cDu benötigst das Clan-Recht &e'Untergruppen verwalten'&c, um Untergruppen zu erstellen oder zu löschen.");
+               return;
+            }
+            String validName = this.subgroupManager.validateName(args[2]);
+            if (validName == null) {
+               this.tellSub(player, "invalid-name", "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein.",
+                  "min", Integer.toString(this.subgroupManager.minNameLength()),
+                  "max", Integer.toString(this.subgroupManager.maxNameLength()));
+               return;
+            }
+            int maxSub = this.subgroupManager.maxSubgroupsPerClan();
+            if (maxSub > 0 && this.subgroupManager.listSubgroups(clan.key).size() >= maxSub) {
+               this.tellSub(player, "limit-reached", "&cDein Clan hat das Limit von &e%limit% &cUntergruppen erreicht.",
+                  "limit", Integer.toString(maxSub));
+               return;
+            }
+            MemberData targetOwner = args.length >= 4 ? this.findMemberInClan(current, clan.key, args[3]) : me;
+            if (targetOwner == null) {
+               this.tellSub(player, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData created = this.subgroupManager.createSubgroup(clan.key, validName, targetOwner.uuid);
+            if (created == null) {
+               this.tellSub(player, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.",
+                  "name", validName);
+               return;
+            }
+            this.tellSub(player, "created", "&aUntergruppe &e%name% &awurde erstellt und &f%owner% &aals Besitzer zugewiesen.",
+               "name", created.name, "owner", targetOwner.name);
+            Player onlineOwner = Bukkit.getPlayer(targetOwner.uuid);
+            if (onlineOwner != null && !targetOwner.uuid.equals(player.getUniqueId())) {
+               this.send(onlineOwner, "&aDu wurdest als Besitzer der Clan-Untergruppe &e" + created.name + " &aeingetragen!");
+            }
+         }
+         case "delete", "remove-group" -> {
+            if (args.length < 3) {
+               this.send(player, "&7Verwendung: &f/clan subgroups delete <Untergruppe>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (existing == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            if (!ClanSubgroupManager.canDeleteSubgroup(player.getUniqueId(), current.can(me, "subgroups"), existing)) {
+               this.tellSub(player, "no-delete-permission", "&cNur der Untergruppen-Besitzer, Clan-Owner oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe löschen.");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData deleted = this.subgroupManager.deleteSubgroup(clan.key, existing.key);
+            if (deleted != null) {
+               ClaimFeature claimFeature = this.plugin.getClaimFeature();
+               if (claimFeature != null) {
+                  claimFeature.removeSubgroupChunks(clan.key, deleted.key);
+               }
+               this.tellSub(player, "deleted", "&cUntergruppe &e%name% &cwurde gelöscht (alle zugehörigen Chunks wurden freigegeben).",
+                  "name", deleted.name);
+            }
+         }
+         case "rename" -> {
+            if (args.length < 4) {
+               this.send(player, "&7Verwendung: &f/clan subgroups rename <Untergruppe> <NeuerName>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (existing == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            if (!this.hasSubgroupPerm(current, me, existing, "rename")) {
+               this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+               return;
+            }
+            String validName = this.subgroupManager.validateName(args[3]);
+            if (validName == null) {
+               this.tellSub(player, "invalid-name", "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein.",
+                  "min", Integer.toString(this.subgroupManager.minNameLength()),
+                  "max", Integer.toString(this.subgroupManager.maxNameLength()));
+               return;
+            }
+            ClanSubgroupManager.RenameOutcome outcome = this.subgroupManager.renameSubgroup(clan.key, existing.key, validName);
+            if (!outcome.success()) {
+               if ("EXISTS".equals(outcome.reason())) {
+                  this.tellSub(player, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.",
+                     "name", validName);
+               }
+               return;
+            }
+            ClaimFeature claimFeature = this.plugin.getClaimFeature();
+            if (claimFeature != null) {
+               claimFeature.renameSubgroupChunks(clan.key, existing.key, outcome.updated().key, outcome.updated().name);
+            }
+            this.tellSub(player, "renamed", "&aUntergruppe wurde in &e%name% &aumbenannt.", "name", outcome.updated().name);
+         }
+         case "setowner", "transfer" -> {
+            if (args.length < 4) {
+               this.send(player, "&7Verwendung: &f/clan subgroups setowner <Untergruppe> <Spieler>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (existing == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            if (!ClanSubgroupManager.canEditSubgroup(player.getUniqueId(), current.can(me, "subgroups"), existing)) {
+               this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+               return;
+            }
+            MemberData target = this.findMemberInClan(current, clan.key, args[3]);
+            if (target == null) {
+               this.tellSub(player, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
+               return;
+            }
+            if (this.subgroupManager.setOwner(clan.key, existing.key, target.uuid)) {
+               this.tellSub(player, "owner-changed", "&aDer neue Besitzer von &e%name% &aist jetzt &f%owner%&a.",
+                  "name", existing.name, "owner", target.name);
+               Player onlineTarget = Bukkit.getPlayer(target.uuid);
+               if (onlineTarget != null && !target.uuid.equals(player.getUniqueId())) {
+                  this.send(onlineTarget, "&aDu bist jetzt Besitzer der Clan-Untergruppe &e" + existing.name + "&a!");
+               }
+            }
+         }
+         case "members" -> {
+            if (args.length < 3) {
+               this.send(player, "&7Verwendung: &f/clan subgroups members <Untergruppe>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            if (!this.hasSubgroupPerm(current, me, sub, "members_view")) {
+               this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+               return;
+            }
+            sub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
+            String ownerName = this.getClanSubgroupOwnerName(clan.key, sub.key);
+            this.send(player, "&b&lMitglieder von &f" + sub.name + " &7(&r" + tag + "&7):");
+            player.sendMessage(color(" &8▪ &6★ " + ownerName + " &8(&eBesitzer&8)"));
+            if (sub.members.isEmpty()) {
+               player.sendMessage(color(" &8▪ &7Keine weiteren Mitglieder."));
+            } else {
+               for (UUID mId : sub.members) {
+                  MemberData md = current.members.get(mId);
+                  String mName = md != null ? md.name : mId.toString().substring(0, 8);
+                  ClanSubgroupManager.SubgroupRole role = sub.roleOf(mId);
+                  String rName = role != null ? role.name : "Mitglied";
+                  player.sendMessage(color(" &8▪ &f" + mName + " &8(&7" + rName + "&8)"));
+               }
+            }
+         }
+         case "add", "addmember", "invite" -> {
+            if (args.length < 4) {
+               this.send(player, "&7Verwendung: &f/clan subgroups add <Untergruppe> <Spieler>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            MemberData target = this.findMemberInClan(current, clan.key, args[3]);
+            if (target == null) {
+               this.tellSub(player, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
+               return;
+            }
+            this.addSubgroupMember(player, sub.key, target.uuid);
+         }
+         case "remove", "removemember", "kick" -> {
+            if (args.length < 4) {
+               this.send(player, "&7Verwendung: &f/clan subgroups remove <Untergruppe> <Spieler>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            MemberData target = this.findMemberInClan(current, clan.key, args[3]);
+            if (target == null || !sub.members.contains(target.uuid)) {
+               this.send(player, "&cSpieler &e" + args[3] + " &cist kein Mitglied von &b" + sub.name + "&c.");
+               return;
+            }
+            this.removeSubgroupMember(player, sub.key, target.uuid);
+         }
+         case "setrole" -> {
+            if (args.length < 5) {
+               this.send(player, "&7Verwendung: &f/clan subgroups setrole <Untergruppe> <Spieler> <Rolle>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            MemberData target = this.findMemberInClan(current, clan.key, args[3]);
+            if (target == null || !sub.members.contains(target.uuid)) {
+               this.send(player, "&cSpieler &e" + args[3] + " &cist kein Mitglied von &b" + sub.name + "&c.");
+               return;
+            }
+            this.assignSubgroupRoleAction(player, sub.key, target.uuid, args[4]);
+         }
+         case "roles" -> {
+            if (args.length < 3) {
+               this.send(player, "&7Verwendung: &f/clan subgroups roles <Untergruppe>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            if (!this.hasSubgroupPerm(current, me, sub, "roles_view")) {
+               this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+               return;
+            }
+            sub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
+            this.send(player, "&d&lRollen in &b" + sub.name + " &7(&r" + tag + "&7):");
+            for (ClanSubgroupManager.SubgroupRole r : sub.sortedRoles()) {
+               String perms = r.key.equals(ClanSubgroupManager.ROLE_OWNER) ? "alle" : (r.permissions.isEmpty() ? "keine" : String.join(", ", r.permissions));
+               player.sendMessage(color(" &8▪ &e" + r.name + " &8(Gewicht: &f" + r.weight + "&8) &7Rechte: &f" + perms));
+            }
+         }
+         case "role" -> {
+            if (args.length < 4) {
+               this.send(player, "&7Verwendung: &f/clan subgroups role <Untergruppe> <list|create <Name> <Gewicht>|delete <Rolle>|info <Rolle>|weight <Rolle> <Gewicht>|perm <Rolle> <Recht> [on|off]|assign <Spieler> <Rolle>>");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            sub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
+            String rAct = args[3].toLowerCase(Locale.ROOT);
+            switch (rAct) {
+               case "list" -> {
+                  if (!this.hasSubgroupPerm(current, me, sub, "roles_view")) {
+                     this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+                     return;
+                  }
+                  this.send(player, "&d&lRollen in &b" + sub.name + " &7(&r" + tag + "&7):");
+                  for (ClanSubgroupManager.SubgroupRole r : sub.sortedRoles()) {
+                     String perms = r.key.equals(ClanSubgroupManager.ROLE_OWNER) ? "alle" : (r.permissions.isEmpty() ? "keine" : String.join(", ", r.permissions));
+                     player.sendMessage(color(" &8▪ &e" + r.name + " &8(Gewicht: &f" + r.weight + "&8) &7Rechte: &f" + perms));
+                  }
+               }
+               case "info" -> {
+                  if (!this.hasSubgroupPerm(current, me, sub, "roles_view")) {
+                     this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+                     return;
+                  }
+                  if (args.length < 5) {
+                     this.send(player, "&7Verwendung: &f/clan subgroups role " + sub.name + " info <Rolle>");
+                     return;
+                  }
+                  ClanSubgroupManager.SubgroupRole r = sub.roles.get(ClanSubgroupManager.normalizeKey(args[4]));
+                  if (r == null) {
+                     this.send(player, "&cRolle &e" + args[4] + " &cnicht gefunden.");
+                     return;
+                  }
+                  String perms = r.key.equals(ClanSubgroupManager.ROLE_OWNER) ? "alle" : (r.permissions.isEmpty() ? "keine" : String.join(", ", r.permissions));
+                  this.send(player, "&d&lRolle &e" + r.name + " &7in &b" + sub.name + " &8(Gewicht: &f" + r.weight + "&8) &7Rechte: &f" + perms);
+               }
+               case "create" -> {
+                  if (!this.hasSubgroupPerm(current, me, sub, "roles_edit")) {
+                     this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+                     return;
+                  }
+                  if (args.length < 6 || !args[5].matches("[0-9]{1,4}")) {
+                     this.send(player, "&7Verwendung: &f/clan subgroups role " + sub.name + " create <Name> <Gewicht 2-999>");
+                     return;
+                  }
+                  String roleName = ClanSubgroupManager.validateRoleName(args[4]);
+                  int weight = Integer.parseInt(args[5]);
+                  int myWeight = this.subgroupActorWeight(current, me, sub);
+                  if (roleName == null || weight <= ClanSubgroupManager.MEMBER_WEIGHT || weight >= ClanSubgroupManager.OWNER_WEIGHT) {
+                     this.tellSub(player, "role-invalid-format", "&cFormat: &fName Gewicht &c(z. B. &fBauleiter 50&c, Gewicht zwischen 2 und 999).");
+                     return;
+                  }
+                  if (weight >= myWeight) {
+                     this.tellSub(player, "role-hierarchy", "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben.");
+                     return;
+                  }
+                  int maxRoles = this.subgroupManager.maxRolesPerSubgroup();
+                  if (sub.customRoleCount() >= maxRoles) {
+                     this.tellSub(player, "role-limit-reached", "&cDiese Untergruppe hat das Rollen-Limit (&e%limit%&c) erreicht.",
+                        "limit", Integer.toString(maxRoles));
+                     return;
+                  }
+                  ClanSubgroupManager.SubgroupRole created = this.subgroupManager.createRole(clan.key, sub.key, roleName, weight);
+                  if (created == null) {
+                     this.tellSub(player, "role-exists", "&cEine Untergruppen-Rolle mit diesem Namen existiert bereits.");
+                  } else {
+                     this.tellSub(player, "role-created", "&aUntergruppen-Rolle &e%role% &a(Gewicht &f%weight%&a) wurde erstellt.",
+                        "role", created.name, "weight", Integer.toString(created.weight));
+                  }
+               }
+               case "delete" -> {
+                  if (args.length < 5) {
+                     this.send(player, "&7Verwendung: &f/clan subgroups role " + sub.name + " delete <Rolle>");
+                     return;
+                  }
+                  ClanSubgroupManager.SubgroupRole existingRole = sub.roles.get(ClanSubgroupManager.normalizeKey(args[4]));
+                  if (existingRole == null || existingRole.system) {
+                     this.send(player, "&cRolle &e" + args[4] + " &ckann nicht gelöscht werden (unbekannt oder Systemrolle).");
+                     return;
+                  }
+                  this.deleteSubgroupRoleAction(player, sub.key, existingRole.key);
+               }
+               case "weight" -> {
+                  if (!this.hasSubgroupPerm(current, me, sub, "roles_edit")) {
+                     this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+                     return;
+                  }
+                  if (args.length < 6 || !args[5].matches("[0-9]{1,4}")) {
+                     this.send(player, "&7Verwendung: &f/clan subgroups role " + sub.name + " weight <Rolle> <Gewicht 2-999>");
+                     return;
+                  }
+                  ClanSubgroupManager.SubgroupRole role = sub.roles.get(ClanSubgroupManager.normalizeKey(args[4]));
+                  if (role == null || role.system) {
+                     this.send(player, "&cRolle &e" + args[4] + " &cnicht gefunden oder Systemrolle.");
+                     return;
+                  }
+                  int myWeight = this.subgroupActorWeight(current, me, sub);
+                  int targetWeight = Integer.parseInt(args[5]);
+                  if (role.weight >= myWeight || targetWeight >= myWeight) {
+                     this.tellSub(player, "role-hierarchy", "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben.");
+                     return;
+                  }
+                  if (this.subgroupManager.setRoleWeight(clan.key, sub.key, role.key, targetWeight, myWeight)) {
+                     this.send(player, "&aGewicht der Rolle &e" + role.name + " &aauf &f" + targetWeight + " &agesetzt.");
+                  } else {
+                     this.send(player, "&cUngültiges Gewicht (erlaubt: 2 bis " + Math.min(ClanSubgroupManager.OWNER_WEIGHT - 1, myWeight - 1) + ").");
+                  }
+               }
+               case "perm", "permission" -> {
+                  if (!this.hasSubgroupPerm(current, me, sub, "roles_edit")) {
+                     this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+                     return;
+                  }
+                  if (args.length < 6) {
+                     this.send(player, "&7Verwendung: &f/clan subgroups role " + sub.name + " perm <Rolle> <Recht> [on|off]");
+                     return;
+                  }
+                  ClanSubgroupManager.SubgroupRole role = sub.roles.get(ClanSubgroupManager.normalizeKey(args[4]));
+                  if (role == null || ClanSubgroupManager.ROLE_OWNER.equals(role.key)) {
+                     this.send(player, "&cRolle &e" + args[4] + " &ckann nicht bearbeitet werden.");
+                     return;
+                  }
+                  if (role.weight >= this.subgroupActorWeight(current, me, sub)) {
+                     this.tellSub(player, "role-hierarchy", "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben.");
+                     return;
+                  }
+                  String perm = args[5].toLowerCase(Locale.ROOT);
+                  if (!ClanSubgroupManager.SUBGROUP_PERMISSIONS.contains(perm)) {
+                     this.send(player, "&cUnbekanntes Recht. Erlaubt: &f" + String.join(", ", ClanSubgroupManager.SUBGROUP_PERMISSIONS));
+                     return;
+                  }
+                  boolean nextState;
+                  if (args.length >= 7) {
+                     String v = args[6].toLowerCase(Locale.ROOT);
+                     boolean enable = v.equals("on") || v.equals("an") || v.equals("true") || v.equals("1");
+                     this.subgroupManager.setRolePermission(clan.key, sub.key, role.key, perm, enable);
+                     nextState = enable;
+                  } else {
+                     this.subgroupManager.toggleRolePermission(clan.key, sub.key, role.key, perm);
+                     nextState = role.permissions.contains(perm);
+                  }
+                  this.send(player, "&aRecht &e" + perm + " &afür Rolle &e" + role.name + " &aauf " + (nextState ? "&aAN" : "&cAUS") + " &agesetzt.");
+               }
+               case "assign", "set" -> {
+                  if (args.length < 6) {
+                     this.send(player, "&7Verwendung: &f/clan subgroups role " + sub.name + " assign <Spieler> <Rolle>");
+                     return;
+                  }
+                  MemberData target = this.findMemberInClan(current, clan.key, args[4]);
+                  if (target == null || !sub.members.contains(target.uuid)) {
+                     this.send(player, "&cSpieler &e" + args[4] + " &cist kein Mitglied von &b" + sub.name + "&c.");
+                     return;
+                  }
+                  this.assignSubgroupRoleAction(player, sub.key, target.uuid, args[5]);
+               }
+               default -> this.send(player, "&7Verwendung: &f/clan subgroups role " + sub.name + " <list|create|delete|info|weight|perm|assign>");
+            }
+         }
+         case "settings", "setting" -> {
+            if (args.length < 3) {
+               this.send(player, "&7Verwendung: &f/clan subgroups settings <Untergruppe> [pvp|explosion] [on|off]");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, args[2]);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + args[2] + " &cnicht gefunden.");
+               return;
+            }
+            if (args.length == 3) {
+               boolean mainPvp = this.isClanChunkSettingEnabled(clan.key, "pvp_member");
+               this.send(player, "&6&lSettings für &b" + sub.name + " &7(&r" + tag + "&7): "
+                  + "&7PvP: " + (ClanSubgroupManager.effectiveSetting("pvp_member", mainPvp, sub.pvpMember) ? "&aAN" : "&cAUS")
+                  + " &8(Haupt: " + (mainPvp ? "AN" : "AUS") + ", Sub: " + (sub.pvpMember ? "AN" : "AUS") + ") &8│ "
+                  + "&7Explosionen: " + (sub.explosion ? "&aAN" : "&cAUS") + " &8(eigenständig)");
+               return;
+            }
+            if (!this.hasSubgroupPerm(current, me, sub, "settings")) {
+               this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+               return;
+            }
+            String sKey = switch (args[3].toLowerCase(Locale.ROOT)) {
+               case "pvp", "pvp_member", "pvpmember" -> "pvp_member";
+               case "explosion", "explosions", "tnt" -> "explosion";
+               default -> "";
+            };
+            if (sKey.isEmpty()) {
+               this.send(player, "&cUnbekanntes Setting. Nutze &fpvp &coder &fexplosion&c.");
+               return;
+            }
+            String sLabel = sKey.equals("pvp_member") ? "PvP Member" : "Explosionen";
+            if (ClanSubgroupManager.settingDependsOnMainClan(sKey) && !this.isClanChunkSettingEnabled(clan.key, sKey)) {
+               this.tellSub(player, "setting-blocked-by-main",
+                  "&c%setting% ist im Haupt-Clan aktuell &cAUS&c. Aktiviere es zuerst in den Haupt-Clan-Einstellungen!",
+                  "setting", sLabel);
+               return;
+            }
+            boolean next;
+            if (args.length >= 5) {
+               String val = args[4].toLowerCase(Locale.ROOT);
+               boolean desired = val.equals("on") || val.equals("an") || val.equals("true") || val.equals("1");
+               boolean cur = this.subgroupManager.isSubgroupSettingEnabled(clan.key, sub.key, sKey);
+               next = (cur == desired) ? cur : this.subgroupManager.toggleSubgroupSetting(clan.key, sub.key, sKey);
+            } else {
+               next = this.subgroupManager.toggleSubgroupSetting(clan.key, sub.key, sKey);
+            }
+            this.tellSub(player, "setting-toggled",
+               "&aUntergruppen-Einstellung &e%setting% &aauf %state% &agesetzt.",
+               "setting", sLabel, "state", next ? "&aAN" : "&cAUS");
+         }
+         case "chunk", "chunks" -> {
+            if (args.length < 4) {
+               this.send(player, "&7Verwendung: &f/clan subgroups chunk <Untergruppe> <claim|unclaim|clear|info>");
+               return;
+            }
+            String subArg = args[2];
+            String cAct = args[3].toLowerCase(Locale.ROOT);
+            // Auch umgekehrte Reihenfolge erlauben (z. B. /clan subgroups chunk claim <Untergruppe>)
+            if (this.subgroupManager.getSubgroup(clan.key, subArg) == null
+               && (subArg.equalsIgnoreCase("claim") || subArg.equalsIgnoreCase("unclaim")
+                  || subArg.equalsIgnoreCase("clear") || subArg.equalsIgnoreCase("info"))) {
+               cAct = subArg.toLowerCase(Locale.ROOT);
+               subArg = args[3];
+            }
+            ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clan.key, subArg);
+            if (sub == null) {
+               this.send(player, "&cUntergruppe &e" + subArg + " &cnicht gefunden.");
+               return;
+            }
+            switch (cAct) {
+               case "claim" -> this.claimSubgroupChunk(player, sub.key);
+               case "unclaim" -> this.unclaimSubgroupChunk(player, sub.key);
+               case "clear" -> {
+                  if (!this.hasSubgroupPerm(current, me, sub, "chunks")) {
+                     this.tellSub(player, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+                     return;
+                  }
+                  ClaimFeature claims = this.plugin.getClaimFeature();
+                  if (claims == null) {
+                     this.send(player, "&cDas Claim-Feature ist nicht verfügbar.");
+                     return;
+                  }
+                  int removed = this.countSubgroupChunks(clan.key, sub.key);
+                  claims.removeSubgroupChunks(clan.key, sub.key);
+                  this.send(player, "&c&f" + removed + " &cUntergruppen-Chunk(s) von &b" + sub.name + " &cfreigegeben.");
+               }
+               case "info", "list" -> {
+                  int chunks = this.countSubgroupChunks(clan.key, sub.key);
+                  int maxChunks = this.subgroupManager.maxChunksPerSubgroup();
+                  this.send(player, "&b" + sub.name + " &7(&r" + tag + "&7) besitzt aktuell &f"
+                     + chunks + "&7/&f" + (maxChunks <= 0 ? "∞" : maxChunks) + " &7Untergruppen-Chunks.");
+               }
+               default -> this.send(player, "&7Verwendung: &f/clan subgroups chunk " + sub.name + " <claim|unclaim|clear|info>");
+            }
+         }
+         default -> {
+            this.send(player, "&b&lClan-Untergruppen Befehle:");
+            player.sendMessage(color(" &8▪ &f/clan subgroups &8- &7Öffnet das Untergruppen-Menü"));
+            player.sendMessage(color(" &8▪ &f/clan subgroups <list|info|create|delete|rename|setowner>"));
+            player.sendMessage(color(" &8▪ &f/clan subgroups <members|add|remove|setrole> <Untergruppe> ..."));
+            player.sendMessage(color(" &8▪ &f/clan subgroups <roles|role> <Untergruppe> <list|create|delete|info|weight|perm|assign>"));
+            player.sendMessage(color(" &8▪ &f/clan subgroups settings <Untergruppe> [pvp|explosion] [on|off]"));
+            player.sendMessage(color(" &8▪ &f/clan subgroups chunk <Untergruppe> <claim|unclaim|clear|info>"));
+         }
+      }
+   }
+
+   static List<String> completePlayerSubgroupArgs(
+      String[] args,
+      List<String> subgroupNames,
+      List<String> clanMembers,
+      List<String> subMembers,
+      List<String> allRoles,
+      List<String> editableRoles,
+      List<String> customRoles
+   ) {
+      if (args.length == 2) {
+         return List.of("menu", "list", "info", "create", "delete", "rename", "setowner", "members", "add", "remove", "setrole", "roles", "role", "settings", "chunk", "chunks", "help");
+      }
+      String act = args[1].toLowerCase(Locale.ROOT);
+      if (args.length == 3) {
+         return switch (act) {
+            case "menu", "gui", "info", "delete", "rename", "setowner", "transfer", "members", "add", "addmember", "invite",
+               "remove", "removemember", "kick", "setrole", "roles", "role", "settings", "setting", "chunk", "chunks" -> subgroupNames;
+            default -> List.of();
+         };
+      }
+      if (args.length == 4) {
+         return switch (act) {
+            case "create", "setowner", "transfer", "add", "addmember", "invite" -> clanMembers;
+            case "remove", "removemember", "kick", "setrole" -> subMembers;
+            case "role" -> List.of("list", "create", "delete", "info", "weight", "perm", "assign");
+            case "settings", "setting" -> List.of("pvp", "explosion");
+            case "chunk", "chunks" -> List.of("claim", "unclaim", "clear", "info");
+            default -> List.of();
+         };
+      }
+      if (args.length == 5) {
+         if (act.equals("setrole")) {
+            return editableRoles;
+         }
+         if (act.equals("settings") || act.equals("setting")) {
+            return List.of("on", "off");
+         }
+         if (act.equals("role")) {
+            return switch (args[3].toLowerCase(Locale.ROOT)) {
+               case "delete", "weight" -> customRoles;
+               case "info" -> allRoles;
+               case "perm", "permission" -> editableRoles;
+               case "assign", "set" -> subMembers;
+               default -> List.of();
+            };
+         }
+         return List.of();
+      }
+      if (args.length == 6 && act.equals("role")) {
+         return switch (args[3].toLowerCase(Locale.ROOT)) {
+            case "create", "weight" -> List.of("10", "25", "50", "100");
+            case "perm", "permission" -> ClanSubgroupManager.SUBGROUP_PERMISSIONS;
+            case "assign", "set" -> editableRoles;
+            default -> List.of();
+         };
+      }
+      if (args.length == 7 && act.equals("role") && (args[3].equalsIgnoreCase("perm") || args[3].equalsIgnoreCase("permission"))) {
+         return List.of("on", "off");
+      }
+      return List.of();
+   }
+
    static List<String> completeAdminKontoArgs(String[] args) {
       if (args == null) {
          return List.of();
@@ -5272,13 +5906,51 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          MemberData me = current.members.get(player.getUniqueId());
          if (args.length == 1) {
             options.addAll(Arrays.asList("menu", "create", "invite", "accept", "deny", "join", "leave", "delete", "info", "list", "top", "members", "kick", "setrole", "roles",
-               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "konto", "untergruppe", "subgroups", "transfer", "help"));
+               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "konto", "untergruppe", "untergruppen", "subgroups", "transfer", "help"));
             PendingDeleteConfirmation pending = this.pendingDeleteConfirmations.get(player.getUniqueId());
             if (me == null || !ClanModel.OWNER.equals(me.roleKey) || pending == null || !pending.clanKey().equals(me.clanKey)
                || (!player.hasPermission(DELETE_CONFIRM_BYPASS_PERMISSION) && pending.expiresAt() <= System.currentTimeMillis())) {
                options.remove("confirm");
             } else {
                options.add("confirm");
+            }
+         } else if (args.length >= 2 && (args[0].equalsIgnoreCase("untergruppe") || args[0].equalsIgnoreCase("untergruppen")
+            || args[0].equalsIgnoreCase("subgroup") || args[0].equalsIgnoreCase("subgroups") || args[0].equalsIgnoreCase("sub"))) {
+            if (me != null && this.isSubgroupsEnabled()) {
+               List<String> subNames = new ArrayList<>();
+               List<String> clanMembers = new ArrayList<>();
+               List<String> subMembers = new ArrayList<>();
+               List<String> allRoles = new ArrayList<>();
+               List<String> editableRoles = new ArrayList<>();
+               List<String> customRoles = new ArrayList<>();
+               for (ClanSubgroupManager.SubgroupData sd : this.subgroupManager.listSubgroups(me.clanKey)) {
+                  subNames.add(sd.name);
+               }
+               for (MemberData md : current.membersOf(me.clanKey)) {
+                  clanMembers.add(md.name);
+               }
+               if (args.length >= 3) {
+                  ClanSubgroupManager.SubgroupData targetSub = this.subgroupManager.getSubgroup(me.clanKey, args[2]);
+                  if (targetSub != null) {
+                     targetSub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
+                     for (UUID mId : targetSub.members) {
+                        MemberData md = current.members.get(mId);
+                        if (md != null) {
+                           subMembers.add(md.name);
+                        }
+                     }
+                     for (ClanSubgroupManager.SubgroupRole r : targetSub.sortedRoles()) {
+                        allRoles.add(r.name);
+                        if (!ClanSubgroupManager.ROLE_OWNER.equals(r.key)) {
+                           editableRoles.add(r.name);
+                        }
+                        if (!r.system) {
+                           customRoles.add(r.name);
+                        }
+                     }
+                  }
+               }
+               options.addAll(completePlayerSubgroupArgs(args, subNames, clanMembers, subMembers, allRoles, editableRoles, customRoles));
             }
          } else if (args.length == 2) {
             switch (args[0].toLowerCase(Locale.ROOT)) {

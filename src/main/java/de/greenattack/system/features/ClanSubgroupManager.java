@@ -1003,6 +1003,45 @@ final class ClanSubgroupManager {
       return true;
    }
 
+   synchronized boolean setRolePermission(String clanKey, String subgroupKey, String roleKey, String perm, boolean enabled) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || roleKey == null || perm == null || !SUBGROUP_PERMISSIONS.contains(perm)) {
+         return false;
+      }
+      sub.ensureSystemRoles(this.defaultMemberPermissions());
+      SubgroupRole role = sub.roles.get(normalizeKey(roleKey));
+      if (role == null || ROLE_OWNER.equals(role.key)) {
+         return false;
+      }
+      if (enabled) {
+         role.permissions.add(perm);
+      } else {
+         role.permissions.remove(perm);
+      }
+      this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
+      return true;
+   }
+
+   synchronized boolean setRoleWeight(String clanKey, String subgroupKey, String roleKey, int targetWeight, int actorMaxWeight) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || roleKey == null) {
+         return false;
+      }
+      SubgroupRole role = sub.roles.get(normalizeKey(roleKey));
+      if (role == null || role.system) {
+         return false;
+      }
+      int maxAllowed = Math.min(OWNER_WEIGHT - 1, actorMaxWeight - 1);
+      if (targetWeight <= MEMBER_WEIGHT || targetWeight > maxAllowed) {
+         return false;
+      }
+      role.weight = targetWeight;
+      this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
+      return true;
+   }
+
    synchronized boolean adjustRoleWeight(String clanKey, String subgroupKey, String roleKey, int delta, int actorMaxWeight) {
       SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
       if (sub == null || roleKey == null) {
