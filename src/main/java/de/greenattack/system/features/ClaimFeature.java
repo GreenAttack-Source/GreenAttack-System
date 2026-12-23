@@ -2528,18 +2528,10 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          return;
       }
       String ownerLabel = this.displayOwner(claim);
-      String title;
-      String subtitle;
-      if (!claim.clanKey.isEmpty() && !claim.subgroupKey.isEmpty()) {
-         String clanTag = this.displayClanBase(claim);
-         String subName = claim.subgroupName.isBlank() ? claim.subgroupKey : claim.subgroupName;
-         title = claim.title != null && !claim.title.isBlank() ? claim.title : clanTag;
-         subtitle = "&8✦ &bUntergruppe: &f&l" + subName + " &8✦";
-      } else {
-         title = resolveClaimDisplayTitle(claim.title, ownerLabel);
-         subtitle = this.config.getString("defaults.subtitle", "&7Claim geschützt");
-         subtitle = subtitle.replace("%owner%", ownerLabel).replace("%title%", claim.title);
-      }
+      String titleOwner = (!claim.clanKey.isEmpty() && !claim.subgroupKey.isEmpty()) ? this.displayClanBase(claim) : ownerLabel;
+      String title = resolveClaimDisplayTitle(claim.title, titleOwner);
+      String subtitle = this.config.getString("defaults.subtitle", "&7Claim geschützt");
+      subtitle = subtitle.replace("%owner%", titleOwner).replace("%title%", claim.title);
       player.sendTitle(title.isEmpty() ? "" : color(title), color(subtitle), Math.max(0, this.config.getInt("title.fade-in", 5)),
          Math.max(0, this.config.getInt("title.stay", 45)), Math.max(0, this.config.getInt("title.fade-out", 10)));
       this.sendClaimActionBar(player, currentKey, claim);
