@@ -153,4 +153,34 @@ class ClanSubgroupTest {
       var subRoles = ClanFeature.completeAdminSubgroupArgs(new String[]{"subgroup", "TeamWater", "role", "Bauteam", "assign", "Tobia", ""}, java.util.List.of("Bauteam"), java.util.List.of("Tobia"), java.util.List.of("Bauleiter"));
       assertEquals(java.util.List.of("Bauleiter"), subRoles);
    }
+
+   @Test
+   void subgroupDatabaseYamlSerializationRoundTripsMembersAndRoles() {
+      UUID owner = UUID.randomUUID();
+      UUID memberA = UUID.randomUUID();
+      UUID memberB = UUID.randomUUID();
+
+      var src = new ClanSubgroupManager.SubgroupData("bauteam", "Bauteam", owner, 12345L);
+      src.ensureSystemRoles(Set.of("members_view", "roles_view"));
+      src.roles.put("bauleiter", new ClanSubgroupManager.SubgroupRole("bauleiter", "Bauleiter", 50, Set.of("chunks", "settings"), false));
+      src.members.add(memberA);
+      src.members.add(memberB);
+      src.memberRoles.put(memberA, "bauleiter");
+      src.memberRoles.put(memberB, ClanSubgroupManager.ROLE_MEMBER);
+
+      String rolesYaml = ClanSubgroupManager.serializeRolesYaml(src);
+      String membersYaml = ClanSubgroupManager.serializeMembersYaml(src);
+
+      var dst = new ClanSubgroupManager.SubgroupData("bauteam", "Bauteam", owner, 12345L);
+      ClanSubgroupManager.deserializeRolesYaml(rolesYaml, dst, Set.of("members_view", "roles_view"));
+      ClanSubgroupManager.deserializeMembersYaml(membersYaml, dst);
+
+      assertTrue(dst.roles.containsKey("bauleiter"));
+      assertEquals(50, dst.roles.get("bauleiter").weight);
+      assertTrue(dst.roles.get("bauleiter").permissions.contains("chunks"));
+      assertTrue(dst.members.contains(memberA));
+      assertTrue(dst.members.contains(memberB));
+      assertEquals("bauleiter", dst.memberRoles.get(memberA));
+      assertEquals(ClanSubgroupManager.ROLE_MEMBER, dst.memberRoles.get(memberB));
+   }
 }

@@ -7,6 +7,11 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -18,9 +23,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 /**
@@ -54,14 +63,447 @@ final class ClanSubgroupManager {
    private final File dataFile;
    private YamlConfiguration config;
    private final Map<String, Map<String, SubgroupData>> clans = new LinkedHashMap<>();
+   private volatile ClanStorage.DbSettings dbSettings;
+   private volatile boolean dbTableReady;
+   private final ExecutorService dbExecutor;
 
    ClanSubgroupManager(GreenAttackSystemPlugin plugin, boolean mainClanSubgroupsEnabled) {
       this.plugin = plugin;
       File clanDir = new File(plugin.getDataFolder(), "features/clans");
       this.configFile = new File(clanDir, "subgroups.yml");
       this.dataFile = new File(clanDir, "subgroups-data.yml");
+      this.dbExecutor = Executors.newSingleThreadExecutor(task -> {
+         Thread t = new Thread(task, "GreenAttack-ClanSubgroups-DB");
+         t.setDaemon(true);
+         return t;
+      });
       this.reloadConfig(mainClanSubgroupsEnabled);
       this.loadData();
+   }
+
+   void configureDatabase(ClanStorage.DbSettings settings) {
+      this.dbSettings = settings;
+      this.dbTableReady = false;
+      if (settings == null) {
+         return;
+      }
+      if (!this.dbExecutor.isShutdown()) {
+         this.dbExecutor.execute(() -> this.initializeAndMigrateDatabase(settings));
+      }
+   }
+
+   void shutdown() {
+      this.dbExecutor.shutdown();
+      try {
+         if (!this.dbExecutor.awaitTermination(5L, TimeUnit.SECONDS)) {
+            this.dbExecutor.shutdownNow();
+         }
+      } catch (InterruptedException ex) {
+         Thread.currentThread().interrupt();
+         this.dbExecutor.shutdownNow();
+      }
+   }
+
+   private String tableName(ClanStorage.DbSettings settings) {
+      return settings.prefix + "clan_subgroups";
+   }
+
+   private Connection openConnection(ClanStorage.DbSettings settings) throws SQLException {
+      try {
+         Class.forName(settings.driverClass);
+      } catch (ClassNotFoundException ex) {
+         throw new SQLException("JDBC-Treiber nicht gefunden: " + settings.driverClass, ex);
+      }
+      return ResilientJdbc.getConnection(settings.url, settings.user, settings.password);
+   }
+
+   private void ensureTable(Connection connection, ClanStorage.DbSettings settings) throws SQLException {
+      String table = this.tableName(settings);
+      try (Statement stmt = connection.createStatement()) {
+         stmt.executeUpdate("CREATE TABLE IF NOT EXISTS `" + table + "` ("
+            + "`clan_key` VARCHAR(24) NOT NULL, "
+            + "`subgroup_key` VARCHAR(32) NOT NULL, "
+            + "`subgroup_name` VARCHAR(32) NOT NULL, "
+            + "`owner_uuid` VARCHAR(36) NOT NULL DEFAULT '', "
+            + "`pvp_member` TINYINT(1) NOT NULL DEFAULT 0, "
+            + "`explosion` TINYINT(1) NOT NULL DEFAULT 0, "
+            + "`members_yaml` MEDIUMTEXT NOT NULL, "
+            + "`roles_yaml` MEDIUMTEXT NOT NULL, "
+            + "`created_at` BIGINT NOT NULL DEFAULT 0, "
+            + "`updated_at` BIGINT NOT NULL DEFAULT 0, "
+            + "PRIMARY KEY (`clan_key`, `subgroup_key`)"
+            + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      }
+      this.dbTableReady = true;
+   }
+
+   private void initializeAndMigrateDatabase(ClanStorage.DbSettings settings) {
+      try {
+         ResilientJdbc.executeWithRetry(() -> {
+            try (Connection conn = this.openConnection(settings)) {
+               this.ensureTable(conn, settings);
+               // Bestehende lokale Untergruppen (z. B. aus subgroups-data.yml) verlustfrei per INSERT IGNORE übernehmen
+               Map<String, List<SubgroupData>> localSnapshot = this.snapshotAllForMigration();
+               if (!localSnapshot.isEmpty()) {
+                  String table = this.tableName(settings);
+                  String insertIgnore = "INSERT IGNORE INTO `" + table + "` "
+                     + "(`clan_key`,`subgroup_key`,`subgroup_name`,`owner_uuid`,`pvp_member`,`explosion`,`members_yaml`,`roles_yaml`,`created_at`,`updated_at`) "
+                     + "VALUES (?,?,?,?,?,?,?,?,?,?)";
+                  try (PreparedStatement ps = conn.prepareStatement(insertIgnore)) {
+                     long now = System.currentTimeMillis();
+                     for (Map.Entry<String, List<SubgroupData>> entry : localSnapshot.entrySet()) {
+                        for (SubgroupData sub : entry.getValue()) {
+                           ps.setString(1, entry.getKey());
+                           ps.setString(2, sub.key);
+                           ps.setString(3, sub.name);
+                           ps.setString(4, sub.ownerId == null ? "" : sub.ownerId.toString());
+                           ps.setInt(5, sub.pvpMember ? 1 : 0);
+                           ps.setInt(6, sub.explosion ? 1 : 0);
+                           ps.setString(7, serializeMembersYaml(sub));
+                           ps.setString(8, serializeRolesYaml(sub));
+                           ps.setLong(9, sub.createdAt);
+                           ps.setLong(10, now);
+                           ps.addBatch();
+                        }
+                     }
+                     ps.executeBatch();
+                  }
+               }
+            }
+            return null;
+         });
+         int loaded = this.syncFromDatabaseDirect();
+         this.plugin.getLogger().info("[Clan-Untergruppen] MySQL-Sync aktiv (Tabelle: " + this.tableName(settings) + ", " + loaded + " Untergruppen synchronisiert).");
+      } catch (Exception ex) {
+         this.plugin.getLogger().warning("[Clan-Untergruppen] MySQL-Sync konnte beim Start nicht initialisiert werden: " + ResilientJdbc.describeCompact(ex));
+      }
+   }
+
+   private synchronized Map<String, List<SubgroupData>> snapshotAllForMigration() {
+      Map<String, List<SubgroupData>> copy = new LinkedHashMap<>();
+      for (Map.Entry<String, Map<String, SubgroupData>> entry : this.clans.entrySet()) {
+         copy.put(entry.getKey(), new ArrayList<>(entry.getValue().values()));
+      }
+      return copy;
+   }
+
+   int syncFromDatabaseBlocking() {
+      ClanStorage.DbSettings settings = this.dbSettings;
+      if (settings == null || this.dbExecutor.isShutdown()) {
+         return 0;
+      }
+      try {
+         return this.dbExecutor.submit(this::syncFromDatabaseDirect).get(8L, TimeUnit.SECONDS);
+      } catch (InterruptedException ex) {
+         Thread.currentThread().interrupt();
+         return -1;
+      } catch (Exception ex) {
+         return -1;
+      }
+   }
+
+   private int syncFromDatabaseDirect() {
+      ClanStorage.DbSettings settings = this.dbSettings;
+      if (settings == null) {
+         return 0;
+      }
+      try {
+         Map<String, Map<String, SubgroupData>> fresh = ResilientJdbc.executeWithRetry(() -> {
+            Map<String, Map<String, SubgroupData>> loaded = new LinkedHashMap<>();
+            Set<String> defMemberPerms = this.defaultMemberPermissions();
+            try (Connection conn = this.openConnection(settings)) {
+               if (!this.dbTableReady) {
+                  this.ensureTable(conn, settings);
+               }
+               String sql = "SELECT `clan_key`,`subgroup_key`,`subgroup_name`,`owner_uuid`,`pvp_member`,`explosion`,`members_yaml`,`roles_yaml`,`created_at` FROM `"
+                  + this.tableName(settings) + "` ORDER BY `created_at` ASC";
+               try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+                  while (rs.next()) {
+                     String cKey = rs.getString(1);
+                     String sKey = normalizeKey(rs.getString(2));
+                     if (cKey == null || cKey.isBlank() || sKey.isEmpty()) {
+                        continue;
+                     }
+                     String sName = rs.getString(3);
+                     String rawOwner = rs.getString(4);
+                     UUID ownerId = null;
+                     if (rawOwner != null && !rawOwner.isBlank()) {
+                        try {
+                           ownerId = UUID.fromString(rawOwner.trim());
+                        } catch (IllegalArgumentException ignored) {
+                        }
+                     }
+                     SubgroupData data = new SubgroupData(sKey, (sName == null || sName.isBlank()) ? sKey : sName, ownerId, rs.getLong(9));
+                     data.pvpMember = rs.getInt(5) != 0;
+                     data.explosion = rs.getInt(6) != 0;
+                     deserializeRolesYaml(rs.getString(8), data, defMemberPerms);
+                     deserializeMembersYaml(rs.getString(7), data);
+                     loaded.computeIfAbsent(cKey.toLowerCase(Locale.ROOT), k -> new LinkedHashMap<>()).put(sKey, data);
+                  }
+               }
+            }
+            return loaded;
+         });
+         int total = 0;
+         synchronized (this) {
+            this.clans.clear();
+            this.clans.putAll(fresh);
+            for (Map<String, SubgroupData> m : this.clans.values()) {
+               total += m.size();
+            }
+            this.saveData();
+         }
+         return total;
+      } catch (Exception ex) {
+         if (!ResilientJdbc.isTransientConnectionError(ex)) {
+            this.plugin.getLogger().warning("[Clan-Untergruppen] Datenbank-Sync fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+         }
+         return -1;
+      }
+   }
+
+   void triggerAsyncSync() {
+      this.triggerAsyncSync(null);
+   }
+
+   void triggerAsyncSync(Runnable onSyncedMainThread) {
+      ClanStorage.DbSettings settings = this.dbSettings;
+      if (settings != null && !this.dbExecutor.isShutdown()) {
+         this.dbExecutor.execute(() -> {
+            int res = this.syncFromDatabaseDirect();
+            if (res >= 0 && onSyncedMainThread != null && this.plugin.isEnabled()) {
+               org.bukkit.Bukkit.getScheduler().runTask(this.plugin, onSyncedMainThread);
+            }
+         });
+      }
+   }
+
+   private void pushUpsertAsync(String clanKey, SubgroupData sub) {
+      ClanStorage.DbSettings settings = this.dbSettings;
+      if (settings == null || sub == null || this.dbExecutor.isShutdown()) {
+         return;
+      }
+      final String cKey = clanKey.toLowerCase(Locale.ROOT);
+      final String sKey = sub.key;
+      final String sName = sub.name;
+      final String ownerStr = sub.ownerId == null ? "" : sub.ownerId.toString();
+      final int pvp = sub.pvpMember ? 1 : 0;
+      final int expl = sub.explosion ? 1 : 0;
+      final String membersYaml = serializeMembersYaml(sub);
+      final String rolesYaml = serializeRolesYaml(sub);
+      final long createdAt = sub.createdAt;
+      final long updatedAt = System.currentTimeMillis();
+      this.dbExecutor.execute(() -> {
+         try {
+            ResilientJdbc.executeWithRetry(() -> {
+               try (Connection conn = this.openConnection(settings)) {
+                  if (!this.dbTableReady) {
+                     this.ensureTable(conn, settings);
+                  }
+                  String sql = "INSERT INTO `" + this.tableName(settings) + "` "
+                     + "(`clan_key`,`subgroup_key`,`subgroup_name`,`owner_uuid`,`pvp_member`,`explosion`,`members_yaml`,`roles_yaml`,`created_at`,`updated_at`) "
+                     + "VALUES (?,?,?,?,?,?,?,?,?,?) "
+                     + "ON DUPLICATE KEY UPDATE `subgroup_name`=VALUES(`subgroup_name`), `owner_uuid`=VALUES(`owner_uuid`), "
+                     + "`pvp_member`=VALUES(`pvp_member`), `explosion`=VALUES(`explosion`), "
+                     + "`members_yaml`=VALUES(`members_yaml`), `roles_yaml`=VALUES(`roles_yaml`), `updated_at`=VALUES(`updated_at`)";
+                  try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                     ps.setString(1, cKey);
+                     ps.setString(2, sKey);
+                     ps.setString(3, sName);
+                     ps.setString(4, ownerStr);
+                     ps.setInt(5, pvp);
+                     ps.setInt(6, expl);
+                     ps.setString(7, membersYaml);
+                     ps.setString(8, rolesYaml);
+                     ps.setLong(9, createdAt);
+                     ps.setLong(10, updatedAt);
+                     ps.executeUpdate();
+                  }
+               }
+               return null;
+            });
+         } catch (Exception ex) {
+            this.plugin.getLogger().warning("[Clan-Untergruppen] Speichern in Datenbank fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+         }
+      });
+   }
+
+   private void pushDeleteAsync(String clanKey, String subgroupKey) {
+      ClanStorage.DbSettings settings = this.dbSettings;
+      if (settings == null || this.dbExecutor.isShutdown()) {
+         return;
+      }
+      final String cKey = clanKey.toLowerCase(Locale.ROOT);
+      final String sKey = normalizeKey(subgroupKey);
+      this.dbExecutor.execute(() -> {
+         try {
+            ResilientJdbc.executeWithRetry(() -> {
+               try (Connection conn = this.openConnection(settings)) {
+                  if (!this.dbTableReady) {
+                     this.ensureTable(conn, settings);
+                  }
+                  try (PreparedStatement ps = conn.prepareStatement("DELETE FROM `" + this.tableName(settings) + "` WHERE `clan_key`=? AND `subgroup_key`=?")) {
+                     ps.setString(1, cKey);
+                     ps.setString(2, sKey);
+                     ps.executeUpdate();
+                  }
+               }
+               return null;
+            });
+         } catch (Exception ex) {
+            this.plugin.getLogger().warning("[Clan-Untergruppen] Löschen in Datenbank fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+         }
+      });
+   }
+
+   private void pushDeleteClanAsync(String clanKey) {
+      ClanStorage.DbSettings settings = this.dbSettings;
+      if (settings == null || this.dbExecutor.isShutdown()) {
+         return;
+      }
+      final String cKey = clanKey.toLowerCase(Locale.ROOT);
+      this.dbExecutor.execute(() -> {
+         try {
+            ResilientJdbc.executeWithRetry(() -> {
+               try (Connection conn = this.openConnection(settings)) {
+                  if (!this.dbTableReady) {
+                     this.ensureTable(conn, settings);
+                  }
+                  try (PreparedStatement ps = conn.prepareStatement("DELETE FROM `" + this.tableName(settings) + "` WHERE `clan_key`=?")) {
+                     ps.setString(1, cKey);
+                     ps.executeUpdate();
+                  }
+               }
+               return null;
+            });
+         } catch (Exception ex) {
+            this.plugin.getLogger().warning("[Clan-Untergruppen] Clan-Bereinigung in Datenbank fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+         }
+      });
+   }
+
+   private void pushRenameClanAsync(String oldClanKey, String newClanKey) {
+      ClanStorage.DbSettings settings = this.dbSettings;
+      if (settings == null || this.dbExecutor.isShutdown()) {
+         return;
+      }
+      final String oldK = oldClanKey.toLowerCase(Locale.ROOT);
+      final String newK = newClanKey.toLowerCase(Locale.ROOT);
+      this.dbExecutor.execute(() -> {
+         try {
+            ResilientJdbc.executeWithRetry(() -> {
+               try (Connection conn = this.openConnection(settings)) {
+                  if (!this.dbTableReady) {
+                     this.ensureTable(conn, settings);
+                  }
+                  try (PreparedStatement ps = conn.prepareStatement("UPDATE `" + this.tableName(settings) + "` SET `clan_key`=? WHERE `clan_key`=?")) {
+                     ps.setString(1, newK);
+                     ps.setString(2, oldK);
+                     ps.executeUpdate();
+                  }
+               }
+               return null;
+            });
+         } catch (Exception ex) {
+            this.plugin.getLogger().warning("[Clan-Untergruppen] Clan-Umbenennung in Datenbank fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+         }
+      });
+   }
+
+   static String serializeMembersYaml(SubgroupData sub) {
+      YamlConfiguration yaml = new YamlConfiguration();
+      List<String> list = new ArrayList<>();
+      for (UUID id : sub.members) {
+         list.add(id.toString());
+      }
+      yaml.set("members", list);
+      for (Map.Entry<UUID, String> entry : sub.memberRoles.entrySet()) {
+         if (sub.members.contains(entry.getKey())) {
+            yaml.set("member-roles." + entry.getKey(), entry.getValue());
+         }
+      }
+      return yaml.saveToString();
+   }
+
+   static void deserializeMembersYaml(String raw, SubgroupData data) {
+      if (raw == null || raw.isBlank()) {
+         return;
+      }
+      YamlConfiguration yaml = new YamlConfiguration();
+      try {
+         yaml.loadFromString(raw);
+      } catch (InvalidConfigurationException ignored) {
+         return;
+      }
+      for (String mStr : yaml.getStringList("members")) {
+         try {
+            UUID id = UUID.fromString(mStr.trim());
+            if (!id.equals(data.ownerId)) {
+               data.members.add(id);
+            }
+         } catch (IllegalArgumentException ignored) {
+         }
+      }
+      ConfigurationSection mr = yaml.getConfigurationSection("member-roles");
+      if (mr != null) {
+         for (String uuidStr : mr.getKeys(false)) {
+            try {
+               UUID id = UUID.fromString(uuidStr.trim());
+               String assigned = normalizeKey(mr.getString(uuidStr, ROLE_MEMBER));
+               if (data.members.contains(id) && data.roles.containsKey(assigned) && !ROLE_OWNER.equals(assigned)) {
+                  data.memberRoles.put(id, assigned);
+               }
+            } catch (IllegalArgumentException ignored) {
+            }
+         }
+      }
+      for (UUID id : data.members) {
+         data.memberRoles.putIfAbsent(id, ROLE_MEMBER);
+      }
+   }
+
+   static String serializeRolesYaml(SubgroupData sub) {
+      YamlConfiguration yaml = new YamlConfiguration();
+      for (SubgroupRole role : sub.roles.values()) {
+         String base = "roles." + role.key;
+         yaml.set(base + ".name", role.name);
+         yaml.set(base + ".weight", role.weight);
+         yaml.set(base + ".system", role.system);
+         yaml.set(base + ".permissions", new ArrayList<>(role.permissions));
+      }
+      return yaml.saveToString();
+   }
+
+   static void deserializeRolesYaml(String raw, SubgroupData data, Set<String> defMemberPerms) {
+      if (raw != null && !raw.isBlank()) {
+         YamlConfiguration yaml = new YamlConfiguration();
+         try {
+            yaml.loadFromString(raw);
+            ConfigurationSection rolesSec = yaml.getConfigurationSection("roles");
+            if (rolesSec != null) {
+               for (String rKey : rolesSec.getKeys(false)) {
+                  ConfigurationSection rs = rolesSec.getConfigurationSection(rKey);
+                  if (rs == null) {
+                     continue;
+                  }
+                  String normKey = normalizeKey(rKey);
+                  String rName = rs.getString("name", rKey);
+                  int weight = rs.getInt("weight", MEMBER_WEIGHT);
+                  boolean system = rs.getBoolean("system", ROLE_OWNER.equals(normKey) || ROLE_MEMBER.equals(normKey));
+                  Set<String> perms = new LinkedHashSet<>();
+                  for (String p : rs.getStringList("permissions")) {
+                     String low = p == null ? "" : p.trim().toLowerCase(Locale.ROOT);
+                     if (SUBGROUP_PERMISSIONS.contains(low)) {
+                        perms.add(low);
+                     }
+                  }
+                  data.roles.put(normKey, new SubgroupRole(normKey, rName, weight, perms, system));
+               }
+            }
+         } catch (InvalidConfigurationException ignored) {
+         }
+      }
+      data.ensureSystemRoles(defMemberPerms);
    }
 
    synchronized void reloadConfig(boolean mainClanSubgroupsEnabled) {
@@ -358,6 +800,7 @@ final class ClanSubgroupManager {
          }
       }
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return next;
    }
 
@@ -377,6 +820,7 @@ final class ClanSubgroupManager {
       created.ensureSystemRoles(this.defaultMemberPermissions());
       map.put(sKey, created);
       this.saveData();
+      this.pushUpsertAsync(cKey, created);
       return created;
    }
 
@@ -395,6 +839,7 @@ final class ClanSubgroupManager {
             this.clans.remove(cKey);
          }
          this.saveData();
+         this.pushDeleteAsync(cKey, removed.key);
       }
       return removed;
    }
@@ -427,6 +872,10 @@ final class ClanSubgroupManager {
       map.remove(oldKey);
       map.put(newKey, updated);
       this.saveData();
+      if (!newKey.equals(oldKey)) {
+         this.pushDeleteAsync(cKey, oldKey);
+      }
+      this.pushUpsertAsync(cKey, updated);
       return new RenameOutcome(true, updated, "OK");
    }
 
@@ -444,6 +893,7 @@ final class ClanSubgroupManager {
          sub.memberRoles.put(previousOwner, ROLE_MEMBER);
       }
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return true;
    }
 
@@ -458,6 +908,7 @@ final class ClanSubgroupManager {
       sub.members.add(memberId);
       sub.memberRoles.put(memberId, ROLE_MEMBER);
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return true;
    }
 
@@ -471,6 +922,7 @@ final class ClanSubgroupManager {
       }
       sub.memberRoles.remove(memberId);
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return true;
    }
 
@@ -490,6 +942,7 @@ final class ClanSubgroupManager {
       SubgroupRole role = new SubgroupRole(rKey, roleName, safeWeight, new LinkedHashSet<>(this.defaultMemberPermissions()), false);
       sub.roles.put(rKey, role);
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return role;
    }
 
@@ -510,6 +963,7 @@ final class ClanSubgroupManager {
          }
       }
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return true;
    }
 
@@ -529,6 +983,7 @@ final class ClanSubgroupManager {
          role.permissions.add(perm);
       }
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return true;
    }
 
@@ -548,6 +1003,7 @@ final class ClanSubgroupManager {
       }
       role.weight = next;
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return true;
    }
 
@@ -564,6 +1020,7 @@ final class ClanSubgroupManager {
       }
       sub.memberRoles.put(memberId, role.key);
       this.saveData();
+      this.pushUpsertAsync(clanKey, sub);
       return true;
    }
 
@@ -573,15 +1030,17 @@ final class ClanSubgroupManager {
       if (clanKey == null || playerId == null) {
          return;
       }
-      Map<String, SubgroupData> map = this.clans.get(clanKey.toLowerCase(Locale.ROOT));
+      String cKey = clanKey.toLowerCase(Locale.ROOT);
+      Map<String, SubgroupData> map = this.clans.get(cKey);
       if (map == null || map.isEmpty()) {
          return;
       }
       boolean changed = false;
       for (SubgroupData sub : map.values()) {
+         boolean subChanged = false;
          if (sub.members.remove(playerId)) {
             sub.memberRoles.remove(playerId);
-            changed = true;
+            subChanged = true;
          }
          if (playerId.equals(sub.ownerId)) {
             if (!sub.members.isEmpty()) {
@@ -592,7 +1051,11 @@ final class ClanSubgroupManager {
             } else {
                sub.ownerId = null;
             }
+            subChanged = true;
+         }
+         if (subChanged) {
             changed = true;
+            this.pushUpsertAsync(cKey, sub);
          }
       }
       if (changed) {
@@ -604,7 +1067,9 @@ final class ClanSubgroupManager {
       if (clanKey == null || clanKey.isBlank()) {
          return;
       }
-      if (this.clans.remove(clanKey.toLowerCase(Locale.ROOT)) != null) {
+      String cKey = clanKey.toLowerCase(Locale.ROOT);
+      this.pushDeleteClanAsync(cKey);
+      if (this.clans.remove(cKey) != null) {
          this.saveData();
       }
    }
@@ -618,6 +1083,7 @@ final class ClanSubgroupManager {
       if (oldK.equals(newK)) {
          return;
       }
+      this.pushRenameClanAsync(oldK, newK);
       Map<String, SubgroupData> existing = this.clans.remove(oldK);
       if (existing != null) {
          this.clans.put(newK, existing);
@@ -635,7 +1101,17 @@ final class ClanSubgroupManager {
             lower.add(k.toLowerCase(Locale.ROOT));
          }
       }
-      if (this.clans.keySet().removeIf(k -> !lower.contains(k))) {
+      List<String> toRemove = new ArrayList<>();
+      for (String k : this.clans.keySet()) {
+         if (!lower.contains(k)) {
+            toRemove.add(k);
+         }
+      }
+      if (!toRemove.isEmpty()) {
+         for (String k : toRemove) {
+            this.clans.remove(k);
+            this.pushDeleteClanAsync(k);
+         }
          this.saveData();
       }
    }

@@ -647,6 +647,10 @@ public final class ClanMenus {
    };
 
    void openSubgroups(Player player) {
+      this.openSubgroups(player, true);
+   }
+
+   private void openSubgroups(Player player, boolean triggerSync) {
       if (!this.feature.isSubgroupsEnabled()) {
          this.feature.tellSub(player, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
          return;
@@ -671,6 +675,13 @@ public final class ClanMenus {
 
       String clanTag = this.feature.formatTag(clan);
       MenuHolder holder = this.open(player, 45, "&8Untergruppen: &r" + clanTag);
+      if (triggerSync) {
+         sm.triggerAsyncSync(() -> {
+            if (player.isOnline() && player.getOpenInventory().getTopInventory().getHolder() == holder) {
+               this.openSubgroups(player, false);
+            }
+         });
+      }
       this.put(holder, 4, this.item(sm.defaultIconName(), "&b&lUntergruppen &8(" + list.size() + "/" + (maxSub <= 0 ? "∞" : maxSub) + ")", lines(
          "&7Clan: &r" + clanTag + " &8(&e" + clan.name + "&8)",
          "&7Chunk-Limit pro Untergruppe: &f" + (maxChunks <= 0 ? "∞" : maxChunks),

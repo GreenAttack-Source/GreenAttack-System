@@ -238,6 +238,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          for (TresorHolder holder : new ArrayList<>(this.activeTresors.values())) {
             this.closeClanTresors(holder.clanKey, false);
          }
+         if (this.subgroupManager != null) {
+            this.subgroupManager.configureDatabase(null);
+         }
          this.unregisterPlaceholderExpansion();
       } else if (this.placeholderExpansion == null) {
          this.registerPlaceholderExpansion();
@@ -258,6 +261,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.config.getString("database.password", ""),
          this.config.getString("database.table-prefix", "ga_"));
       this.bracketColor = color(this.config.getString("bracket-color", "&7"));
+      if (this.subgroupManager != null) {
+         this.subgroupManager.configureDatabase(this.dbSettings);
+      }
 
       int ownerWeight = Math.max(10, this.config.getInt("owner-weight", 1000));
       int memberWeight = Math.max(0, Math.min(ownerWeight - 2, this.config.getInt("member-weight", 1)));
@@ -346,6 +352,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }
       try {
          this.publishSnapshot(current.loadSnapshot());
+         if (this.subgroupManager != null) {
+            this.subgroupManager.syncFromDatabaseBlocking();
+         }
          if (this.refreshFailures >= 3) {
             this.plugin.getLogger().info("Clan-System: Datenbankverbindung wiederhergestellt.");
          }
@@ -3949,6 +3958,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (scheduled != null) {
          scheduled.cancel(false);
          this.refreshFuture = null;
+      }
+      if (this.subgroupManager != null) {
+         this.subgroupManager.shutdown();
       }
       this.unregisterPlaceholderExpansion();
       ClanStorage current = this.currentStorage();
