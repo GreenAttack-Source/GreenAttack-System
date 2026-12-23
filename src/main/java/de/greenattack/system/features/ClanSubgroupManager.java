@@ -636,7 +636,23 @@ final class ClanSubgroupManager {
       };
    }
 
-   /** Effektives Setting einer Untergruppe: Ist das Haupt-Clan-Setting AUS, bleibt es auch in der Untergruppe immer AUS! */
+   /** Prüft, ob ein Untergruppen-Setting vom Haupt-Clan-Setting abhängt (PvP Member: ja, Explosionen: nein/eigenständig). */
+   static boolean settingDependsOnMainClan(String setting) {
+      if (setting == null) {
+         return true;
+      }
+      return switch (setting.toLowerCase(Locale.ROOT)) {
+         case "explosion", "explosions", "tnt" -> false;
+         default -> true;
+      };
+   }
+
+   /** Effektives Setting einer Untergruppe: PvP Member achtet auf Haupt-Clan (AUS sperrt); Explosionen gelten eigenständig. */
+   static boolean effectiveSetting(String setting, boolean mainClanEnabled, boolean subgroupEnabled) {
+      return settingDependsOnMainClan(setting) ? (mainClanEnabled && subgroupEnabled) : subgroupEnabled;
+   }
+
+   /** Rückwärtskompatible Überladung für hauptabhängige Settings (z. B. PvP Member). */
    static boolean effectiveSetting(boolean mainClanEnabled, boolean subgroupEnabled) {
       return mainClanEnabled && subgroupEnabled;
    }

@@ -86,11 +86,19 @@ class ClanSubgroupTest {
 
    @Test
    void subgroupSettingsRespectMainClanSettingsAndRolesEnforcePermissions() {
-      // Haupt-Clan-Setting AUS sperrt Untergruppen-Setting immer!
-      assertFalse(ClanSubgroupManager.effectiveSetting(false, true));
-      assertFalse(ClanSubgroupManager.effectiveSetting(false, false));
-      assertFalse(ClanSubgroupManager.effectiveSetting(true, false));
-      assertTrue(ClanSubgroupManager.effectiveSetting(true, true));
+      // PvP Member: Haupt-Clan-Setting AUS sperrt Untergruppen-Setting immer!
+      assertTrue(ClanSubgroupManager.settingDependsOnMainClan("pvp_member"));
+      assertFalse(ClanSubgroupManager.effectiveSetting("pvp_member", false, true));
+      assertFalse(ClanSubgroupManager.effectiveSetting("pvp_member", false, false));
+      assertFalse(ClanSubgroupManager.effectiveSetting("pvp_member", true, false));
+      assertTrue(ClanSubgroupManager.effectiveSetting("pvp_member", true, true));
+
+      // Explosionen: unabhängig vom Haupt-Clan-Setting (eigenständig für Untergruppen-Chunks)
+      assertFalse(ClanSubgroupManager.settingDependsOnMainClan("explosion"));
+      assertTrue(ClanSubgroupManager.effectiveSetting("explosion", false, true));
+      assertFalse(ClanSubgroupManager.effectiveSetting("explosion", true, false));
+      assertFalse(ClanSubgroupManager.effectiveSetting("explosion", false, false));
+      assertTrue(ClanSubgroupManager.effectiveSetting("explosion", true, true));
 
       // Untergruppen-Rollen-Validierung
       assertEquals("Bauleiter", ClanSubgroupManager.validateRoleName("&eBauleiter"));

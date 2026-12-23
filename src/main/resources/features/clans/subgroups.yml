@@ -4,8 +4,8 @@
 # - Hauptschalter ebenfalls in features/clans/config.yml (subgroups.enabled).
 # - Bestehende Untergruppen-Dateien werden niemals automatisch vom Plugin gelöscht.
 # - Untergruppen besitzen eigene Rollen, Rechte, Einstellungen (PvP/Explosionen) & Chunks.
-# - Untergruppen-Einstellungen (PvP / Explosionen) achten auf die Haupt-Clan-Einstellungen:
-#   Ist ein Haupt-Setting im Clan AUS, bleibt es auch in der Untergruppe gesperrt/AUS.
+# - PvP Member achtet auf die Haupt-Clan-Einstellung (Haupt-Clan AUS sperrt Untergruppe).
+# - Explosionen gelten eigenständig nur für die Chunks der Untergruppe (unabhängig vom Haupt-Clan).
 # ============================================================
 enabled: true
 

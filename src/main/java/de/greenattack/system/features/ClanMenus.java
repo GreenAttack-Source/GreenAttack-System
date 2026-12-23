@@ -875,9 +875,10 @@ public final class ClanMenus {
       MenuHolder holder = this.open(player, 45, "&8Settings: &b" + sub.name);
       this.put(holder, 4, this.item("COMPARATOR", "&6&lUntergruppen-Einstellungen", lines(
          "&7Untergruppe: &b" + sub.name,
-         "&7Hinweis: Ist eine Einstellung im",
-         "&7Haupt-Clan &cAUS&7, bleibt sie auch",
-         "&7in der Untergruppe gesperrt.")), null);
+         "&7PvP Member richtet sich nach dem Haupt-Clan",
+         "&7(Haupt-Clan &cAUS &7sperrt Untergruppe).",
+         "&7Explosionen gelten &aeigenständig &7nur für",
+         "&7Chunks dieser Untergruppe.")), null);
 
       String[][] entries = {
          {"pvp_member", "IRON_SWORD", "PvP Member", "Erlaubt PvP zwischen Clan-Mitgliedern in Chunks dieser Untergruppe."},
@@ -889,18 +890,27 @@ public final class ClanMenus {
          final String mat = entries[i][1];
          final String label = entries[i][2];
          final String desc = entries[i][3];
+         boolean dependsOnMain = ClanSubgroupManager.settingDependsOnMainClan(key);
          boolean mainOn = this.feature.isClanChunkSettingEnabled(me.clanKey, key);
          boolean subOn = sm.isSubgroupSettingEnabled(me.clanKey, subKey, key);
-         boolean effective = ClanSubgroupManager.effectiveSetting(mainOn, subOn);
-         List<String> lore = lines(
-            "&7" + desc,
-            "",
-            "&7Haupt-Clan: " + (mainOn ? "&aAN" : "&cAUS &8(sperrt Untergruppe)"),
-            "&7Untergruppe: " + (subOn ? "&aAN" : "&cAUS"),
-            "&7Effektiv aktiv: " + (effective ? "&a&lAN" : "&c&lAUS"),
-            "",
-            !canSettings ? "&cKein Recht ('Einstellungen')"
-               : (!mainOn ? "&cErst im Haupt-Clan aktivieren!" : "&e▸ Klick zum Umschalten"));
+         boolean effective = ClanSubgroupManager.effectiveSetting(key, mainOn, subOn);
+         List<String> lore = dependsOnMain
+            ? lines(
+               "&7" + desc,
+               "",
+               "&7Haupt-Clan: " + (mainOn ? "&aAN" : "&cAUS &8(sperrt Untergruppe)"),
+               "&7Untergruppe: " + (subOn ? "&aAN" : "&cAUS"),
+               "&7Effektiv aktiv: " + (effective ? "&a&lAN" : "&c&lAUS"),
+               "",
+               !canSettings ? "&cKein Recht ('Einstellungen')"
+                  : (!mainOn ? "&cErst im Haupt-Clan aktivieren!" : "&e▸ Klick zum Umschalten"))
+            : lines(
+               "&7" + desc,
+               "",
+               "&7Status: " + (effective ? "&a&lAN" : "&c&lAUS"),
+               "&8Unabhängig vom Haupt-Clan-Setting",
+               "",
+               !canSettings ? "&cKein Recht ('Einstellungen')" : "&e▸ Klick zum Umschalten");
          this.put(holder, slots[i], this.item(mat, (effective ? "&a" : "&c") + label, lore),
             canSettings ? (p, right) -> {
                this.feature.toggleSubgroupSettingAction(p, subKey, key, label);

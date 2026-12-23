@@ -766,7 +766,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    boolean isEffectiveSubgroupSettingEnabled(String clanKey, String subgroupKey, String setting) {
       boolean mainOn = this.isClanChunkSettingEnabled(clanKey, setting);
       boolean subOn = this.isClanSubgroupSettingRawEnabled(clanKey, subgroupKey, setting);
-      return ClanSubgroupManager.effectiveSetting(mainOn, subOn);
+      return ClanSubgroupManager.effectiveSetting(setting, mainOn, subOn);
    }
 
    boolean hasSubgroupPerm(Snapshot current, MemberData me, ClanSubgroupManager.SubgroupData sub, String subPerm) {
@@ -1115,7 +1115,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
          return;
       }
-      if (!this.isClanChunkSettingEnabled(me.clanKey, settingKey)) {
+      if (ClanSubgroupManager.settingDependsOnMainClan(settingKey) && !this.isClanChunkSettingEnabled(me.clanKey, settingKey)) {
          this.tellSub(actor, "setting-blocked-by-main",
             "&c%setting% ist im Haupt-Clan aktuell &cAUS&c. Aktiviere es zuerst in den Haupt-Clan-Einstellungen!",
             "setting", settingLabel);
@@ -4524,12 +4524,11 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
             if (args.length == 4) {
                boolean mainPvp = this.isClanChunkSettingEnabled(clan.key, "pvp_member");
-               boolean mainExpl = this.isClanChunkSettingEnabled(clan.key, "explosion");
                this.send(sender, "&6&lSettings für &b" + subData.name + " &7(&r" + tag + "&7): "
-                  + "&7PvP: " + (ClanSubgroupManager.effectiveSetting(mainPvp, subData.pvpMember) ? "&aAN" : "&cAUS")
+                  + "&7PvP: " + (ClanSubgroupManager.effectiveSetting("pvp_member", mainPvp, subData.pvpMember) ? "&aAN" : "&cAUS")
                   + " &8(Haupt: " + (mainPvp ? "AN" : "AUS") + ", Sub: " + (subData.pvpMember ? "AN" : "AUS") + ") &8│ "
-                  + "&7Explosion: " + (ClanSubgroupManager.effectiveSetting(mainExpl, subData.explosion) ? "&aAN" : "&cAUS")
-                  + " &8(Haupt: " + (mainExpl ? "AN" : "AUS") + ", Sub: " + (subData.explosion ? "AN" : "AUS") + ")");
+                  + "&7Explosion: " + (subData.explosion ? "&aAN" : "&cAUS")
+                  + " &8(eigenständig)");
                return;
             }
             String sKey = switch (args[4].toLowerCase(Locale.ROOT)) {
@@ -4551,8 +4550,12 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                next = this.subgroupManager.toggleSubgroupSetting(clan.key, subData.key, sKey);
             }
             boolean mainOn = this.isClanChunkSettingEnabled(clan.key, sKey);
+            boolean eff = ClanSubgroupManager.effectiveSetting(sKey, mainOn, next);
+            String extra = ClanSubgroupManager.settingDependsOnMainClan(sKey)
+               ? " &8(Effektiv: " + (eff ? "&aAN" : "&cAUS") + "&8)"
+               : " &8(unabhängig vom Haupt-Clan)";
             this.send(sender, "&aUntergruppen-Setting &e" + sKey + " &afür &b" + subData.name + " &aauf " + (next ? "&aAN" : "&cAUS")
-               + " &agesetzt. &8(Effektiv: " + (ClanSubgroupManager.effectiveSetting(mainOn, next) ? "&aAN" : "&cAUS") + "&8)");
+               + " &agesetzt." + extra);
          }
          case "chunk", "chunks" -> {
             if (args.length < 5) {

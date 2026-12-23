@@ -1879,6 +1879,7 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          boolean mainEnabled = this.isClanSettingEnabled(claim.clanKey, flag);
          if (!claim.subgroupKey.isEmpty()) {
             return ClanSubgroupManager.effectiveSetting(
+               flag,
                mainEnabled,
                this.plugin.isClanSubgroupSettingEnabled(claim.clanKey, claim.subgroupKey, flag)
             );
