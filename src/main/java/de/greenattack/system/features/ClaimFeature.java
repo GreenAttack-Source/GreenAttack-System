@@ -1009,12 +1009,11 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
 
    public static List<String> formatSubgroupInfoLines(String clanTag, String clanName, String subgroupName, String subgroupOwner, List<String> subgroupMembers) {
       String tagDisplay = (clanTag != null && !clanTag.isBlank()) ? clanTag : ("&e[" + (clanName == null ? "" : clanName) + "]");
-      String clanNameSuffix = (clanName != null && !clanName.isBlank()) ? " &8(&f" + clanName + "&8)" : "";
       String ownerText = (subgroupOwner == null || subgroupOwner.isBlank()) ? "Keiner" : subgroupOwner;
       String membersText = (subgroupMembers == null || subgroupMembers.isEmpty()) ? "&7keine weiteren" : "&f" + String.join(", ", subgroupMembers);
       return List.of(
          "&a&lClan-Untergruppen-Chunk",
-         " &8▪ &7Clan: &r" + tagDisplay + clanNameSuffix + " &8│ &7Untergruppe: &b&l" + (subgroupName == null ? "" : subgroupName),
+         " &8▪ &7Clan: &r" + tagDisplay + " &8│ &7Untergruppe: &b&l" + (subgroupName == null ? "" : subgroupName),
          " &8▪ &7Besitzer: &6★ " + ownerText + " &8│ &7Mitglieder: " + membersText
       );
    }

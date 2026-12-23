@@ -62,7 +62,7 @@ class ClanSubgroupTest {
       var lines = ClaimFeature.formatSubgroupInfoLines("[WATER]", "TeamWater", "Bauteam", "AQUVEX_THUNDER", java.util.List.of("Cediber", "Alex"));
       assertEquals(3, lines.size());
       assertTrue(lines.get(1).contains("[WATER]"));
-      assertTrue(lines.get(1).contains("TeamWater"));
+      assertFalse(lines.get(1).contains("TeamWater"));
       assertTrue(lines.get(1).contains("Bauteam"));
       assertTrue(lines.get(2).contains("AQUVEX_THUNDER"));
       assertTrue(lines.get(2).contains("Cediber, Alex"));
