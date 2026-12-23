@@ -686,6 +686,10 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       return this.clanFeature != null && this.clanFeature.hasClanPermission(playerId, clanKey, permissionKey);
    }
 
+   public boolean canBuildInClanSubgroup(UUID playerId, String clanKey, String subgroupKey) {
+      return this.clanFeature != null && this.clanFeature.canBuildInClanSubgroup(playerId, clanKey, subgroupKey);
+   }
+
    public List<String> getClanMemberNames(String clanKey) {
       return this.clanFeature == null ? List.of() : this.clanFeature.getClanMemberNames(clanKey);
    }

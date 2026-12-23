@@ -1,0 +1,43 @@
+# ============================================================
+# GREENATTACK-SYSTEM - CLAN UNTERGRUPPEN (v5.6.6-Beta)
+# Eigene Konfiguration für Untergruppen innerhalb eines Clans.
+# - Erstellen & Löschen: Clan-Owner und Rollen mit 'subgroups' ("Untergruppen verwalten")
+# - Bearbeiten (Name, Mitglieder, Untergruppen-Chunks): Untergruppen-Besitzer, 'subgroups'-Rolle & Clan-Owner
+# - Untergruppen claimen eigene Chunks mit eigenem Limit (unabhängig vom normalen Clan-Chunk-Limit).
+# ============================================================
+enabled: true
+
+# Maximale Anzahl an Untergruppen pro Clan (0 = unbegrenzt, maximal 21 im GUI)
+max-subgroups-per-clan: 5
+
+# Maximale Anzahl eigener Chunks pro Untergruppe (0 = unbegrenzt)
+max-chunks-per-subgroup: 10
+
+# Maximale Anzahl zusätzlicher Clan-Mitglieder pro Untergruppe (neben dem Besitzer; 0 = unbegrenzt)
+max-members-per-subgroup: 15
+
+# Erlaubte Namenslänge für Untergruppen
+min-name-length: 2
+max-name-length: 20
+
+# Standard-Icon für Untergruppen im Clan-Menü
+default-icon: "CYAN_BANNER"
+
+messages:
+  disabled: "&cClan-Untergruppen sind derzeit deaktiviert."
+  no-create-permission: "&cDu benötigst das Clan-Recht &e'Untergruppen verwalten'&c, um Untergruppen zu erstellen oder zu löschen."
+  no-edit-permission: "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten."
+  invalid-name: "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein (Buchstaben, Zahlen, Leerzeichen, _ oder -)."
+  already-exists: "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits."
+  limit-reached: "&cDein Clan hat das Limit von &e%limit% &cUntergruppen erreicht."
+  member-limit-reached: "&cDiese Untergruppe hat das Mitgliederlimit (&e%limit%&c) erreicht."
+  target-not-in-clan: "&cDieser Spieler ist nicht mehr in deinem Clan."
+  created: "&aUntergruppe &e%name% &awurde erstellt und &f%owner% &aals Besitzer zugewiesen."
+  deleted: "&cUntergruppe &e%name% &cwurde gelöscht (alle zugehörigen Chunks wurden freigegeben)."
+  renamed: "&aUntergruppe wurde in &e%name% &aumbenannt."
+  owner-changed: "&aDer neue Besitzer von &e%name% &aist jetzt &f%owner%&a."
+  member-added: "&a&f%player% &awurde zur Untergruppe &e%name% &ahinzugefügt."
+  member-removed: "&c&f%player% &cwurde aus der Untergruppe &e%name% &centfernt."
+  already-member: "&e%player% &cist bereits Mitglied oder Besitzer dieser Untergruppe."
+  prompt-create: "&aSchreibe den Namen der neuen Untergruppe in den Chat &7(%min%-%max% Zeichen):"
+  prompt-rename: "&aSchreibe den neuen Namen für &e%name% &ain den Chat &7(%min%-%max% Zeichen):"

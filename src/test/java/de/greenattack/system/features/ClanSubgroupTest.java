@@ -1,0 +1,56 @@
+package de.greenattack.system.features;
+
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ClanSubgroupTest {
+
+   @Test
+   void clanModelIncludesSubgroupsPermissionAndLabel() {
+      assertTrue(ClanModel.PERMISSIONS.contains("subgroups"));
+      assertEquals("Untergruppen verwalten", ClanModel.permissionLabel("subgroups"));
+
+      Set<String> parsed = ClanModel.parsePermissions("chunks, subgroups, konto_withdraw");
+      assertTrue(parsed.contains("subgroups"));
+      assertEquals("chunks,subgroups,konto_withdraw", ClanModel.joinPermissions(parsed));
+   }
+
+   @Test
+   void subgroupNameValidationAndNormalizationWork() {
+      assertEquals("Bau Team", ClanSubgroupManager.validateName("&bBau   Team", 2, 20));
+      assertEquals("bau_team", ClanSubgroupManager.normalizeKey("Bau Team"));
+      assertEquals("Grün-Team_1", ClanSubgroupManager.validateName("Grün-Team_1", 2, 20));
+      assertNull(ClanSubgroupManager.validateName("A", 2, 20));
+      assertNull(ClanSubgroupManager.validateName("123456789012345678901", 2, 20));
+      assertNull(ClanSubgroupManager.validateName("Bad$Name!", 2, 20));
+   }
+
+   @Test
+   void subgroupEditAndBuildPermissionsMatchRules() {
+      UUID subOwner = UUID.randomUUID();
+      UUID subMember = UUID.randomUUID();
+      UUID clanAdmin = UUID.randomUUID();
+      UUID otherClanMember = UUID.randomUUID();
+
+      var sub = new ClanSubgroupManager.SubgroupData("bauteam", "Bauteam", subOwner, 1000L);
+      sub.members.add(subMember);
+
+      // Bearbeiten: Besitzer ODER Rolle mit 'subgroups' (bzw. Clan-Owner)
+      assertTrue(ClanSubgroupManager.canEditSubgroup(subOwner, false, sub));
+      assertTrue(ClanSubgroupManager.canEditSubgroup(clanAdmin, true, sub));
+      assertFalse(ClanSubgroupManager.canEditSubgroup(subMember, false, sub));
+      assertFalse(ClanSubgroupManager.canEditSubgroup(otherClanMember, false, sub));
+
+      // Bauen in Untergruppen-Chunks: Besitzer, Mitglied, 'subgroups'-Rolle / Clan-Owner
+      assertTrue(ClanSubgroupManager.canBuildInSubgroup(subOwner, false, sub));
+      assertTrue(ClanSubgroupManager.canBuildInSubgroup(subMember, false, sub));
+      assertTrue(ClanSubgroupManager.canBuildInSubgroup(clanAdmin, true, sub));
+      assertFalse(ClanSubgroupManager.canBuildInSubgroup(otherClanMember, false, sub));
+   }
+}

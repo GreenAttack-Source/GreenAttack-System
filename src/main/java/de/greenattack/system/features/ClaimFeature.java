@@ -882,7 +882,9 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
 
    private static boolean sameClaimGroup(Claim first, Claim second) {
       if (!first.clanKey.isEmpty() || !second.clanKey.isEmpty()) {
-         return !first.clanKey.isEmpty() && first.clanKey.equals(second.clanKey);
+         return !first.clanKey.isEmpty()
+            && first.clanKey.equals(second.clanKey)
+            && first.subgroupKey.equals(second.subgroupKey);
       }
       return first.owner.equals(second.owner);
    }
@@ -2444,6 +2446,10 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          return true;
       }
       if (!claim.clanKey.isEmpty()) {
+         if (!claim.subgroupKey.isEmpty()) {
+            return this.plugin.canBuildInClanSubgroup(player.getUniqueId(), claim.clanKey, claim.subgroupKey)
+               || claim.trusted.containsKey(player.getUniqueId());
+         }
          return this.plugin.isPlayerInClan(player.getUniqueId(), claim.clanKey)
             || claim.trusted.containsKey(player.getUniqueId());
       }
@@ -2759,6 +2765,8 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
                claim.title = section.getString("title", "");
                claim.clanKey = section.getString("clan-key", "");
                claim.clanName = section.getString("clan-name", "");
+               claim.subgroupKey = section.getString("subgroup-key", "");
+               claim.subgroupName = section.getString("subgroup-name", "");
                if (clanFile && claim.clanKey.isEmpty()) {
                   continue;
                }
@@ -2820,6 +2828,10 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          if (!claim.clanKey.isEmpty()) {
             targetData.set(path + ".clan-key", claim.clanKey);
             targetData.set(path + ".clan-name", claim.clanName);
+            if (!claim.subgroupKey.isEmpty()) {
+               targetData.set(path + ".subgroup-key", claim.subgroupKey);
+               targetData.set(path + ".subgroup-name", claim.subgroupName);
+            }
          }
          if (claim.customTp != null) {
             targetData.set(path + ".tp.x", claim.customTp.x);
@@ -2916,11 +2928,111 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       }
       int count = 0;
       for (Claim claim : this.claims.values()) {
-         if (clanKey.equals(claim.clanKey)) {
+         if (clanKey.equals(claim.clanKey) && claim.subgroupKey.isEmpty()) {
             count++;
          }
       }
       return count;
+   }
+
+   public int countSubgroupChunks(String clanKey, String subgroupKey) {
+      if (clanKey == null || clanKey.isEmpty() || subgroupKey == null || subgroupKey.isEmpty()) {
+         return 0;
+      }
+      String normSub = ClanSubgroupManager.normalizeKey(subgroupKey);
+      int count = 0;
+      for (Claim claim : this.claims.values()) {
+         if (clanKey.equals(claim.clanKey) && normSub.equals(claim.subgroupKey)) {
+            count++;
+         }
+      }
+      return count;
+   }
+
+   public String claimSubgroupChunk(Player player, String clanKey, String clanName, String subgroupKey, String subgroupName, int maxSubgroupChunks) {
+      if (!this.isEnabled()) {
+         return "&cDas Claim-Feature ist deaktiviert.";
+      }
+      Chunk chunk = player.getLocation().getChunk();
+      if (this.isDisabledWorld(chunk.getWorld().getName())) {
+         return "&cClaims sind in dieser Welt deaktiviert.";
+      }
+      ChunkKey key = key(chunk);
+      Claim existing = this.claims.get(key);
+      if (existing != null) {
+         return "&cDieser Chunk gehört bereits &e" + this.displayOwner(existing) + "&c.";
+      }
+      String normSub = ClanSubgroupManager.normalizeKey(subgroupKey);
+      int current = this.countSubgroupChunks(clanKey, normSub);
+      if (maxSubgroupChunks > 0 && current >= maxSubgroupChunks) {
+         return "&cDie Untergruppe &e" + subgroupName + " &chat das Chunk-Limit (&e" + maxSubgroupChunks + "&c) erreicht.";
+      }
+      Claim claim = new Claim(player.getUniqueId(), player.getName());
+      claim.clanKey = clanKey;
+      claim.clanName = clanName;
+      claim.subgroupKey = normSub;
+      claim.subgroupName = subgroupName == null ? "" : subgroupName;
+      this.inheritAdjacentTitle(key, claim);
+      this.claims.put(key, claim);
+      if (!this.saveClaims()) {
+         this.claims.remove(key);
+         return "&cDer Untergruppen-Chunk konnte nicht gespeichert werden.";
+      }
+      this.rebuildConnectedClaimCounts();
+      String limitText = maxSubgroupChunks <= 0 ? "∞" : Integer.toString(maxSubgroupChunks);
+      return "&aUntergruppen-Chunk für &b" + subgroupName + " &7(&e" + clanName + "&7) &agesichert. &7(&f" + (current + 1) + "&7/&f" + limitText + "&7)";
+   }
+
+   public String unclaimSubgroupChunk(Player player, String clanKey, String subgroupKey, String subgroupName) {
+      if (!this.isEnabled()) {
+         return "&cDas Claim-Feature ist deaktiviert.";
+      }
+      String normSub = ClanSubgroupManager.normalizeKey(subgroupKey);
+      ChunkKey key = key(player.getLocation().getChunk());
+      Claim existing = this.claims.get(key);
+      if (existing == null || !clanKey.equals(existing.clanKey) || !normSub.equals(existing.subgroupKey)) {
+         return "&cDieser Chunk gehört nicht zur Untergruppe &e" + subgroupName + "&c.";
+      }
+      this.claims.remove(key);
+      if (!this.saveClaims()) {
+         this.claims.put(key, existing);
+         return "&cDer Untergruppen-Chunk konnte nicht freigegeben werden.";
+      }
+      this.rebuildConnectedClaimCounts();
+      return "&aDer Untergruppen-Chunk von &b" + subgroupName + " &aist jetzt wieder frei.";
+   }
+
+   public void removeSubgroupChunks(String clanKey, String subgroupKey) {
+      if (clanKey == null || clanKey.isEmpty() || subgroupKey == null || subgroupKey.isEmpty()) {
+         return;
+      }
+      String normSub = ClanSubgroupManager.normalizeKey(subgroupKey);
+      boolean removed = this.claims.entrySet().removeIf(entry ->
+         clanKey.equals(entry.getValue().clanKey) && normSub.equals(entry.getValue().subgroupKey));
+      if (removed) {
+         this.saveClaims();
+         this.rebuildConnectedClaimCounts();
+      }
+   }
+
+   public void renameSubgroupChunks(String clanKey, String oldSubKey, String newSubKey, String newSubName) {
+      if (clanKey == null || oldSubKey == null || newSubKey == null) {
+         return;
+      }
+      String normOld = ClanSubgroupManager.normalizeKey(oldSubKey);
+      String normNew = ClanSubgroupManager.normalizeKey(newSubKey);
+      boolean changed = false;
+      for (Claim claim : this.claims.values()) {
+         if (clanKey.equals(claim.clanKey) && normOld.equals(claim.subgroupKey)) {
+            claim.subgroupKey = normNew;
+            claim.subgroupName = newSubName == null ? "" : newSubName;
+            changed = true;
+         }
+      }
+      if (changed) {
+         this.saveClaims();
+         this.rebuildConnectedClaimCounts();
+      }
    }
 
    public List<String> listClanChunks(String clanKey) {
@@ -3004,8 +3116,8 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       }
       ChunkKey key = key(player.getLocation().getChunk());
       Claim existing = this.claims.get(key);
-      if (existing == null || !clanKey.equals(existing.clanKey)) {
-         return "&cDieser Chunk gehört nicht deinem Clan.";
+      if (existing == null || !clanKey.equals(existing.clanKey) || !existing.subgroupKey.isEmpty()) {
+         return "&cDieser Chunk gehört nicht zu den normalen Clan-Chunks deines Clans.";
       }
       this.claims.remove(key);
       if (!this.saveClaims()) {
@@ -3079,6 +3191,8 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       private String title = "";
       private String clanKey = "";
       private String clanName = "";
+      private String subgroupKey = "";
+      private String subgroupName = "";
       private TeleportPoint customTp;
       private boolean explosion = false;
       private Claim(UUID owner, String ownerName) {
@@ -3086,7 +3200,12 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          this.ownerName = ownerName;
       }
       private String displayOwner() {
-         return !this.clanName.isEmpty() ? "Clan " + this.clanName : this.ownerName;
+         if (!this.clanName.isEmpty()) {
+            return !this.subgroupName.isEmpty()
+               ? "Clan " + this.clanName + " (" + this.subgroupName + ")"
+               : "Clan " + this.clanName;
+         }
+         return this.ownerName;
       }
    }
 

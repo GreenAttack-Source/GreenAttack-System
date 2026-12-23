@@ -20,7 +20,7 @@ final class ClanModel {
    /** Rechte, die einer Rolle zugewiesen werden können. Der Owner hat immer alle. */
    static final List<String> PERMISSIONS = List.of(
       "roles_view", "roles_edit", "members_view", "invite", "kick", "role_assign", "home_use", "home_set",
-      "chunks", "color", "rename", "tag", "settings", "konto_withdraw");
+      "chunks", "subgroups", "color", "rename", "tag", "settings", "konto_withdraw");
 
    private ClanModel() {
    }
@@ -45,6 +45,8 @@ final class ClanModel {
             return "Clan-Homes setzen/löschen";
          case "chunks":
             return "Clan-Chunks verwalten";
+         case "subgroups":
+            return "Untergruppen verwalten";
          case "color":
             return "Tag-Farbe ändern";
          case "rename":

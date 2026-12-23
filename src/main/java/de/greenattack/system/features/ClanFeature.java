@@ -135,6 +135,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    private int refreshFailures;
    private Object placeholderExpansion;
    private ClanMenus menus;
+   private ClanSubgroupManager subgroupManager;
    private boolean luckPermsWarningLogged;
 
    static final class Invite {
@@ -213,6 +214,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
          }
 
+         this.subgroupManager = new ClanSubgroupManager(plugin);
          this.applyConfig();
          int interval = Math.max(5, this.config.getInt("cache-refresh-seconds", 30));
          this.refreshFuture = this.worker.scheduleWithFixedDelay(this::refreshTask, 3L, interval, TimeUnit.SECONDS);
@@ -225,6 +227,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
 
    public void reloadFeature() {
       super.reload();
+      if (this.subgroupManager != null) {
+         this.subgroupManager.reloadConfig();
+      }
       if (this.migrateLegacyColorMessages()) {
          this.save();
       }
@@ -368,6 +373,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             ClaimFeature claimFeature = this.plugin.getClaimFeature();
             if (claimFeature != null && this.isEnabled()) {
                claimFeature.pruneOrphanClanChunks(updated.clans.keySet());
+            }
+            if (this.subgroupManager != null && this.isEnabled()) {
+               this.subgroupManager.pruneOrphanClans(updated.clans.keySet());
             }
          });
       }
@@ -712,6 +720,326 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       return member != null && clanKey.equals(member.clanKey) && current.can(member, permission);
    }
 
+   public boolean canBuildInClanSubgroup(UUID playerId, String clanKey, String subgroupKey) {
+      if (playerId == null || clanKey == null || clanKey.isEmpty() || subgroupKey == null || subgroupKey.isEmpty()) {
+         return false;
+      }
+      Snapshot current = this.snapshot;
+      MemberData member = current.members.get(playerId);
+      if (member == null || !clanKey.equals(member.clanKey)) {
+         return false;
+      }
+      boolean hasManage = current.can(member, "subgroups");
+      if (hasManage) {
+         return true;
+      }
+      if (this.subgroupManager == null) {
+         return false;
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(clanKey, subgroupKey);
+      return ClanSubgroupManager.canBuildInSubgroup(playerId, false, sub);
+   }
+
+   ClanSubgroupManager subgroups() {
+      return this.subgroupManager;
+   }
+
+   boolean isSubgroupsEnabled() {
+      return this.subgroupManager != null && this.subgroupManager.isEnabled();
+   }
+
+   int countSubgroupChunks(String clanKey, String subgroupKey) {
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      return claimFeature == null ? 0 : claimFeature.countSubgroupChunks(clanKey, subgroupKey);
+   }
+
+   void tellSub(CommandSender sender, String key, String fallback, String... pairs) {
+      String text = this.subgroupManager == null ? fallback : this.subgroupManager.message(key, fallback);
+      for (int i = 0; i + 1 < pairs.length; i += 2) {
+         text = text.replace("%" + pairs[i] + "%", pairs[i + 1] == null ? "" : pairs[i + 1]);
+      }
+      this.send(sender, text);
+   }
+
+   void createSubgroupWithOwner(Player actor, String rawName, UUID ownerId) {
+      if (!this.isSubgroupsEnabled()) {
+         this.tellSub(actor, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         this.tell(actor, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
+      if (!current.can(me, "subgroups")) {
+         this.tellSub(actor, "no-create-permission", "&cDu benötigst das Clan-Recht &e'Untergruppen verwalten'&c, um Untergruppen zu erstellen oder zu löschen.");
+         return;
+      }
+      String validName = this.subgroupManager.validateName(rawName);
+      if (validName == null) {
+         this.tellSub(actor, "invalid-name", "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein.",
+            "min", Integer.toString(this.subgroupManager.minNameLength()),
+            "max", Integer.toString(this.subgroupManager.maxNameLength()));
+         return;
+      }
+      int maxSub = this.subgroupManager.maxSubgroupsPerClan();
+      if (maxSub > 0 && this.subgroupManager.listSubgroups(me.clanKey).size() >= maxSub) {
+         this.tellSub(actor, "limit-reached", "&cDein Clan hat das Limit von &e%limit% &cUntergruppen erreicht.",
+            "limit", Integer.toString(maxSub));
+         return;
+      }
+      MemberData targetOwner = current.members.get(ownerId);
+      if (targetOwner == null || !me.clanKey.equals(targetOwner.clanKey)) {
+         this.tellSub(actor, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
+         return;
+      }
+      ClanSubgroupManager.SubgroupData created = this.subgroupManager.createSubgroup(me.clanKey, validName, ownerId);
+      if (created == null) {
+         this.tellSub(actor, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.",
+            "name", validName);
+         return;
+      }
+      this.tellSub(actor, "created", "&aUntergruppe &e%name% &awurde erstellt und &f%owner% &aals Besitzer zugewiesen.",
+         "name", created.name, "owner", targetOwner.name);
+      Player onlineOwner = Bukkit.getPlayer(ownerId);
+      if (onlineOwner != null && !ownerId.equals(actor.getUniqueId())) {
+         this.send(onlineOwner, "&aDu wurdest als Besitzer der Clan-Untergruppe &e" + created.name + " &aeingetragen!");
+      }
+      if (this.menus != null) {
+         this.menus.openSubgroupDetail(actor, created.key);
+      }
+   }
+
+   void deleteSubgroup(Player actor, String subgroupKey) {
+      if (!this.isSubgroupsEnabled()) {
+         this.tellSub(actor, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null || !current.can(me, "subgroups")) {
+         this.tellSub(actor, "no-create-permission", "&cDu benötigst das Clan-Recht &e'Untergruppen verwalten'&c, um Untergruppen zu erstellen oder zu löschen.");
+         return;
+      }
+      ClanSubgroupManager.SubgroupData deleted = this.subgroupManager.deleteSubgroup(me.clanKey, subgroupKey);
+      if (deleted == null) {
+         return;
+      }
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      if (claimFeature != null) {
+         claimFeature.removeSubgroupChunks(me.clanKey, deleted.key);
+      }
+      this.tellSub(actor, "deleted", "&cUntergruppe &e%name% &cwurde gelöscht (alle zugehörigen Chunks wurden freigegeben).",
+         "name", deleted.name);
+      if (this.menus != null) {
+         this.menus.openSubgroups(actor);
+      }
+   }
+
+   void renameSubgroup(Player actor, String subgroupKey, String rawName) {
+      if (!this.isSubgroupsEnabled()) {
+         this.tellSub(actor, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (existing == null) {
+         return;
+      }
+      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
+         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+         return;
+      }
+      String validName = this.subgroupManager.validateName(rawName);
+      if (validName == null) {
+         this.tellSub(actor, "invalid-name", "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein.",
+            "min", Integer.toString(this.subgroupManager.minNameLength()),
+            "max", Integer.toString(this.subgroupManager.maxNameLength()));
+         if (this.menus != null) {
+            this.menus.openSubgroupDetail(actor, existing.key);
+         }
+         return;
+      }
+      ClanSubgroupManager.RenameOutcome outcome = this.subgroupManager.renameSubgroup(me.clanKey, existing.key, validName);
+      if (!outcome.success()) {
+         if ("EXISTS".equals(outcome.reason())) {
+            this.tellSub(actor, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.",
+               "name", validName);
+         }
+         if (this.menus != null) {
+            this.menus.openSubgroupDetail(actor, existing.key);
+         }
+         return;
+      }
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      if (claimFeature != null) {
+         claimFeature.renameSubgroupChunks(me.clanKey, existing.key, outcome.updated().key, outcome.updated().name);
+      }
+      this.tellSub(actor, "renamed", "&aUntergruppe wurde in &e%name% &aumbenannt.", "name", outcome.updated().name);
+      if (this.menus != null) {
+         this.menus.openSubgroupDetail(actor, outcome.updated().key);
+      }
+   }
+
+   void setSubgroupOwner(Player actor, String subgroupKey, UUID newOwnerId) {
+      if (!this.isSubgroupsEnabled()) {
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (existing == null) {
+         return;
+      }
+      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
+         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+         return;
+      }
+      MemberData target = current.members.get(newOwnerId);
+      if (target == null || !me.clanKey.equals(target.clanKey)) {
+         this.tellSub(actor, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
+         return;
+      }
+      if (this.subgroupManager.setOwner(me.clanKey, existing.key, newOwnerId)) {
+         this.tellSub(actor, "owner-changed", "&aDer neue Besitzer von &e%name% &aist jetzt &f%owner%&a.",
+            "name", existing.name, "owner", target.name);
+         Player onlineTarget = Bukkit.getPlayer(newOwnerId);
+         if (onlineTarget != null && !newOwnerId.equals(actor.getUniqueId())) {
+            this.send(onlineTarget, "&aDu bist jetzt Besitzer der Clan-Untergruppe &e" + existing.name + "&a!");
+         }
+      }
+      if (this.menus != null) {
+         this.menus.openSubgroupDetail(actor, existing.key);
+      }
+   }
+
+   void addSubgroupMember(Player actor, String subgroupKey, UUID memberId) {
+      if (!this.isSubgroupsEnabled()) {
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (existing == null) {
+         return;
+      }
+      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
+         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+         return;
+      }
+      MemberData target = current.members.get(memberId);
+      if (target == null || !me.clanKey.equals(target.clanKey)) {
+         this.tellSub(actor, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
+         return;
+      }
+      int maxMem = this.subgroupManager.maxMembersPerSubgroup();
+      if (maxMem > 0 && existing.members.size() >= maxMem) {
+         this.tellSub(actor, "member-limit-reached", "&cDiese Untergruppe hat das Mitgliederlimit (&e%limit%&c) erreicht.",
+            "limit", Integer.toString(maxMem));
+         return;
+      }
+      if (!this.subgroupManager.addMember(me.clanKey, existing.key, memberId)) {
+         this.tellSub(actor, "already-member", "&e%player% &cist bereits Mitglied oder Besitzer dieser Untergruppe.",
+            "player", target.name);
+         return;
+      }
+      this.tellSub(actor, "member-added", "&a&f%player% &awurde zur Untergruppe &e%name% &ahinzugefügt.",
+         "player", target.name, "name", existing.name);
+      Player onlineTarget = Bukkit.getPlayer(memberId);
+      if (onlineTarget != null && !memberId.equals(actor.getUniqueId())) {
+         this.send(onlineTarget, "&aDu wurdest zur Clan-Untergruppe &e" + existing.name + " &ahinzugefügt!");
+      }
+   }
+
+   void removeSubgroupMember(Player actor, String subgroupKey, UUID memberId) {
+      if (!this.isSubgroupsEnabled()) {
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (existing == null) {
+         return;
+      }
+      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
+         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+         return;
+      }
+      MemberData target = current.members.get(memberId);
+      String targetName = target != null ? target.name : memberId.toString().substring(0, 8);
+      if (this.subgroupManager.removeMember(me.clanKey, existing.key, memberId)) {
+         this.tellSub(actor, "member-removed", "&c&f%player% &cwurde aus der Untergruppe &e%name% &centfernt.",
+            "player", targetName, "name", existing.name);
+      }
+   }
+
+   void claimSubgroupChunk(Player actor, String subgroupKey) {
+      if (!this.isSubgroupsEnabled()) {
+         this.tellSub(actor, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         return;
+      }
+      ClanData clan = current.clans.get(me.clanKey);
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (clan == null || sub == null) {
+         return;
+      }
+      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), sub)) {
+         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+         return;
+      }
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      if (claimFeature == null) {
+         this.send(actor, "&cDas Claim-Feature ist nicht verfügbar.");
+         return;
+      }
+      this.send(actor, claimFeature.claimSubgroupChunk(actor, clan.key, clan.name, sub.key, sub.name, this.subgroupManager.maxChunksPerSubgroup()));
+   }
+
+   void unclaimSubgroupChunk(Player actor, String subgroupKey) {
+      if (!this.isSubgroupsEnabled()) {
+         this.tellSub(actor, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null) {
+         return;
+      }
+      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), sub)) {
+         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+         return;
+      }
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      if (claimFeature == null) {
+         this.send(actor, "&cDas Claim-Feature ist nicht verfügbar.");
+         return;
+      }
+      this.send(actor, claimFeature.unclaimSubgroupChunk(actor, me.clanKey, sub.key, sub.name));
+   }
+
    public String formattedClanTag(String clanKey) {
       if (clanKey == null || clanKey.isEmpty()) {
          return "";
@@ -1025,6 +1353,21 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             if (player != null) {
                String[] subArgs = args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0];
                this.handleClanKonto(player, subArgs);
+            }
+            break;
+         }
+         case "untergruppe":
+         case "untergruppen":
+         case "subgroup":
+         case "subgroups":
+         case "sub": {
+            Player player = this.requirePlayer(sender);
+            if (player != null) {
+               if (!this.isSubgroupsEnabled()) {
+                  this.tellSub(player, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
+               } else if (this.menus != null) {
+                  this.menus.openSubgroups(player);
+               }
             }
             break;
          }
@@ -1459,6 +1802,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             return;
          }
          this.closeTresorsForPlayer(id);
+         if (this.subgroupManager != null) {
+            this.subgroupManager.removePlayerFromClan(result.b, id);
+         }
          this.tell(sender, "messages.left", "&aDu hast den Clan &e%clan% &averlassen.", "clan", result.a);
          this.sendToClan(result.b, this.msg("messages.left-notify", "&e%player% &7hat den Clan verlassen.", "player", playerName), id);
       });
@@ -1591,6 +1937,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             return;
          }
          this.closeClanTresors(expectedClanKey, true);
+         if (this.subgroupManager != null) {
+            this.subgroupManager.removeClan(expectedClanKey);
+         }
          ClaimFeature claimFeature = this.plugin.getClaimFeature();
          if (claimFeature != null) {
             claimFeature.removeClanChunks(expectedClanKey);
@@ -1821,11 +2170,15 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          }
          storage.removeMember(target.uuid);
          this.publishSnapshot(storage.loadSnapshot());
-         return new Res("OK", target.name, target.uuid.toString());
+         return new Res("OK", target.name, target.uuid.toString() + "|" + actor.clanKey);
       }, result -> {
          if (!this.commonError(player, result)) {
             this.tell(player, "messages.kick-done", "&e%player% &awurde aus dem Clan geworfen.", "player", result.a);
-            UUID targetId = UUID.fromString(result.b);
+            String[] kickParts = result.b.split("\\|", 2);
+            UUID targetId = UUID.fromString(kickParts[0]);
+            if (this.subgroupManager != null && kickParts.length > 1) {
+               this.subgroupManager.removePlayerFromClan(kickParts[1], targetId);
+            }
             this.closeTresorsForPlayer(targetId);
             Player online = Bukkit.getPlayer(targetId);
             if (online != null) {
@@ -2401,6 +2754,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                ClaimFeature claimFeature = this.plugin.getClaimFeature();
                if (claimFeature != null) {
                   claimFeature.renameClanChunks(oldKey, newKey, result.a);
+               }
+               if (this.subgroupManager != null) {
+                  this.subgroupManager.renameClan(oldKey, newKey);
                }
                this.tell(player, "messages.rename-done", "&aDein Clan heißt jetzt &e%clan%&a.", "clan", result.a);
                this.sendToClan(newKey, this.msg("messages.rename-notify", "&7Der Clan heißt jetzt &e%clan%&7.", "clan", result.a), id);
@@ -3612,6 +3968,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }, result -> {
          if (result.status.equals("OK")) {
             this.closeClanTresors(pending.clanKey(), true);
+            if (this.subgroupManager != null) {
+               this.subgroupManager.removeClan(pending.clanKey());
+            }
             ClaimFeature claimFeature = this.plugin.getClaimFeature();
             if (claimFeature != null) {
                claimFeature.removeClanChunks(pending.clanKey());
@@ -3697,6 +4056,42 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             } else {
                this.buyColor(player, parsed, () -> this.reopen(ui, player, "colors"));
             }
+            break;
+         }
+         case "subgroup-create": {
+            if (!this.isSubgroupsEnabled()) {
+               this.tellSub(player, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
+               break;
+            }
+            String validName = this.subgroupManager.validateName(text);
+            if (validName == null) {
+               this.tellSub(player, "invalid-name", "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein.",
+                  "min", Integer.toString(this.subgroupManager.minNameLength()),
+                  "max", Integer.toString(this.subgroupManager.maxNameLength()));
+               if (ui != null) {
+                  ui.openSubgroups(player);
+               }
+               break;
+            }
+            MemberData me = this.snapshot.members.get(player.getUniqueId());
+            if (me == null) {
+               break;
+            }
+            if (this.subgroupManager.getSubgroup(me.clanKey, validName) != null) {
+               this.tellSub(player, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.",
+                  "name", validName);
+               if (ui != null) {
+                  ui.openSubgroups(player);
+               }
+               break;
+            }
+            if (ui != null) {
+               ui.openSubgroupOwnerPicker(player, validName, null);
+            }
+            break;
+         }
+         case "subgroup-rename": {
+            this.renameSubgroup(player, prompt.context, text);
             break;
          }
          default:
@@ -4090,7 +4485,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          MemberData me = current.members.get(player.getUniqueId());
          if (args.length == 1) {
             options.addAll(Arrays.asList("menu", "create", "invite", "accept", "deny", "join", "leave", "delete", "info", "list", "top", "members", "kick", "setrole", "roles",
-               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "konto", "transfer", "help"));
+               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "konto", "untergruppe", "subgroups", "transfer", "help"));
             PendingDeleteConfirmation pending = this.pendingDeleteConfirmations.get(player.getUniqueId());
             if (me == null || !ClanModel.OWNER.equals(me.roleKey) || pending == null || !pending.clanKey().equals(me.clanKey)
                || (!player.hasPermission(DELETE_CONFIRM_BYPASS_PERMISSION) && pending.expiresAt() <= System.currentTimeMillis())) {

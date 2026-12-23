@@ -189,6 +189,17 @@ public final class ClanMenus {
                "&aKlick zum Öffnen &7(oder &f/clan konto&7)")),
             (p, right) -> this.feature.openClanKonto(p));
       }
+      if (this.feature.isSubgroupsEnabled()) {
+         ClanSubgroupManager sm = this.feature.subgroups();
+         int subCount = sm.listSubgroups(me.clanKey).size();
+         int maxSub = sm.maxSubgroupsPerClan();
+         this.put(holder, 22, this.item(sm.defaultIconName(), "&b&lUntergruppen", lines(
+               "&7Untergruppen: &f" + subCount + "&7/&f" + (maxSub <= 0 ? "∞" : maxSub),
+               "&7Eigene Gruppen mit Besitzer, Mitgliedern",
+               "&7& eigenen Untergruppen-Chunks.",
+               "&aKlick zum Öffnen &7(oder &f/clan untergruppe&7)")),
+            (p, right) -> this.openSubgroups(p));
+      }
       if (ClanModel.OWNER.equals(me.roleKey)) {
          this.put(holder, 27, this.item("TNT", "&cClan löschen", lines("&7Klick: &f/clan delete", "&7Die Löschung muss bestätigt werden.")), (p, right) -> {
             p.closeInventory();
@@ -418,6 +429,8 @@ public final class ClanMenus {
       for (String permission : ClanModel.PERMISSIONS) {
          if (slot == 17) {
             slot = 19;
+         } else if (slot == 26) {
+            slot = 28;
          }
          boolean on = role.permissions.contains(permission);
          final String key = permission;
@@ -622,6 +635,329 @@ public final class ClanMenus {
       } else {
          this.put(holder, 40, this.item("BARRIER", "&cSchließen", lines()), (p, right) -> p.closeInventory());
       }
+      this.show(player, holder);
+   }
+
+   // ------------------------------------------------------------------ Untergruppen
+
+   private static final int[] SUBGROUP_SLOTS = {
+      10, 11, 12, 13, 14, 15, 16,
+      19, 20, 21, 22, 23, 24, 25,
+      28, 29, 30, 31, 32, 33, 34
+   };
+
+   void openSubgroups(Player player) {
+      if (!this.feature.isSubgroupsEnabled()) {
+         this.feature.tellSub(player, "disabled", "&cClan-Untergruppen sind derzeit deaktiviert.");
+         return;
+      }
+      Snapshot current = this.feature.snapshot();
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.openNoClan(player);
+         return;
+      }
+      ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.openNoClan(player);
+         return;
+      }
+
+      ClanSubgroupManager sm = this.feature.subgroups();
+      List<ClanSubgroupManager.SubgroupData> list = sm.listSubgroups(me.clanKey);
+      int maxSub = sm.maxSubgroupsPerClan();
+      int maxChunks = sm.maxChunksPerSubgroup();
+      boolean canManage = current.can(me, "subgroups");
+
+      MenuHolder holder = this.open(player, 45, "&8Untergruppen: &b" + clan.name);
+      this.put(holder, 4, this.item(sm.defaultIconName(), "&b&lUntergruppen &8(" + list.size() + "/" + (maxSub <= 0 ? "∞" : maxSub) + ")", lines(
+         "&7Clan: &e" + clan.name,
+         "&7Chunk-Limit pro Untergruppe: &f" + (maxChunks <= 0 ? "∞" : maxChunks),
+         "&7Verwalten-Recht: " + (canManage ? "&aJa" : "&7Nur eigene Untergruppen"))), null);
+
+      if (list.isEmpty()) {
+         this.put(holder, 22, this.item("PAPER", "&7Noch keine Untergruppen", lines(
+            canManage ? "&7Klicke unten auf &a+ Untergruppe erstellen&7."
+               : "&7Rollen mit &e'Untergruppen verwalten' &7können welche anlegen.")), null);
+      } else {
+         for (int i = 0; i < list.size() && i < SUBGROUP_SLOTS.length; i++) {
+            ClanSubgroupManager.SubgroupData sub = list.get(i);
+            MemberData ownerMember = sub.ownerId == null ? null : current.members.get(sub.ownerId);
+            String ownerName = ownerMember != null ? ownerMember.name : "&cKein Besitzer";
+            int chunks = this.feature.countSubgroupChunks(me.clanKey, sub.key);
+            boolean canEdit = ClanSubgroupManager.canEditSubgroup(player.getUniqueId(), canManage, sub);
+            boolean isMember = player.getUniqueId().equals(sub.ownerId) || sub.members.contains(player.getUniqueId());
+            List<String> lore = lines(
+               "&7Besitzer: &e" + ownerName,
+               "&7Mitglieder: &f" + sub.members.size() + " &8(+ Besitzer)",
+               "&7Chunks: &f" + chunks + "&7/&f" + (maxChunks <= 0 ? "∞" : maxChunks),
+               "&7Dein Status: " + (player.getUniqueId().equals(sub.ownerId) ? "&6Besitzer" : (isMember ? "&aMitglied" : (canManage ? "&bVerwalter" : "&7Kein Mitglied"))),
+               "",
+               canEdit ? "&a▸ Klick zum Bearbeiten" : "&7▸ Klick zum Ansehen");
+            final String subKey = sub.key;
+            this.put(holder, SUBGROUP_SLOTS[i], this.item(sm.defaultIconName(), "&b&l" + sub.name, lore),
+               (p, right) -> this.openSubgroupDetail(p, subKey));
+         }
+      }
+
+      if (canManage) {
+         boolean limitReached = maxSub > 0 && list.size() >= maxSub;
+         this.put(holder, 39, this.item(limitReached ? "GRAY_DYE" : "LIME_CONCRETE",
+            limitReached ? "&7Limit erreicht" : "&a&l+ Untergruppe erstellen", lines(
+               limitReached ? "&cMaximale Anzahl (&e" + maxSub + "&c) erreicht." : "&7Name per Chat eingeben und danach",
+               limitReached ? "" : "&7einen Clan-Spieler als Besitzer wählen.")),
+            limitReached ? null : (p, right) -> this.feature.startPrompt(p, "subgroup-create", "",
+               "messages.prompt-subgroup-create",
+               sm.message("prompt-create", "&aSchreibe den Namen der neuen Untergruppe in den Chat &7(" + sm.minNameLength() + "-" + sm.maxNameLength() + " Zeichen):")
+                  .replace("%min%", Integer.toString(sm.minNameLength()))
+                  .replace("%max%", Integer.toString(sm.maxNameLength()))));
+      }
+
+      this.back(holder, 40, () -> this.openMain(player));
+      this.show(player, holder);
+   }
+
+   void openSubgroupDetail(Player player, String subgroupKey) {
+      if (!this.feature.isSubgroupsEnabled()) {
+         this.openMain(player);
+         return;
+      }
+      Snapshot current = this.feature.snapshot();
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.openNoClan(player);
+         return;
+      }
+      ClanSubgroupManager sm = this.feature.subgroups();
+      ClanSubgroupManager.SubgroupData sub = sm.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null) {
+         this.openSubgroups(player);
+         return;
+      }
+
+      boolean canManage = current.can(me, "subgroups");
+      boolean canEdit = ClanSubgroupManager.canEditSubgroup(player.getUniqueId(), canManage, sub);
+      MemberData ownerMember = sub.ownerId == null ? null : current.members.get(sub.ownerId);
+      String ownerName = ownerMember != null ? ownerMember.name : "Keiner";
+      int chunks = this.feature.countSubgroupChunks(me.clanKey, sub.key);
+      int maxChunks = sm.maxChunksPerSubgroup();
+      int maxMem = sm.maxMembersPerSubgroup();
+      final String subKey = sub.key;
+
+      MenuHolder holder = this.open(player, 45, "&8Untergruppe: &b" + sub.name);
+      this.put(holder, 4, this.item(sm.defaultIconName(), "&b&l" + sub.name, lines(
+         "&7Besitzer: &e" + ownerName,
+         "&7Weitere Mitglieder: &f" + sub.members.size() + "&7/&f" + (maxMem <= 0 ? "∞" : maxMem),
+         "&7Untergruppen-Chunks: &f" + chunks + "&7/&f" + (maxChunks <= 0 ? "∞" : maxChunks),
+         "&7Bearbeitungsrecht: " + (canEdit ? "&aJa" : "&cNein"))), null);
+
+      // Slot 20: Besitzer ändern
+      ItemStack ownerHead = sub.ownerId != null
+         ? this.playerHead(sub.ownerId, ownerName, "&e&lBesitzer: &f" + ownerName, lines(
+            "&7Der Besitzer kann diese Untergruppe",
+            "&7umbenennen, Mitglieder & Chunks verwalten.",
+            "",
+            canEdit ? "&e▸ Klick zum Besitzer wechseln" : "&cKein Bearbeitungsrecht"))
+         : this.item("PLAYER_HEAD", "&e&lBesitzer festlegen", lines(
+            "&cAktuell kein Besitzer zugewiesen.",
+            "",
+            canEdit ? "&e▸ Klick zum Zuweisen" : "&cKein Bearbeitungsrecht"));
+      this.put(holder, 20, ownerHead, canEdit ? (p, right) -> this.openSubgroupOwnerPicker(p, null, subKey) : null);
+
+      // Slot 21: Mitglieder verwalten
+      this.put(holder, 21, this.item("BOOK", "&a&lMitglieder &8(" + sub.members.size() + ")", lines(
+         "&7Mitglieder dieser Untergruppe dürfen",
+         "&7in allen Untergruppen-Chunks bauen.",
+         "",
+         canEdit ? "&a▸ Klick zum Verwalten (Add/Remove)" : "&7▸ Klick zum Ansehen")),
+         (p, right) -> this.openSubgroupMembers(p, subKey));
+
+      // Slot 22: Untergruppen-Chunks
+      this.put(holder, 22, this.item("GRASS_BLOCK", "&b&lUntergruppen-Chunks", lines(
+         "&7Gesichert: &f" + chunks + "&7/&f" + (maxChunks <= 0 ? "∞" : maxChunks),
+         "&7Eigene Chunks nur für diese Untergruppe",
+         "&7(+ Clan-Owner & 'Untergruppen verwalten').",
+         "",
+         canEdit ? "&a▸ Linksklick: &fChunk hier sichern" : "&cKein Bearbeitungsrecht",
+         canEdit ? "&c▸ Rechtsklick: &fChunk hier freigeben" : "")),
+         canEdit ? (p, right) -> {
+            if (right) {
+               this.feature.unclaimSubgroupChunk(p, subKey);
+            } else {
+               this.feature.claimSubgroupChunk(p, subKey);
+            }
+            this.openSubgroupDetail(p, subKey);
+         } : null);
+
+      // Slot 23: Umbenennen
+      this.put(holder, 23, this.item("NAME_TAG", "&e&lUmbenennen", lines(
+         "&7Aktueller Name: &f" + sub.name,
+         "",
+         canEdit ? "&e▸ Klick zum Umbenennen" : "&cKein Bearbeitungsrecht")),
+         canEdit ? (p, right) -> this.feature.startPrompt(p, "subgroup-rename", subKey,
+            "messages.prompt-subgroup-rename",
+            sm.message("prompt-rename", "&aSchreibe den neuen Namen für &e%name% &ain den Chat &7(%min%-%max% Zeichen):")
+               .replace("%name%", sub.name)
+               .replace("%min%", Integer.toString(sm.minNameLength()))
+               .replace("%max%", Integer.toString(sm.maxNameLength()))) : null);
+
+      // Slot 24: Löschen (nur 'subgroups'-Permission / Clan-Owner)
+      this.put(holder, 24, this.item(canManage ? "TNT" : "GRAY_DYE", canManage ? "&c&lUntergruppe löschen" : "&7Untergruppe löschen", lines(
+         "&7Löscht diese Untergruppe und gibt",
+         "&7alle ihre Chunks wieder frei.",
+         "",
+         canManage ? "&c▸ Rechtsklick zum Löschen!" : "&cNur mit Recht &e'Untergruppen verwalten'")),
+         canManage ? (p, right) -> {
+            if (right) {
+               this.feature.deleteSubgroup(p, subKey);
+            } else {
+               this.feature.send(p, "&7Nutze &cRechtsklick&7, um die Untergruppe &e" + sub.name + " &7wirklich zu löschen.");
+            }
+         } : null);
+
+      this.back(holder, 40, () -> this.openSubgroups(player));
+      this.show(player, holder);
+   }
+
+   void openSubgroupOwnerPicker(Player player, String pendingNewName, String existingSubgroupKey) {
+      Snapshot current = this.feature.snapshot();
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.openNoClan(player);
+         return;
+      }
+      List<MemberData> clanMembers = current.membersOf(me.clanKey);
+      String title = pendingNewName != null ? "&8Besitzer wählen: &b" + pendingNewName : "&8Neuen Besitzer wählen";
+      MenuHolder holder = this.open(player, 45, title);
+      this.put(holder, 4, this.item("NETHER_STAR", "&e&lClan-Mitglied als Besitzer wählen", lines(
+         pendingNewName != null ? "&7Untergruppe: &b" + pendingNewName : "&7Wähle den neuen Besitzer aus",
+         "&7Klicke auf einen Clan-Spieler.")), null);
+
+      for (int i = 0; i < clanMembers.size() && i < SUBGROUP_SLOTS.length; i++) {
+         MemberData m = clanMembers.get(i);
+         boolean online = Bukkit.getPlayer(m.uuid) != null;
+         final UUID targetId = m.uuid;
+         this.put(holder, SUBGROUP_SLOTS[i], this.playerHead(m.uuid, m.name, "&a&l" + m.name, lines(
+            "&7Rolle: &f" + current.role(me.clanKey, m.roleKey).name,
+            "&7Status: " + (online ? "&aOnline" : "&7Offline"),
+            "",
+            "&a▸ Klick als Besitzer festlegen")),
+            (p, right) -> {
+               if (pendingNewName != null) {
+                  this.feature.createSubgroupWithOwner(p, pendingNewName, targetId);
+               } else {
+                  this.feature.setSubgroupOwner(p, existingSubgroupKey, targetId);
+               }
+            });
+      }
+
+      this.back(holder, 40, () -> {
+         if (existingSubgroupKey != null) {
+            this.openSubgroupDetail(player, existingSubgroupKey);
+         } else {
+            this.openSubgroups(player);
+         }
+      });
+      this.show(player, holder);
+   }
+
+   void openSubgroupMembers(Player player, String subgroupKey) {
+      Snapshot current = this.feature.snapshot();
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.openNoClan(player);
+         return;
+      }
+      ClanSubgroupManager sm = this.feature.subgroups();
+      ClanSubgroupManager.SubgroupData sub = sm.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null) {
+         this.openSubgroups(player);
+         return;
+      }
+
+      boolean canEdit = ClanSubgroupManager.canEditSubgroup(player.getUniqueId(), current.can(me, "subgroups"), sub);
+      final String subKey = sub.key;
+      MenuHolder holder = this.open(player, 45, "&8Mitglieder: &b" + sub.name);
+
+      int idx = 0;
+      if (sub.ownerId != null) {
+         MemberData ownerM = current.members.get(sub.ownerId);
+         String oName = ownerM != null ? ownerM.name : sub.ownerId.toString().substring(0, 8);
+         this.put(holder, SUBGROUP_SLOTS[idx++], this.playerHead(sub.ownerId, oName, "&6★ " + oName, lines(
+            "&eBesitzer der Untergruppe",
+            "&7Zum Wechseln nutze 'Besitzer ändern'.")), null);
+      }
+
+      for (UUID mId : new ArrayList<>(sub.members)) {
+         if (idx >= SUBGROUP_SLOTS.length) {
+            break;
+         }
+         MemberData m = current.members.get(mId);
+         String mName = m != null ? m.name : mId.toString().substring(0, 8);
+         boolean online = Bukkit.getPlayer(mId) != null;
+         final UUID targetId = mId;
+         this.put(holder, SUBGROUP_SLOTS[idx++], this.playerHead(mId, mName, "&a" + mName, lines(
+            "&7Status: " + (online ? "&aOnline" : "&7Offline"),
+            "&7Darf in Untergruppen-Chunks bauen.",
+            "",
+            canEdit ? "&c▸ Klick zum Entfernen" : "&7Mitglied")),
+            canEdit ? (p, right) -> {
+               this.feature.removeSubgroupMember(p, subKey, targetId);
+               this.openSubgroupMembers(p, subKey);
+            } : null);
+      }
+
+      if (canEdit) {
+         this.put(holder, 39, this.item("LIME_CONCRETE", "&a&l+ Clan-Mitglied hinzufügen", lines(
+            "&7Wähle ein weiteres Mitglied aus deinem",
+            "&7Clan mit 1 Klick aus.")),
+            (p, right) -> this.openSubgroupAddMemberPicker(p, subKey));
+      }
+      this.back(holder, 40, () -> this.openSubgroupDetail(player, subKey));
+      this.show(player, holder);
+   }
+
+   void openSubgroupAddMemberPicker(Player player, String subgroupKey) {
+      Snapshot current = this.feature.snapshot();
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.openNoClan(player);
+         return;
+      }
+      ClanSubgroupManager sm = this.feature.subgroups();
+      ClanSubgroupManager.SubgroupData sub = sm.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null) {
+         this.openSubgroups(player);
+         return;
+      }
+      final String subKey = sub.key;
+      MenuHolder holder = this.open(player, 45, "&8Hinzufügen: &b" + sub.name);
+      int idx = 0;
+      for (MemberData m : current.membersOf(me.clanKey)) {
+         if (m.uuid.equals(sub.ownerId) || sub.members.contains(m.uuid)) {
+            continue;
+         }
+         if (idx >= SUBGROUP_SLOTS.length) {
+            break;
+         }
+         boolean online = Bukkit.getPlayer(m.uuid) != null;
+         final UUID targetId = m.uuid;
+         this.put(holder, SUBGROUP_SLOTS[idx++], this.playerHead(m.uuid, m.name, "&a&l" + m.name, lines(
+            "&7Rolle: &f" + current.role(me.clanKey, m.roleKey).name,
+            "&7Status: " + (online ? "&aOnline" : "&7Offline"),
+            "",
+            "&a▸ Klick zum Hinzufügen")),
+            (p, right) -> {
+               this.feature.addSubgroupMember(p, subKey, targetId);
+               this.openSubgroupMembers(p, subKey);
+            });
+      }
+      if (idx == 0) {
+         this.put(holder, 22, this.item("BARRIER", "&7Alle Clan-Mitglieder sind bereits drin", lines(
+            "&7Es gibt keine weiteren Clan-Mitglieder",
+            "&7zum Hinzufügen.")), null);
+      }
+      this.back(holder, 40, () -> this.openSubgroupMembers(player, subKey));
       this.show(player, holder);
    }
 
