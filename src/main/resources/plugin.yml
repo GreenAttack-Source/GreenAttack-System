@@ -312,22 +312,17 @@ permissions:
       system.geldmeta.use: true
       system.geldmeta.admin: true
       system.cookieclicker.use: true
-      system.cookieclicker.alerts: true
       system.cookieclicker.admin: true
       system.konto.use: true
       system.konto.admin: true
   system.cookieclicker.use:
     description: Allows clicking registered Cookie Clicker honey blocks and viewing /cookies and /cookietop.
     default: true
-  system.cookieclicker.alerts:
-    description: Receives Anti-AutoClicker staff alerts for the Cookie Clicker.
-    default: op
   system.cookieclicker.admin:
     description: Allows placing/removing Cookie Clicker honey blocks and managing cookies with /cookieclicker.
     default: op
     children:
       system.cookieclicker.use: true
-      system.cookieclicker.alerts: true
   system.konto.use:
     description: Allows opening and using the personal Bank / Konto GUI (/konto, /bank).
     default: true

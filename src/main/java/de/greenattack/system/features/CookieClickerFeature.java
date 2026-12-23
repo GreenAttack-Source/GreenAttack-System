@@ -69,27 +69,24 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
- * Cookie Clicker Feature (v5.6.3):
+ * Cookie Clicker Feature:
  * - Spieler klicken mit Linksklick auf registrierte Honigblöcke, um Cookies zu sammeln.
  * - Über jedem Honigblock schwebt ein personalisiertes Paper TextDisplay-Hologramm (ohne NMS).
- * - Starker Anti-AutoClicker-Schutz (CPS-Limit, Mindestintervall & Intervall-Konstanz-Erkennung).
- * - Vorbereitet für das Upgrade-System in v5.6.4.
+ * - Vorbereitet für das Upgrade-System in v5.8.
  */
 public final class CookieClickerFeature extends FeatureModule implements Listener, CommandExecutor, TabCompleter {
 
    public static final String ADMIN_PERMISSION = "system.cookieclicker.admin";
    public static final String USE_PERMISSION = "system.cookieclicker.use";
-   public static final String ALERTS_PERMISSION = "system.cookieclicker.alerts";
 
    private final File dataFile = this.featureFile("data.yml");
    private final NamespacedKey blockItemKey;
    private final Map<BlockKey, BlockKey> blocks = new ConcurrentHashMap<>();
    private final Map<UUID, PlayerCookieData> players = new ConcurrentHashMap<>();
-   private final Map<UUID, AutoClickerState> clickStates = new ConcurrentHashMap<>();
+   private final Map<UUID, ClickRateTracker> clickTrackers = new ConcurrentHashMap<>();
    private final Map<UUID, Map<BlockKey, TextDisplay>> playerHolograms = new ConcurrentHashMap<>();
    private final Map<UUID, Integer> comboCounters = new ConcurrentHashMap<>();
    private final Map<UUID, Long> lastComboTime = new ConcurrentHashMap<>();
-   private final Map<UUID, Long> lastLockoutNotice = new ConcurrentHashMap<>();
    private final Map<UUID, Integer> lastHandledClickTick = new ConcurrentHashMap<>();
 
    private volatile boolean dirty;
@@ -100,6 +97,9 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       super(plugin, "cookieclicker");
       this.blockItemKey = new NamespacedKey(plugin, "cookie_clicker_block_item");
       ConfigDefaults.merge(plugin, this.config, "features/cookieclicker/config.yml");
+      if (this.migrateLegacyHologramLines()) {
+         this.save();
+      }
       this.loadData();
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
       this.startTasks();
@@ -108,12 +108,39 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    public void reloadFeature() {
       this.reload();
       ConfigDefaults.merge(this.plugin, this.config, "features/cookieclicker/config.yml");
+      if (this.migrateLegacyHologramLines()) {
+         this.save();
+      }
       this.clearAllHolograms();
       this.stopTasks();
       if (this.isEnabled()) {
          this.startTasks();
          this.refreshAllHolograms();
       }
+   }
+
+   private boolean migrateLegacyHologramLines() {
+      List<String> lines = this.config.getStringList("hologram.lines");
+      if (lines.isEmpty()) {
+         return false;
+      }
+      boolean changed = false;
+      List<String> updated = new ArrayList<>(lines.size());
+      for (String line : lines) {
+         String next = line;
+         if (next.contains("Upgrades kommen in v5.6.4")) {
+            next = next.replace("Upgrades kommen in v5.6.4", "Upgrades kommen in v5.8");
+            changed = true;
+         } else if (next.contains("Upgrades kommen in v5.7")) {
+            next = next.replace("Upgrades kommen in v5.7", "Upgrades kommen in v5.8");
+            changed = true;
+         }
+         updated.add(next);
+      }
+      if (changed) {
+         this.config.set("hologram.lines", updated);
+      }
+      return changed;
    }
 
    public void shutdown() {
@@ -321,24 +348,10 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       }
 
       long nowMs = System.currentTimeMillis();
-      AutoClickerConfig acConfig = this.readAutoClickerConfig();
-      AutoClickerState state = this.clickStates.computeIfAbsent(player.getUniqueId(), k -> new AutoClickerState());
+      ClickRateTracker tracker = this.clickTrackers.computeIfAbsent(player.getUniqueId(), k -> new ClickRateTracker());
+      tracker.recordClick(nowMs);
 
-      if (acConfig.enabled) {
-         AutoClickerVerdict verdict = evaluateClick(state, nowMs, acConfig);
-         if (verdict.blocked) {
-            if (verdict.newlyFlagged) {
-               this.handleAutoClickerDetected(player, verdict, acConfig);
-            } else {
-               this.notifyStillLockedOut(player, verdict.lockoutRemainingSeconds, nowMs);
-            }
-            return;
-         }
-      } else {
-         state.recordTimestampOnly(nowMs);
-      }
-
-      // Valid click -> award cookies
+      // Award cookies
       long gain = this.cookiesPerClick(player.getUniqueId());
       PlayerCookieData data = this.players.computeIfAbsent(player.getUniqueId(), k -> new PlayerCookieData(player.getName()));
       data.lastName = player.getName();
@@ -346,7 +359,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       data.totalClicks = safeAdd(data.totalClicks, 1L);
       this.dirty = true;
 
-      double cps = state.currentCps(nowMs);
+      double cps = tracker.currentCps(nowMs);
       this.playClickEffects(player, block.getLocation(), gain, data.cookies, cps, nowMs);
       this.updateHologramForPlayer(player, key, block.getLocation());
    }
@@ -363,7 +376,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
             color("&8&m----------------------------"),
             color("&7Platziere diesen Block in der Welt,"),
             color("&7um ihn &aautomatisch &7als Cookie Clicker"),
-            color("&7inkl. Hologramm & Anti-AutoClicker zu nutzen!"),
+            color("&7inkl. personalisiertem Hologramm zu nutzen!"),
             color("&8&m----------------------------"),
             color("&e▸ Linksklick: &fCookies sammeln (unzerstörbar!)"),
             color("&c▸ Entfernen (Admin): &f/cookieclicker remove")
@@ -474,10 +487,9 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    public void onQuit(PlayerQuitEvent event) {
       UUID id = event.getPlayer().getUniqueId();
       this.removePlayerHolograms(id);
-      this.clickStates.remove(id);
+      this.clickTrackers.remove(id);
       this.comboCounters.remove(id);
       this.lastComboTime.remove(id);
-      this.lastLockoutNotice.remove(id);
       this.lastHandledClickTick.remove(id);
    }
 
@@ -518,259 +530,26 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       }
    }
 
-   private void handleAutoClickerDetected(Player player, AutoClickerVerdict verdict, AutoClickerConfig cfg) {
-      String msg = this.formattedText(
-         "messages.autoclicker-blocked",
-         "&c&lAUTO-CLICKER ERKANNT! &7Deine Klicks wurden als Cheat blockiert (&c%reason%&7). Sperre: &e%seconds%s&7.",
-         "%reason%", verdict.reason,
-         "%seconds%", Long.toString(verdict.lockoutRemainingSeconds)
-      );
-      this.send(player, msg);
-      player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 0.8f);
-      this.lastLockoutNotice.put(player.getUniqueId(), System.currentTimeMillis());
-
-      String alert = this.formattedText(
-         "messages.staff-alert",
-         "&4[Anti-AutoClicker] &e%player% &7wurde am Cookie Clicker blockiert &8(&c%reason% &8• &f%cps% CPS &8• &fσ=%stddev%ms&8)",
-         "%player%", player.getName(),
-         "%reason%", verdict.reason,
-         "%cps%", String.format(Locale.US, "%.1f", verdict.cps),
-         "%stddev%", String.format(Locale.US, "%.1f", verdict.stddevMs)
-      );
-
-      if (cfg.logToConsole) {
-         this.plugin.getLogger().warning("[CookieClicker Anti-AutoClicker] " + player.getName()
-            + " blockiert (" + verdict.reason + ", CPS=" + String.format(Locale.US, "%.1f", verdict.cps)
-            + ", stddev=" + String.format(Locale.US, "%.1f", verdict.stddevMs) + "ms, Verstoß #" + verdict.violations + ")");
-      }
-
-      if (cfg.notifyStaff) {
-         for (Player online : Bukkit.getOnlinePlayers()) {
-            if (PermissionUtil.hasSystemPermission(this.plugin, online, ALERTS_PERMISSION)
-               || PermissionUtil.hasSystemPermission(this.plugin, online, "system.anticheat.alerts")
-               || PermissionUtil.hasSystemPermission(this.plugin, online, ADMIN_PERMISSION)) {
-               this.send(online, alert);
-            }
-         }
-      }
-
-      if (cfg.punishAfterViolations > 0 && verdict.violations >= cfg.punishAfterViolations && !cfg.punishCommand.isBlank()) {
-         String cmd = cfg.punishCommand.replace("%player%", player.getName());
-         Bukkit.getScheduler().runTask(this.plugin, () -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd));
-      }
-   }
-
-   private void notifyStillLockedOut(Player player, long remainingSeconds, long nowMs) {
-      long last = this.lastLockoutNotice.getOrDefault(player.getUniqueId(), 0L);
-      if (nowMs - last < 2000L) {
-         return;
-      }
-      this.lastLockoutNotice.put(player.getUniqueId(), nowMs);
-      this.send(player, this.formattedText(
-         "messages.locked-out",
-         "&cDu bist wegen Auto-Clicker-Verdachts noch &e%seconds%s &cfür den Cookie Clicker gesperrt.",
-         "%seconds%", Long.toString(Math.max(1L, remainingSeconds))
-      ));
-   }
-
    // -------------------------------------------------------------------------
-   // Anti-AutoClicker Core Engine (pure & unit-testable!)
+   // Click Rate Tracker (nur für %cps%-Anzeige in Actionbar & Hologramm)
    // -------------------------------------------------------------------------
 
-   public record AutoClickerConfig(
-      boolean enabled,
-      int maxCps,
-      long minIntervalMs,
-      boolean consistencyEnabled,
-      int sampleSize,
-      double maxMeanIntervalMs,
-      double minStddevMs,
-      double maxTightClusterRatio,
-      int lockoutSeconds,
-      boolean escalateLockout,
-      int maxLockoutSeconds,
-      boolean notifyStaff,
-      boolean logToConsole,
-      int punishAfterViolations,
-      String punishCommand
-   ) {
-      public static AutoClickerConfig defaults() {
-         return new AutoClickerConfig(
-            true, 14, 45L, true, 12, 230.0, 9.5, 0.85,
-            15, true, 120, true, true, 0, ""
-         );
-      }
-   }
-
-   public record AutoClickerVerdict(
-      boolean blocked,
-      boolean newlyFlagged,
-      String reason,
-      double cps,
-      double stddevMs,
-      long lockoutRemainingSeconds,
-      int violations
-   ) {
-      static AutoClickerVerdict allowed(double cps) {
-         return new AutoClickerVerdict(false, false, "", cps, 0.0, 0L, 0);
-      }
-   }
-
-   public static final class AutoClickerState {
+   public static final class ClickRateTracker {
       private final Deque<Long> recentClicks = new ArrayDeque<>(32);
-      private final Deque<Long> recentIntervals = new ArrayDeque<>(32);
-      private long lastClickMs = 0L;
-      private long lockedUntilMs = 0L;
-      private int violations = 0;
 
-      void recordTimestampOnly(long nowMs) {
+      public void recordClick(long nowMs) {
          this.recentClicks.addLast(nowMs);
          while (!this.recentClicks.isEmpty() && nowMs - this.recentClicks.peekFirst() > 1000L) {
             this.recentClicks.removeFirst();
          }
-         this.lastClickMs = nowMs;
       }
 
-      double currentCps(long nowMs) {
+      public double currentCps(long nowMs) {
          while (!this.recentClicks.isEmpty() && nowMs - this.recentClicks.peekFirst() > 1000L) {
             this.recentClicks.removeFirst();
          }
          return this.recentClicks.size();
       }
-   }
-
-   /**
-    * Evaluates a click timestamp against CPS limits, minimum click intervals, and
-    * machine-like interval consistency (detects macro/auto-clickers even at 6-12 CPS).
-    */
-   public static AutoClickerVerdict evaluateClick(AutoClickerState state, long nowMs, AutoClickerConfig cfg) {
-      if (state.lockedUntilMs > nowMs) {
-         long remSec = (long) Math.ceil((state.lockedUntilMs - nowMs) / 1000.0);
-         return new AutoClickerVerdict(true, false, "Gesperrt", state.currentCps(nowMs), 0.0, remSec, state.violations);
-      }
-
-      long interval = state.lastClickMs > 0L ? (nowMs - state.lastClickMs) : -1L;
-
-      // 1) Sub-human burst interval check (ignoring duplicate packet timestamps <= 0)
-      if (interval >= 0L && interval < cfg.minIntervalMs) {
-         // Record timestamp so CPS also catches rapid bursts
-         state.recentClicks.addLast(nowMs);
-         while (!state.recentClicks.isEmpty() && nowMs - state.recentClicks.peekFirst() > 1000L) {
-            state.recentClicks.removeFirst();
-         }
-         double cps = state.recentClicks.size();
-         if (cps > cfg.maxCps || interval < Math.max(15L, cfg.minIntervalMs / 2L)) {
-            return flagViolation(state, nowMs, cfg, "Unmenschliches Klick-Intervall (" + interval + "ms)", cps, 0.0);
-         }
-         // Drop single accidental double-click silently without awarding cookie
-         return new AutoClickerVerdict(true, false, "Zu schnell", cps, 0.0, 0L, state.violations);
-      }
-
-      state.recentClicks.addLast(nowMs);
-      while (!state.recentClicks.isEmpty() && nowMs - state.recentClicks.peekFirst() > 1000L) {
-         state.recentClicks.removeFirst();
-      }
-      double cps = state.recentClicks.size();
-
-      // Reset interval history if player paused clicking for > 1.5s
-      if (interval > 1500L) {
-         state.recentIntervals.clear();
-      } else if (interval > 0L) {
-         state.recentIntervals.addLast(interval);
-         int maxSamples = Math.max(6, cfg.sampleSize);
-         while (state.recentIntervals.size() > maxSamples) {
-            state.recentIntervals.removeFirst();
-         }
-      }
-      state.lastClickMs = nowMs;
-
-      // 2) Max CPS check
-      if (cps > cfg.maxCps) {
-         return flagViolation(state, nowMs, cfg, "CPS-Limit überschritten (" + (int) cps + "/" + cfg.maxCps + " CPS)", cps, 0.0);
-      }
-
-      // 3) Robotic / Macro interval consistency check (catches steady 8-12 CPS auto-clickers!)
-      if (cfg.consistencyEnabled && state.recentIntervals.size() >= Math.max(6, cfg.sampleSize)) {
-         int n = state.recentIntervals.size();
-         long[] arr = new long[n];
-         int idx = 0;
-         double sum = 0.0;
-         for (long v : state.recentIntervals) {
-            arr[idx++] = v;
-            sum += v;
-         }
-         double mean = sum / n;
-         if (mean <= cfg.maxMeanIntervalMs) {
-            double variance = 0.0;
-            for (long v : arr) {
-               double diff = v - mean;
-               variance += diff * diff;
-            }
-            double stddev = Math.sqrt(variance / n);
-
-            Arrays.sort(arr);
-            long median = arr[n / 2];
-            int tightCount = 0;
-            for (long v : arr) {
-               if (Math.abs(v - median) <= 4L) {
-                  tightCount++;
-               }
-            }
-            double tightRatio = (double) tightCount / n;
-
-            if (stddev <= cfg.minStddevMs || tightRatio >= cfg.maxTightClusterRatio) {
-               state.recentIntervals.clear();
-               return flagViolation(
-                  state, nowMs, cfg,
-                  "Konstantes Auto-Clicker-Muster",
-                  Math.max(cps, 1000.0 / Math.max(1.0, mean)),
-                  stddev
-               );
-            }
-         }
-      }
-
-      return AutoClickerVerdict.allowed(cps);
-   }
-
-   private static AutoClickerVerdict flagViolation(
-      AutoClickerState state,
-      long nowMs,
-      AutoClickerConfig cfg,
-      String reason,
-      double cps,
-      double stddevMs
-   ) {
-      state.violations++;
-      long lockoutSec = Math.max(1, cfg.lockoutSeconds);
-      if (cfg.escalateLockout && state.violations > 1) {
-         long factor = 1L << Math.min(4, state.violations - 1);
-         lockoutSec = Math.min(Math.max(lockoutSec, cfg.maxLockoutSeconds), lockoutSec * factor);
-      }
-      state.lockedUntilMs = nowMs + (lockoutSec * 1000L);
-      state.recentClicks.clear();
-      state.recentIntervals.clear();
-      return new AutoClickerVerdict(true, true, reason, cps, stddevMs, lockoutSec, state.violations);
-   }
-
-   private AutoClickerConfig readAutoClickerConfig() {
-      return new AutoClickerConfig(
-         this.config.getBoolean("anti-autoclicker.enabled", true),
-         Math.max(4, this.config.getInt("anti-autoclicker.max-cps", 14)),
-         Math.max(15L, this.config.getLong("anti-autoclicker.min-interval-ms", 45L)),
-         this.config.getBoolean("anti-autoclicker.consistency-check.enabled", true),
-         Math.max(6, this.config.getInt("anti-autoclicker.consistency-check.sample-size", 12)),
-         Math.max(50.0, this.config.getDouble("anti-autoclicker.consistency-check.max-mean-interval-ms", 230.0)),
-         Math.max(1.0, this.config.getDouble("anti-autoclicker.consistency-check.min-stddev-ms", 9.5)),
-         Math.max(0.5, Math.min(1.0, this.config.getDouble("anti-autoclicker.consistency-check.max-tight-cluster-ratio", 0.85))),
-         Math.max(1, this.config.getInt("anti-autoclicker.lockout-seconds", 15)),
-         this.config.getBoolean("anti-autoclicker.escalate-lockout", true),
-         Math.max(10, this.config.getInt("anti-autoclicker.max-lockout-seconds", 120)),
-         this.config.getBoolean("anti-autoclicker.notify-staff", true),
-         this.config.getBoolean("anti-autoclicker.log-to-console", true),
-         Math.max(0, this.config.getInt("anti-autoclicker.punish-after-violations", 0)),
-         this.config.getString("anti-autoclicker.punish-command", "")
-      );
    }
 
    // -------------------------------------------------------------------------
@@ -889,7 +668,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       long cookies = this.getCookies(player.getUniqueId());
       long clicks = this.getTotalClicks(player.getUniqueId());
       int rank = this.getRank(player.getUniqueId());
-      AutoClickerState st = this.clickStates.get(player.getUniqueId());
+      ClickRateTracker st = this.clickTrackers.get(player.getUniqueId());
       double cps = st == null ? 0.0 : st.currentCps(System.currentTimeMillis());
 
       Component result = Component.empty();

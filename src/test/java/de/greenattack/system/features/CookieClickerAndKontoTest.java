@@ -6,89 +6,24 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import de.greenattack.system.features.CookieClickerFeature.AutoClickerConfig;
-import de.greenattack.system.features.CookieClickerFeature.AutoClickerState;
-import de.greenattack.system.features.CookieClickerFeature.AutoClickerVerdict;
 import de.greenattack.system.features.CookieClickerFeature.BlockKey;
+import de.greenattack.system.features.CookieClickerFeature.ClickRateTracker;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class CookieClickerAndKontoTest {
 
    @Test
-   void normalHumanClickingWithNaturalJitterIsAllowed() {
-      AutoClickerConfig cfg = AutoClickerConfig.defaults();
-      AutoClickerState state = new AutoClickerState();
-
-      // Realistic human jitter around ~8 CPS (intervals varying naturally between 95ms and 165ms)
-      long[] intervals = {120, 145, 98, 160, 112, 134, 152, 103, 141, 118, 158, 107, 139, 125, 165, 110, 148, 99, 132, 155};
+   void clickRateTrackerCountsCpsWithoutBlockingAnySpeed() {
+      ClickRateTracker tracker = new ClickRateTracker();
       long now = 10_000L;
-      for (long dt : intervals) {
-         now += dt;
-         AutoClickerVerdict verdict = CookieClickerFeature.evaluateClick(state, now, cfg);
-         assertFalse(verdict.blocked(), "Legitimate human click at dt=" + dt + "ms should not be blocked: " + verdict.reason());
-      }
-   }
-
-   @Test
-   void excessiveCpsAutoClickerIsBlockedAndLockedOut() {
-      AutoClickerConfig cfg = AutoClickerConfig.defaults();
-      AutoClickerState state = new AutoClickerState();
-
-      // 20 CPS clicker (every 50ms) -> exceeds max-cps (14) within 1 second
-      long now = 20_000L;
-      AutoClickerVerdict flagged = null;
       for (int i = 0; i < 20; i++) {
-         now += 50L;
-         AutoClickerVerdict v = CookieClickerFeature.evaluateClick(state, now, cfg);
-         if (v.blocked() && v.newlyFlagged()) {
-            flagged = v;
-            break;
-         }
+         now += 40L;
+         tracker.recordClick(now);
       }
-      assertNotNull(flagged, "20 CPS auto-clicker must be detected and blocked");
-      assertTrue(flagged.lockoutRemainingSeconds() >= cfg.lockoutSeconds());
-
-      // Subsequent clicks during lockout remain blocked
-      AutoClickerVerdict duringLock = CookieClickerFeature.evaluateClick(state, now + 2000L, cfg);
-      assertTrue(duringLock.blocked());
-      assertFalse(duringLock.newlyFlagged());
-
-      // After lockout expires, normal clicks work again
-      AutoClickerVerdict afterLock = CookieClickerFeature.evaluateClick(state, now + (cfg.lockoutSeconds() + 2L) * 1000L, cfg);
-      assertFalse(afterLock.blocked(), "Player should be allowed to click again after lockout ends");
-   }
-
-   @Test
-   void roboticConstantIntervalMacroAtLowCpsIsBlockedAsCheat() {
-      AutoClickerConfig cfg = AutoClickerConfig.defaults();
-      AutoClickerState state = new AutoClickerState();
-
-      // Steady 10 CPS macro (100ms, 101ms, 100ms, 99ms...) — below maxCps (14), but robotic variance!
-      long[] macroIntervals = {100, 100, 101, 100, 99, 100, 100, 101, 100, 100, 99, 100, 100, 101};
-      long now = 50_000L;
-      AutoClickerVerdict flagged = null;
-      for (long dt : macroIntervals) {
-         now += dt;
-         AutoClickerVerdict v = CookieClickerFeature.evaluateClick(state, now, cfg);
-         if (v.blocked() && v.newlyFlagged()) {
-            flagged = v;
-            break;
-         }
-      }
-      assertNotNull(flagged, "Constant-interval 10 CPS macro must be detected as Auto-Clicker");
-      assertTrue(flagged.reason().toLowerCase().contains("auto-clicker"), "Expected auto-clicker reason, got: " + flagged.reason());
-   }
-
-   @Test
-   void subHumanBurstIntervalIsBlockedImmediately() {
-      AutoClickerConfig cfg = AutoClickerConfig.defaults();
-      AutoClickerState state = new AutoClickerState();
-
-      assertFalse(CookieClickerFeature.evaluateClick(state, 1000L, cfg).blocked());
-      AutoClickerVerdict v = CookieClickerFeature.evaluateClick(state, 1010L, cfg); // 10ms gap = 100 CPS burst
-      assertTrue(v.blocked());
-      assertTrue(v.newlyFlagged());
+      assertEquals(20.0, tracker.currentCps(now), 0.001);
+      // After 1.5 seconds of inactivity, sliding window clears to 0 CPS
+      assertEquals(0.0, tracker.currentCps(now + 1500L), 0.001);
    }
 
    @Test
