@@ -405,6 +405,11 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       return claimFeature != null && claimFeature.toggleClanSetting(clanKey, setting);
    }
 
+   boolean setClanChunkSetting(String clanKey, String setting, boolean enabled) {
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      return claimFeature != null && claimFeature.setClanSetting(clanKey, setting, enabled);
+   }
+
    private void triggerAsyncRefresh(long minIntervalMillis) {
       if (this.currentStorage() == null) {
          return;
@@ -3143,18 +3148,81 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.tell(sender, "messages.not-in-clan", "&cDu bist in keinem Clan.");
          return;
       }
-      if (args.length < 3) {
-         this.tell(sender, "messages.settings-joinmode", "&7Beitritt: &f%mode% &8| &7Ändern: &f/clan settings join <invite|close|open>",
-            "mode", this.joinModeLabel(clan.joinMode));
+      if (args.length < 2) {
+         boolean pvpOn = this.isClanChunkSettingEnabled(clan.key, "pvp_member");
+         boolean explOn = this.isClanChunkSettingEnabled(clan.key, "explosion");
+         this.send(sender, "&6&lClan-Einstellungen &7(&r" + this.formatTag(clan) + "&7):");
+         sender.sendMessage(color(" &8▪ &7Beitritt: &f" + this.joinModeLabel(clan.joinMode) + " &8(&f/clan settings join <invite|close|open>&8)"));
+         sender.sendMessage(color(" &8▪ &7PvP Member: " + (pvpOn ? "&aAN" : "&cAUS") + " &8(&f/clan settings pvp <true|false>&8)"));
+         sender.sendMessage(color(" &8▪ &7Explosionen: " + (explOn ? "&aAN" : "&cAUS") + " &8(&f/clan settings explosion <true|false>&8)"));
          return;
       }
-      JoinMode mode = args[1].equalsIgnoreCase("join") || args[1].equalsIgnoreCase("joinmode") ? JoinMode.parse(args[2]) : null;
-      if (mode == null) {
-         this.tell(sender, "messages.settings-joinmode", "&7Beitritt: &f%mode% &8| &7Ändern: &f/clan settings join <invite|close|open>",
-            "mode", this.joinModeLabel(clan.joinMode));
+      String key = args[1].toLowerCase(Locale.ROOT);
+      if (key.equals("join") || key.equals("joinmode")) {
+         JoinMode mode = args.length >= 3 ? JoinMode.parse(args[2]) : null;
+         if (mode == null) {
+            this.tell(sender, "messages.settings-joinmode", "&7Beitritt: &f%mode% &8| &7Ändern: &f/clan settings join <invite|close|open>",
+               "mode", this.joinModeLabel(clan.joinMode));
+            return;
+         }
+         this.setJoinMode(player, mode, null);
          return;
       }
-      this.setJoinMode(player, mode, null);
+      if (key.equals("pvp") || key.equals("pvp_member") || key.equals("pvpmember")
+         || key.equals("explosion") || key.equals("explosions") || key.equals("tnt")) {
+         String flag = (key.startsWith("pvp")) ? "pvp_member" : "explosion";
+         String label = flag.equals("pvp_member") ? "PvP Member" : "Explosionen";
+         String cmdName = flag.equals("pvp_member") ? "pvp" : "explosion";
+         if (args.length < 3) {
+            boolean cur = this.isClanChunkSettingEnabled(clan.key, flag);
+            this.send(sender, "&7" + label + ": " + (cur ? "&aAN" : "&cAUS") + " &8| &7Ändern: &f/clan settings " + cmdName + " <true|false>");
+            return;
+         }
+         if (!current.can(me, "settings")) {
+            this.tell(sender, "messages.no-rights", "&cDafür hat deine Clan-Rolle keine Berechtigung.");
+            return;
+         }
+         Boolean parsed = parseBooleanSettingValue(args[2]);
+         if (parsed == null) {
+            this.send(sender, "&7Verwendung: &f/clan settings " + cmdName + " <true|false>");
+            return;
+         }
+         if (this.setClanChunkSetting(clan.key, flag, parsed)) {
+            this.send(sender, "&aClan-Einstellung &e" + label + " &aauf " + (parsed ? "&aAN (true)" : "&cAUS (false)") + " &agesetzt.");
+         } else {
+            this.send(sender, "&cDas Claim-Feature ist nicht verfügbar.");
+         }
+         return;
+      }
+      this.send(sender, "&7Verwendung: &f/clan settings <join <invite|close|open> | pvp <true|false> | explosion <true|false>>");
+   }
+
+   static Boolean parseBooleanSettingValue(String raw) {
+      if (raw == null) {
+         return null;
+      }
+      return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+         case "true", "on", "an", "1", "yes", "ja" -> Boolean.TRUE;
+         case "false", "off", "aus", "0", "no", "nein" -> Boolean.FALSE;
+         default -> null;
+      };
+   }
+
+   static List<String> completeClanSettingsArgs(String[] args) {
+      if (args.length == 2) {
+         return List.of("join", "explosion", "pvp");
+      }
+      if (args.length == 3) {
+         String k = args[1].toLowerCase(Locale.ROOT);
+         if (k.equals("join") || k.equals("joinmode")) {
+            return List.of("invite", "close", "open");
+         }
+         if (k.equals("explosion") || k.equals("explosions") || k.equals("tnt")
+            || k.equals("pvp") || k.equals("pvp_member") || k.equals("pvpmember")) {
+            return List.of("true", "false");
+         }
+      }
+      return List.of();
    }
 
    void setJoinMode(Player player, JoinMode mode, Runnable after) {
@@ -5992,7 +6060,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                   options.addAll(Arrays.asList("create", "delete", "weight", "perm", "info"));
                   break;
                case "settings":
-                  options.add("join");
+                  options.addAll(completeClanSettingsArgs(args));
                   break;
                case "home":
                case "h":
@@ -6035,8 +6103,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                for (RoleData role : current.rolesOf(me.clanKey)) {
                   options.add(role.name);
                }
-            } else if (first.equals("settings") && (args[1].equalsIgnoreCase("join") || args[1].equalsIgnoreCase("joinmode"))) {
-               options.addAll(Arrays.asList("invite", "close", "open"));
+            } else if (first.equals("settings")) {
+               options.addAll(completeClanSettingsArgs(args));
             } else if ((first.equals("chunk") || first.equals("chunks")) && args[1].equalsIgnoreCase("tp") && me != null) {
                if (current.can(me, "chunks")) {
                   options.add("set");

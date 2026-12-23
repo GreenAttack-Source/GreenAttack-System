@@ -196,6 +196,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | Befehl & Aliase | Berechtigung(en) | Funktion |
 | --- | --- | --- |
 | `/clan` & `@clan <Nachricht>` | `system.clan.use`, `system.clan.create`, `system.clan.color` | Öffnet das Clan-Menü (Mitglieder, Rollen, Untergruppen, Homes, Farbe, Chunks, Konto, Tresor, Settings-GUI) bzw. sendet Clan-Chat. |
+| `/clan settings <join <invite\|close\|open> \| pvp <true\|false> \| explosion <true\|false>>` | `system.clan.use` (+ Clan-Rollenrecht `settings`) | Zeigt oder ändert Beitrittsmodus, `PvP Member` und `Explosionen` direkt per Chat-Befehl & Tab-Complete. |
 | `/clan chunk <claim\|unclaim\|list\|tp [Nr\|set]>` | `system.clan.use` (+ Clan-Rollenrecht) | Verwaltet Clan-Chunks und deren Teleport-Punkte (`features/clans/chunks.yml`). |
 | `/clan subgroups` (`/clan untergruppe`) `[menu\|list\|info\|create\|delete\|rename\|setowner\|members\|add\|remove\|setrole\|roles\|role\|settings\|chunk]` | `system.clan.use` (+ Clan-Recht `subgroups` / Untergruppen-Rollenrechte) | Öffnet das **Clan-Untergruppen-GUI** bzw. verwaltet Untergruppen, eigene Rollen, Rechte, Chunks & Settings (PvP/Explosionen) direkt per Chat-Befehl & Tab-Complete inkl. MySQL-Sync. |
 | `/clan tresor [Seite]` | `system.clan.use` (+ Clan-Rollenrecht) | Öffnet den gemeinsamen mehrseitigen Clan-Tresor. |

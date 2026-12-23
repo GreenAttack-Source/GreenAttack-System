@@ -224,6 +224,23 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       return next;
    }
 
+   public boolean setClanSetting(String clanKey, String setting, boolean enabled) {
+      if (clanKey == null || clanKey.isBlank() || setting == null) {
+         return false;
+      }
+      String normalized = clanKey.toLowerCase(Locale.ROOT);
+      ClanChunkFlags flags = this.clanChunkFlags.computeIfAbsent(normalized, k -> new ClanChunkFlags());
+      switch (setting.toLowerCase(Locale.ROOT)) {
+         case "pvp_member", "pvpmember", "pvp" -> flags.pvpMember = enabled;
+         case "explosion", "explosions", "tnt" -> flags.explosion = enabled;
+         default -> {
+            return false;
+         }
+      }
+      this.saveClaims();
+      return true;
+   }
+
    @Override
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
       if (!this.isEnabled()) {

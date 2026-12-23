@@ -232,4 +232,23 @@ class ClanSubgroupTest {
       var settingsKeys = ClanFeature.completePlayerSubgroupArgs(new String[]{"subgroups", "settings", "Bauteam", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
       assertEquals(java.util.List.of("pvp", "explosion"), settingsKeys);
    }
+
+   @Test
+   void clanSettingsCommandCompletionAndBooleanParserSupportExplosionAndPvp() {
+      var keys = ClanFeature.completeClanSettingsArgs(new String[]{"settings", ""});
+      assertEquals(java.util.List.of("join", "explosion", "pvp"), keys);
+
+      assertEquals(java.util.List.of("invite", "close", "open"),
+         ClanFeature.completeClanSettingsArgs(new String[]{"settings", "join", ""}));
+      assertEquals(java.util.List.of("true", "false"),
+         ClanFeature.completeClanSettingsArgs(new String[]{"settings", "explosion", ""}));
+      assertEquals(java.util.List.of("true", "false"),
+         ClanFeature.completeClanSettingsArgs(new String[]{"settings", "pvp", ""}));
+
+      assertEquals(Boolean.TRUE, ClanFeature.parseBooleanSettingValue("true"));
+      assertEquals(Boolean.TRUE, ClanFeature.parseBooleanSettingValue("an"));
+      assertEquals(Boolean.FALSE, ClanFeature.parseBooleanSettingValue("false"));
+      assertEquals(Boolean.FALSE, ClanFeature.parseBooleanSettingValue("aus"));
+      assertNull(ClanFeature.parseBooleanSettingValue("maybe"));
+   }
 }
