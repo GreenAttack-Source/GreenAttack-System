@@ -26,6 +26,10 @@ max-homes: 3
 max-chunks: 0
 # Wie viele Seiten der Clan-Tresor hat (Standard: 3, einstellbar von 1 bis 10).
 tresor-pages: 3
+# Untergruppen im Clan-System (eigene Config: features/clans/subgroups.yml)
+# Hier jederzeit an-/ausschaltbar; bestehende Untergruppen-Dateien werden beim Ausschalten niemals gelöscht.
+subgroups:
+  enabled: true
 # Name DIESES Servers, genau so wie in Velocity (zum Beispiel citybuild). Damit funktioniert
 # /clan home auch von einem anderen Server aus (braucht database.enabled: true).
 # Leer lassen = uebernimmt automatisch database.server-id aus features/home/config.yml (falls gesetzt).

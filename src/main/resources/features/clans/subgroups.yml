@@ -1,9 +1,11 @@
 # ============================================================
 # GREENATTACK-SYSTEM - CLAN UNTERGRUPPEN (v5.6.6-Beta)
 # Eigene Konfiguration für Untergruppen innerhalb eines Clans.
-# - Erstellen & Löschen: Clan-Owner und Rollen mit 'subgroups' ("Untergruppen verwalten")
-# - Bearbeiten (Name, Mitglieder, Untergruppen-Chunks): Untergruppen-Besitzer, 'subgroups'-Rolle & Clan-Owner
-# - Untergruppen claimen eigene Chunks mit eigenem Limit (unabhängig vom normalen Clan-Chunk-Limit).
+# - Hauptschalter ebenfalls in features/clans/config.yml (subgroups.enabled).
+# - Bestehende Untergruppen-Dateien werden niemals automatisch vom Plugin gelöscht.
+# - Untergruppen besitzen eigene Rollen, Rechte, Einstellungen (PvP/Explosionen) & Chunks.
+# - Untergruppen-Einstellungen (PvP / Explosionen) achten auf die Haupt-Clan-Einstellungen:
+#   Ist ein Haupt-Setting im Clan AUS, bleibt es auch in der Untergruppe gesperrt/AUS.
 # ============================================================
 enabled: true
 
@@ -16,6 +18,26 @@ max-chunks-per-subgroup: 10
 # Maximale Anzahl zusätzlicher Clan-Mitglieder pro Untergruppe (neben dem Besitzer; 0 = unbegrenzt)
 max-members-per-subgroup: 15
 
+# Maximale Anzahl eigener Untergruppen-Rollen pro Untergruppe (neben Besitzer & Mitglied)
+max-roles-per-subgroup: 8
+
+# Standard-Rechte für die Untergruppen-Rolle 'Mitglied' bei neuen Untergruppen.
+# Mögliche Rechte:
+#   members_view, members_manage, roles_view, roles_edit, role_assign, chunks, rename, settings
+default-member-permissions:
+  - members_view
+  - roles_view
+
+# Untergruppen-Einstellungen (Standardwerte für neue Untergruppen; achten immer auf Haupt-Clan-Settings!)
+default-settings:
+  pvp-member: false
+  explosion: false
+
+# Wenn true, können normale Untergruppen-Mitglieder Rechte wie chunks, roles_edit, role_assign,
+# settings oder rename in der Untergruppe nur ausführen, wenn ihre Haupt-Clan-Rolle das
+# entsprechende Haupt-Clan-Recht ebenfalls besitzt (Untergruppen-Besitzer, 'subgroups'-Rolle & Clan-Owner immer erlaubt).
+strict-main-clan-permission-cap: false
+
 # Erlaubte Namenslänge für Untergruppen
 min-name-length: 2
 max-name-length: 20
@@ -25,12 +47,23 @@ default-icon: "CYAN_BANNER"
 
 messages:
   disabled: "&cClan-Untergruppen sind derzeit deaktiviert."
-  no-create-permission: "&cDu benötigst das Clan-Recht &e'Untergruppen verwalten'&c, um Untergruppen zu erstellen oder zu löschen."
-  no-edit-permission: "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten."
+  no-create-permission: "&cDu benötigst das Clan-Recht &e'Untergruppen verwalten'&c, um Untergruppen zu erstellen."
+  no-delete-permission: "&cNur der Untergruppen-Besitzer, Clan-Owner oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe löschen."
+  no-edit-permission: "&cDazu hast du in dieser Untergruppe keine Berechtigung."
+  no-main-permission-cap: "&cDeine Haupt-Clan-Rolle erlaubt diese Aktion nicht (&e%perm%&c)."
+  setting-blocked-by-main: "&c%setting% ist im Haupt-Clan aktuell &cAUS&c. Aktiviere es zuerst in den Haupt-Clan-Einstellungen!"
+  setting-toggled: "&aUntergruppen-Einstellung &e%setting% &aauf %state% &agesetzt."
   invalid-name: "&cDer Untergruppen-Name muss %min% bis %max% Zeichen lang sein (Buchstaben, Zahlen, Leerzeichen, _ oder -)."
   already-exists: "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits."
   limit-reached: "&cDein Clan hat das Limit von &e%limit% &cUntergruppen erreicht."
   member-limit-reached: "&cDiese Untergruppe hat das Mitgliederlimit (&e%limit%&c) erreicht."
+  role-limit-reached: "&cDiese Untergruppe hat das Rollen-Limit (&e%limit%&c) erreicht."
+  role-exists: "&cEine Untergruppen-Rolle mit diesem Namen existiert bereits."
+  role-invalid-format: "&cFormat: &fName Gewicht &c(z. B. &fBauleiter 50&c, Gewicht zwischen 2 und 999)."
+  role-hierarchy: "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben."
+  role-created: "&aUntergruppen-Rolle &e%role% &a(Gewicht &f%weight%&a) wurde erstellt."
+  role-deleted: "&cUntergruppen-Rolle &e%role% &cwurde gelöscht."
+  role-assigned: "&a&f%player% &ahat jetzt die Untergruppen-Rolle &e%role%&a."
   target-not-in-clan: "&cDieser Spieler ist nicht mehr in deinem Clan."
   created: "&aUntergruppe &e%name% &awurde erstellt und &f%owner% &aals Besitzer zugewiesen."
   deleted: "&cUntergruppe &e%name% &cwurde gelöscht (alle zugehörigen Chunks wurden freigegeben)."
@@ -41,3 +74,4 @@ messages:
   already-member: "&e%player% &cist bereits Mitglied oder Besitzer dieser Untergruppe."
   prompt-create: "&aSchreibe den Namen der neuen Untergruppe in den Chat &7(%min%-%max% Zeichen):"
   prompt-rename: "&aSchreibe den neuen Namen für &e%name% &ain den Chat &7(%min%-%max% Zeichen):"
+  prompt-role-create: "&aSchreibe &fName Gewicht &afür die neue Untergruppen-Rolle in den Chat &7(z. B. &fBauleiter 50&7):"

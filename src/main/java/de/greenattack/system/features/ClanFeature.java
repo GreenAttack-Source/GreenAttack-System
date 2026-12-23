@@ -214,7 +214,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
          }
 
-         this.subgroupManager = new ClanSubgroupManager(plugin);
+         this.subgroupManager = new ClanSubgroupManager(plugin, this.config.getBoolean("subgroups.enabled", true));
          this.applyConfig();
          int interval = Math.max(5, this.config.getInt("cache-refresh-seconds", 30));
          this.refreshFuture = this.worker.scheduleWithFixedDelay(this::refreshTask, 3L, interval, TimeUnit.SECONDS);
@@ -228,7 +228,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    public void reloadFeature() {
       super.reload();
       if (this.subgroupManager != null) {
-         this.subgroupManager.reloadConfig();
+         this.subgroupManager.reloadConfig(this.config.getBoolean("subgroups.enabled", true));
       }
       if (this.migrateLegacyColorMessages()) {
          this.save();
@@ -745,7 +745,43 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    boolean isSubgroupsEnabled() {
-      return this.subgroupManager != null && this.subgroupManager.isEnabled();
+      return this.config.getBoolean("subgroups.enabled", true)
+         && this.subgroupManager != null
+         && this.subgroupManager.isEnabled();
+   }
+
+   public boolean isClanSubgroupSettingRawEnabled(String clanKey, String subgroupKey, String setting) {
+      return this.isSubgroupsEnabled() && this.subgroupManager.isSubgroupSettingEnabled(clanKey, subgroupKey, setting);
+   }
+
+   boolean isEffectiveSubgroupSettingEnabled(String clanKey, String subgroupKey, String setting) {
+      boolean mainOn = this.isClanChunkSettingEnabled(clanKey, setting);
+      boolean subOn = this.isClanSubgroupSettingRawEnabled(clanKey, subgroupKey, setting);
+      return ClanSubgroupManager.effectiveSetting(mainOn, subOn);
+   }
+
+   boolean hasSubgroupPerm(Snapshot current, MemberData me, ClanSubgroupManager.SubgroupData sub, String subPerm) {
+      if (me == null || sub == null || this.subgroupManager == null) {
+         return false;
+      }
+      boolean hasMainSubgroups = current.can(me, "subgroups");
+      String mappedMain = ClanSubgroupManager.mappedMainClanPermission(subPerm);
+      boolean hasMappedMain = mappedMain.isEmpty() || current.can(me, mappedMain);
+      return ClanSubgroupManager.hasSubgroupPermission(
+         me.uuid,
+         hasMainSubgroups,
+         hasMappedMain,
+         this.subgroupManager.strictMainClanPermissionCap(),
+         sub,
+         subPerm
+      );
+   }
+
+   int subgroupActorWeight(Snapshot current, MemberData me, ClanSubgroupManager.SubgroupData sub) {
+      if (me == null || sub == null) {
+         return 0;
+      }
+      return ClanSubgroupManager.actorWeight(me.uuid, current.can(me, "subgroups"), sub);
    }
 
    int countSubgroupChunks(String clanKey, String subgroupKey) {
@@ -818,8 +854,15 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }
       Snapshot current = this.snapshot;
       MemberData me = current.members.get(actor.getUniqueId());
-      if (me == null || !current.can(me, "subgroups")) {
-         this.tellSub(actor, "no-create-permission", "&cDu benötigst das Clan-Recht &e'Untergruppen verwalten'&c, um Untergruppen zu erstellen oder zu löschen.");
+      if (me == null) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData existing = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (existing == null) {
+         return;
+      }
+      if (!ClanSubgroupManager.canDeleteSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
+         this.tellSub(actor, "no-delete-permission", "&cNur der Untergruppen-Besitzer, Clan-Owner oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe löschen.");
          return;
       }
       ClanSubgroupManager.SubgroupData deleted = this.subgroupManager.deleteSubgroup(me.clanKey, subgroupKey);
@@ -851,8 +894,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (existing == null) {
          return;
       }
-      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
-         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+      if (!this.hasSubgroupPerm(current, me, existing, "rename")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
          return;
       }
       String validName = this.subgroupManager.validateName(rawName);
@@ -900,7 +943,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return;
       }
       if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
-         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
          return;
       }
       MemberData target = current.members.get(newOwnerId);
@@ -934,8 +977,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (existing == null) {
          return;
       }
-      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
-         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+      if (!this.hasSubgroupPerm(current, me, existing, "members_manage")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
          return;
       }
       MemberData target = current.members.get(memberId);
@@ -975,8 +1018,14 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (existing == null) {
          return;
       }
-      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), existing)) {
-         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+      if (!this.hasSubgroupPerm(current, me, existing, "members_manage")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+         return;
+      }
+      int myWeight = this.subgroupActorWeight(current, me, existing);
+      ClanSubgroupManager.SubgroupRole targetRole = existing.roleOf(memberId);
+      if (targetRole != null && targetRole.weight >= myWeight) {
+         this.tellSub(actor, "role-hierarchy", "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben.");
          return;
       }
       MemberData target = current.members.get(memberId);
@@ -1002,8 +1051,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (clan == null || sub == null) {
          return;
       }
-      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), sub)) {
-         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+      if (!this.hasSubgroupPerm(current, me, sub, "chunks")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
          return;
       }
       ClaimFeature claimFeature = this.plugin.getClaimFeature();
@@ -1028,8 +1077,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (sub == null) {
          return;
       }
-      if (!ClanSubgroupManager.canEditSubgroup(actor.getUniqueId(), current.can(me, "subgroups"), sub)) {
-         this.tellSub(actor, "no-edit-permission", "&cNur der Besitzer dieser Untergruppe oder Rollen mit &e'Untergruppen verwalten' &cdürfen diese Untergruppe bearbeiten.");
+      if (!this.hasSubgroupPerm(current, me, sub, "chunks")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
          return;
       }
       ClaimFeature claimFeature = this.plugin.getClaimFeature();
@@ -1038,6 +1087,192 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return;
       }
       this.send(actor, claimFeature.unclaimSubgroupChunk(actor, me.clanKey, sub.key, sub.name));
+   }
+
+   void toggleSubgroupSettingAction(Player actor, String subgroupKey, String settingKey, String settingLabel) {
+      if (!this.isSubgroupsEnabled()) {
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null) {
+         return;
+      }
+      if (!this.hasSubgroupPerm(current, me, sub, "settings")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+         return;
+      }
+      if (!this.isClanChunkSettingEnabled(me.clanKey, settingKey)) {
+         this.tellSub(actor, "setting-blocked-by-main",
+            "&c%setting% ist im Haupt-Clan aktuell &cAUS&c. Aktiviere es zuerst in den Haupt-Clan-Einstellungen!",
+            "setting", settingLabel);
+         return;
+      }
+      boolean next = this.subgroupManager.toggleSubgroupSetting(me.clanKey, sub.key, settingKey);
+      this.tellSub(actor, "setting-toggled",
+         "&aUntergruppen-Einstellung &e%setting% &aauf %state% &agesetzt.",
+         "setting", settingLabel, "state", next ? "&aAN" : "&cAUS");
+   }
+
+   void createSubgroupRoleAction(Player actor, String subgroupKey, String rawInput) {
+      if (!this.isSubgroupsEnabled()) {
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null) {
+         return;
+      }
+      if (!this.hasSubgroupPerm(current, me, sub, "roles_edit")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+         return;
+      }
+      String[] parts = rawInput == null ? new String[0] : rawInput.trim().split("\\s+");
+      if (parts.length != 2 || !parts[1].matches("[0-9]{1,4}")) {
+         this.tellSub(actor, "role-invalid-format", "&cFormat: &fName Gewicht &c(z. B. &fBauleiter 50&c, Gewicht zwischen 2 und 999).");
+         if (this.menus != null) {
+            this.menus.openSubgroupRoles(actor, sub.key);
+         }
+         return;
+      }
+      String roleName = ClanSubgroupManager.validateRoleName(parts[0]);
+      int weight = Integer.parseInt(parts[1]);
+      int myWeight = this.subgroupActorWeight(current, me, sub);
+      if (roleName == null || weight <= ClanSubgroupManager.MEMBER_WEIGHT || weight >= ClanSubgroupManager.OWNER_WEIGHT) {
+         this.tellSub(actor, "role-invalid-format", "&cFormat: &fName Gewicht &c(z. B. &fBauleiter 50&c, Gewicht zwischen 2 und 999).");
+         if (this.menus != null) {
+            this.menus.openSubgroupRoles(actor, sub.key);
+         }
+         return;
+      }
+      if (weight >= myWeight) {
+         this.tellSub(actor, "role-hierarchy", "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben.");
+         if (this.menus != null) {
+            this.menus.openSubgroupRoles(actor, sub.key);
+         }
+         return;
+      }
+      int maxRoles = this.subgroupManager.maxRolesPerSubgroup();
+      if (sub.customRoleCount() >= maxRoles) {
+         this.tellSub(actor, "role-limit-reached", "&cDiese Untergruppe hat das Rollen-Limit (&e%limit%&c) erreicht.",
+            "limit", Integer.toString(maxRoles));
+         if (this.menus != null) {
+            this.menus.openSubgroupRoles(actor, sub.key);
+         }
+         return;
+      }
+      ClanSubgroupManager.SubgroupRole created = this.subgroupManager.createRole(me.clanKey, sub.key, roleName, weight);
+      if (created == null) {
+         this.tellSub(actor, "role-exists", "&cEine Untergruppen-Rolle mit diesem Namen existiert bereits.");
+      } else {
+         this.tellSub(actor, "role-created", "&aUntergruppen-Rolle &e%role% &a(Gewicht &f%weight%&a) wurde erstellt.",
+            "role", created.name, "weight", Integer.toString(created.weight));
+      }
+      if (this.menus != null) {
+         this.menus.openSubgroupRoles(actor, sub.key);
+      }
+   }
+
+   void deleteSubgroupRoleAction(Player actor, String subgroupKey, String roleKey) {
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null || !this.isSubgroupsEnabled()) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null || !this.hasSubgroupPerm(current, me, sub, "roles_edit")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+         return;
+      }
+      ClanSubgroupManager.SubgroupRole role = sub.roles.get(ClanSubgroupManager.normalizeKey(roleKey));
+      if (role == null || role.system) {
+         return;
+      }
+      if (role.weight >= this.subgroupActorWeight(current, me, sub)) {
+         this.tellSub(actor, "role-hierarchy", "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben.");
+         return;
+      }
+      String rName = role.name;
+      if (this.subgroupManager.deleteRole(me.clanKey, sub.key, role.key)) {
+         this.tellSub(actor, "role-deleted", "&cUntergruppen-Rolle &e%role% &cwurde gelöscht.", "role", rName);
+      }
+   }
+
+   void toggleSubgroupRolePermAction(Player actor, String subgroupKey, String roleKey, String perm) {
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null || !this.isSubgroupsEnabled()) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null || !this.hasSubgroupPerm(current, me, sub, "roles_edit")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+         return;
+      }
+      ClanSubgroupManager.SubgroupRole role = sub.roles.get(ClanSubgroupManager.normalizeKey(roleKey));
+      if (role == null || ClanSubgroupManager.ROLE_OWNER.equals(role.key)) {
+         return;
+      }
+      if (role.weight >= this.subgroupActorWeight(current, me, sub)) {
+         this.tellSub(actor, "role-hierarchy", "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben.");
+         return;
+      }
+      this.subgroupManager.toggleRolePermission(me.clanKey, sub.key, role.key, perm);
+   }
+
+   void adjustSubgroupRoleWeightAction(Player actor, String subgroupKey, String roleKey, int delta) {
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null || !this.isSubgroupsEnabled()) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null || !this.hasSubgroupPerm(current, me, sub, "roles_edit")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+         return;
+      }
+      int myWeight = this.subgroupActorWeight(current, me, sub);
+      ClanSubgroupManager.SubgroupRole role = sub.roles.get(ClanSubgroupManager.normalizeKey(roleKey));
+      if (role == null || role.system || role.weight >= myWeight) {
+         return;
+      }
+      this.subgroupManager.adjustRoleWeight(me.clanKey, sub.key, role.key, delta, myWeight);
+   }
+
+   void assignSubgroupRoleAction(Player actor, String subgroupKey, UUID targetId, String roleKey) {
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(actor.getUniqueId());
+      if (me == null || !this.isSubgroupsEnabled()) {
+         return;
+      }
+      ClanSubgroupManager.SubgroupData sub = this.subgroupManager.getSubgroup(me.clanKey, subgroupKey);
+      if (sub == null || !this.hasSubgroupPerm(current, me, sub, "role_assign")) {
+         this.tellSub(actor, "no-edit-permission", "&cDazu hast du in dieser Untergruppe keine Berechtigung.");
+         return;
+      }
+      int myWeight = this.subgroupActorWeight(current, me, sub);
+      ClanSubgroupManager.SubgroupRole targetCurrentRole = sub.roleOf(targetId);
+      ClanSubgroupManager.SubgroupRole nextRole = sub.roles.get(ClanSubgroupManager.normalizeKey(roleKey));
+      if (nextRole == null || ClanSubgroupManager.ROLE_OWNER.equals(nextRole.key)
+         || nextRole.weight >= myWeight
+         || (targetCurrentRole != null && targetCurrentRole.weight >= myWeight)) {
+         this.tellSub(actor, "role-hierarchy", "&cDu kannst keine Rolle mit höherem oder gleichem Gewicht bearbeiten/vergeben.");
+         return;
+      }
+      if (this.subgroupManager.assignRole(me.clanKey, sub.key, targetId, nextRole.key)) {
+         MemberData target = current.members.get(targetId);
+         String targetName = target != null ? target.name : targetId.toString().substring(0, 8);
+         this.tellSub(actor, "role-assigned", "&a&f%player% &ahat jetzt die Untergruppen-Rolle &e%role%&a.",
+            "player", targetName, "role", nextRole.name);
+      }
    }
 
    public String formattedClanTag(String clanKey) {
@@ -4141,6 +4376,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          }
          case "subgroup-rename": {
             this.renameSubgroup(player, prompt.context, text);
+            break;
+         }
+         case "subgroup-role-create": {
+            this.createSubgroupRoleAction(player, prompt.context, text);
             break;
          }
          default:

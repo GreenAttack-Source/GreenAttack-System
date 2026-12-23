@@ -8,7 +8,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,12 +24,30 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 /**
- * Verwaltung von Clan-Untergruppen inkl. eigener Konfiguration (features/clans/subgroups.yml)
+ * Verwaltung von Clan-Untergruppen inkl. eigener Konfiguration (features/clans/subgroups.yml),
+ * eigener Untergruppen-Rollen, Untergruppen-Rechte, Untergruppen-Settings (PvP / Explosionen)
  * und persistenter Datenspeicherung (features/clans/subgroups-data.yml).
  */
 final class ClanSubgroupManager {
 
+   static final String ROLE_OWNER = "owner";
+   static final String ROLE_MEMBER = "member";
+   static final int OWNER_WEIGHT = 1000;
+   static final int MEMBER_WEIGHT = 1;
+
+   static final List<String> SUBGROUP_PERMISSIONS = List.of(
+      "members_view",
+      "members_manage",
+      "roles_view",
+      "roles_edit",
+      "role_assign",
+      "chunks",
+      "rename",
+      "settings"
+   );
+
    private static final Pattern ALLOWED_NAME_CHARS = Pattern.compile("^[A-Za-z0-9ÄÖÜäöüß _-]+$");
+   private static final Pattern ALLOWED_ROLE_CHARS = Pattern.compile("^[A-Za-z0-9ÄÖÜäöüß_-]{2,16}$");
 
    private final GreenAttackSystemPlugin plugin;
    private final File configFile;
@@ -35,21 +55,26 @@ final class ClanSubgroupManager {
    private YamlConfiguration config;
    private final Map<String, Map<String, SubgroupData>> clans = new LinkedHashMap<>();
 
-   ClanSubgroupManager(GreenAttackSystemPlugin plugin) {
+   ClanSubgroupManager(GreenAttackSystemPlugin plugin, boolean mainClanSubgroupsEnabled) {
       this.plugin = plugin;
       File clanDir = new File(plugin.getDataFolder(), "features/clans");
       this.configFile = new File(clanDir, "subgroups.yml");
       this.dataFile = new File(clanDir, "subgroups-data.yml");
-      this.reloadConfig();
+      this.reloadConfig(mainClanSubgroupsEnabled);
       this.loadData();
    }
 
-   synchronized void reloadConfig() {
+   synchronized void reloadConfig(boolean mainClanSubgroupsEnabled) {
       File parent = this.configFile.getParentFile();
       if (parent != null && !parent.exists()) {
          parent.mkdirs();
       }
       if (!this.configFile.isFile()) {
+         if (!mainClanSubgroupsEnabled) {
+            this.config = new YamlConfiguration();
+            this.config.set("enabled", false);
+            return;
+         }
          try (var in = this.plugin.getResource("features/clans/subgroups.yml")) {
             if (in != null) {
                Files.copy(in, this.configFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
@@ -83,6 +108,39 @@ final class ClanSubgroupManager {
       return Math.max(0, Math.min(21, this.config.getInt("max-members-per-subgroup", 15)));
    }
 
+   int maxRolesPerSubgroup() {
+      return Math.max(1, Math.min(20, this.config.getInt("max-roles-per-subgroup", 8)));
+   }
+
+   boolean strictMainClanPermissionCap() {
+      return this.config != null && this.config.getBoolean("strict-main-clan-permission-cap", false);
+   }
+
+   boolean defaultPvpMember() {
+      return this.config != null && this.config.getBoolean("default-settings.pvp-member", false);
+   }
+
+   boolean defaultExplosion() {
+      return this.config != null && this.config.getBoolean("default-settings.explosion", false);
+   }
+
+   Set<String> defaultMemberPermissions() {
+      Set<String> perms = new LinkedHashSet<>();
+      if (this.config != null) {
+         for (String raw : this.config.getStringList("default-member-permissions")) {
+            String key = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+            if (SUBGROUP_PERMISSIONS.contains(key)) {
+               perms.add(key);
+            }
+         }
+      }
+      if (perms.isEmpty()) {
+         perms.add("members_view");
+         perms.add("roles_view");
+      }
+      return perms;
+   }
+
    int minNameLength() {
       return Math.max(1, Math.min(16, this.config.getInt("min-name-length", 2)));
    }
@@ -102,6 +160,43 @@ final class ClanSubgroupManager {
          return fallback;
       }
       return this.config.getString("messages." + key, fallback);
+   }
+
+   static String permissionLabel(String perm) {
+      return switch (perm) {
+         case "members_view" -> "Mitglieder anzeigen";
+         case "members_manage" -> "Mitglieder verwalten";
+         case "roles_view" -> "Rollen ansehen";
+         case "roles_edit" -> "Rollen erstellen/bearbeiten";
+         case "role_assign" -> "Rollen vergeben";
+         case "chunks" -> "Untergruppen-Chunks";
+         case "rename" -> "Untergruppe umbenennen";
+         case "settings" -> "Einstellungen (PvP/Expl.)";
+         default -> perm;
+      };
+   }
+
+   /** Zuordnung von Untergruppen-Permission zur entsprechenden Haupt-Clan-Permission (für strict-main-clan-permission-cap). */
+   static String mappedMainClanPermission(String subPerm) {
+      if (subPerm == null) {
+         return "";
+      }
+      return switch (subPerm.toLowerCase(Locale.ROOT)) {
+         case "members_view" -> "members_view";
+         case "members_manage" -> "invite";
+         case "roles_view" -> "roles_view";
+         case "roles_edit" -> "roles_edit";
+         case "role_assign" -> "role_assign";
+         case "chunks" -> "chunks";
+         case "rename" -> "rename";
+         case "settings" -> "settings";
+         default -> "";
+      };
+   }
+
+   /** Effektives Setting einer Untergruppe: Ist das Haupt-Clan-Setting AUS, bleibt es auch in der Untergruppe immer AUS! */
+   static boolean effectiveSetting(boolean mainClanEnabled, boolean subgroupEnabled) {
+      return mainClanEnabled && subgroupEnabled;
    }
 
    static String normalizeKey(String name) {
@@ -125,14 +220,25 @@ final class ClanSubgroupManager {
       return clean;
    }
 
+   static String validateRoleName(String raw) {
+      if (raw == null) {
+         return null;
+      }
+      String clean = raw.replaceAll("[§&][0-9a-fk-orA-FK-OR]", "").trim();
+      if (!ALLOWED_ROLE_CHARS.matcher(clean).matches()) {
+         return null;
+      }
+      String low = clean.toLowerCase(Locale.ROOT);
+      if (low.equals(ROLE_OWNER) || low.equals(ROLE_MEMBER) || low.equals("besitzer") || low.equals("mitglied")) {
+         return null;
+      }
+      return clean;
+   }
+
    String validateName(String raw) {
       return validateName(raw, this.minNameLength(), this.maxNameLength());
    }
 
-   /**
-    * Prüft, ob ein Clan-Mitglied eine Untergruppe bearbeiten darf
-    * (Besitzer der Untergruppe, Spieler mit Clan-Permission 'subgroups' oder Clan-Owner).
-    */
    static boolean canEditSubgroup(UUID actorId, boolean hasSubgroupsPermission, SubgroupData subgroup) {
       if (actorId == null || subgroup == null) {
          return false;
@@ -143,10 +249,54 @@ final class ClanSubgroupManager {
       return actorId.equals(subgroup.ownerId);
    }
 
+   /** Nur Besitzer, Clan-Owner oder Rollen mit Haupt-Clan-Permission 'subgroups' dürfen eine Untergruppe löschen. */
+   static boolean canDeleteSubgroup(UUID actorId, boolean hasSubgroupsPermission, SubgroupData subgroup) {
+      return canEditSubgroup(actorId, hasSubgroupsPermission, subgroup);
+   }
+
    /**
-    * Prüft, ob ein Clan-Mitglied in einem Untergruppen-Chunk bauen/interagieren darf
-    * (Untergruppen-Besitzer, Untergruppen-Mitglied, 'subgroups'-Permission oder Clan-Owner).
+    * Prüft, ob ein Spieler eine bestimmte Untergruppen-Permission besitzt:
+    * - Untergruppen-Besitzer, Clan-Owner & 'subgroups'-Rolle besitzen sie immer.
+    * - Untergruppen-Mitglieder besitzen sie über ihre Untergruppen-Rolle (bei strictMainCap zusätzlich durch Haupt-Clan-Recht begrenzt).
     */
+   static boolean hasSubgroupPermission(
+      UUID actorId,
+      boolean hasMainSubgroupsPerm,
+      boolean hasMappedMainPerm,
+      boolean strictMainCap,
+      SubgroupData subgroup,
+      String permission
+   ) {
+      if (actorId == null || subgroup == null || permission == null || permission.isEmpty()) {
+         return false;
+      }
+      if (hasMainSubgroupsPerm || actorId.equals(subgroup.ownerId)) {
+         return true;
+      }
+      if (!subgroup.members.contains(actorId)) {
+         return false;
+      }
+      SubgroupRole role = subgroup.roleOf(actorId);
+      if (role == null || !role.permissions.contains(permission)) {
+         return false;
+      }
+      return !strictMainCap || hasMappedMainPerm;
+   }
+
+   static int actorWeight(UUID actorId, boolean hasMainSubgroupsPerm, SubgroupData subgroup) {
+      if (actorId == null || subgroup == null) {
+         return 0;
+      }
+      if (hasMainSubgroupsPerm || actorId.equals(subgroup.ownerId)) {
+         return OWNER_WEIGHT;
+      }
+      if (!subgroup.members.contains(actorId)) {
+         return 0;
+      }
+      SubgroupRole role = subgroup.roleOf(actorId);
+      return role == null ? MEMBER_WEIGHT : role.weight;
+   }
+
    static boolean canBuildInSubgroup(UUID actorId, boolean hasSubgroupsPermission, SubgroupData subgroup) {
       if (actorId == null || subgroup == null) {
          return false;
@@ -176,6 +326,41 @@ final class ClanSubgroupManager {
       return map == null ? null : map.get(normalizeKey(subgroupKey));
    }
 
+   synchronized boolean isSubgroupSettingEnabled(String clanKey, String subgroupKey, String setting) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || setting == null) {
+         return false;
+      }
+      return switch (setting.toLowerCase(Locale.ROOT)) {
+         case "pvp_member", "pvpmember" -> sub.pvpMember;
+         case "explosion" -> sub.explosion;
+         default -> false;
+      };
+   }
+
+   synchronized boolean toggleSubgroupSetting(String clanKey, String subgroupKey, String setting) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || setting == null) {
+         return false;
+      }
+      boolean next;
+      switch (setting.toLowerCase(Locale.ROOT)) {
+         case "pvp_member", "pvpmember" -> {
+            sub.pvpMember = !sub.pvpMember;
+            next = sub.pvpMember;
+         }
+         case "explosion" -> {
+            sub.explosion = !sub.explosion;
+            next = sub.explosion;
+         }
+         default -> {
+            return false;
+         }
+      }
+      this.saveData();
+      return next;
+   }
+
    synchronized SubgroupData createSubgroup(String clanKey, String name, UUID ownerId) {
       String cKey = clanKey.toLowerCase(Locale.ROOT);
       String sKey = normalizeKey(name);
@@ -187,6 +372,9 @@ final class ClanSubgroupManager {
          return null;
       }
       SubgroupData created = new SubgroupData(sKey, name, ownerId, System.currentTimeMillis());
+      created.pvpMember = this.defaultPvpMember();
+      created.explosion = this.defaultExplosion();
+      created.ensureSystemRoles(this.defaultMemberPermissions());
       map.put(sKey, created);
       this.saveData();
       return created;
@@ -231,6 +419,11 @@ final class ClanSubgroupManager {
       }
       SubgroupData updated = new SubgroupData(newKey, newName, existing.ownerId, existing.createdAt);
       updated.members.addAll(existing.members);
+      updated.memberRoles.putAll(existing.memberRoles);
+      updated.roles.putAll(existing.roles);
+      updated.pvpMember = existing.pvpMember;
+      updated.explosion = existing.explosion;
+      updated.ensureSystemRoles(this.defaultMemberPermissions());
       map.remove(oldKey);
       map.put(newKey, updated);
       this.saveData();
@@ -245,8 +438,10 @@ final class ClanSubgroupManager {
       UUID previousOwner = sub.ownerId;
       sub.ownerId = newOwnerId;
       sub.members.remove(newOwnerId);
+      sub.memberRoles.remove(newOwnerId);
       if (previousOwner != null && !previousOwner.equals(newOwnerId)) {
          sub.members.add(previousOwner);
+         sub.memberRoles.put(previousOwner, ROLE_MEMBER);
       }
       this.saveData();
       return true;
@@ -261,6 +456,7 @@ final class ClanSubgroupManager {
          return false;
       }
       sub.members.add(memberId);
+      sub.memberRoles.put(memberId, ROLE_MEMBER);
       this.saveData();
       return true;
    }
@@ -273,9 +469,105 @@ final class ClanSubgroupManager {
       if (!sub.members.remove(memberId)) {
          return false;
       }
+      sub.memberRoles.remove(memberId);
       this.saveData();
       return true;
    }
+
+   // ------------------------------------------------------------------ Untergruppen-Rollen
+
+   synchronized SubgroupRole createRole(String clanKey, String subgroupKey, String roleName, int weight) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null) {
+         return null;
+      }
+      sub.ensureSystemRoles(this.defaultMemberPermissions());
+      String rKey = normalizeKey(roleName);
+      if (rKey.isEmpty() || sub.roles.containsKey(rKey)) {
+         return null;
+      }
+      int safeWeight = Math.max(MEMBER_WEIGHT + 1, Math.min(OWNER_WEIGHT - 1, weight));
+      SubgroupRole role = new SubgroupRole(rKey, roleName, safeWeight, new LinkedHashSet<>(this.defaultMemberPermissions()), false);
+      sub.roles.put(rKey, role);
+      this.saveData();
+      return role;
+   }
+
+   synchronized boolean deleteRole(String clanKey, String subgroupKey, String roleKey) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || roleKey == null) {
+         return false;
+      }
+      String rKey = normalizeKey(roleKey);
+      SubgroupRole role = sub.roles.get(rKey);
+      if (role == null || role.system) {
+         return false;
+      }
+      sub.roles.remove(rKey);
+      for (Map.Entry<UUID, String> entry : sub.memberRoles.entrySet()) {
+         if (rKey.equals(entry.getValue())) {
+            entry.setValue(ROLE_MEMBER);
+         }
+      }
+      this.saveData();
+      return true;
+   }
+
+   synchronized boolean toggleRolePermission(String clanKey, String subgroupKey, String roleKey, String perm) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || roleKey == null || perm == null || !SUBGROUP_PERMISSIONS.contains(perm)) {
+         return false;
+      }
+      sub.ensureSystemRoles(this.defaultMemberPermissions());
+      SubgroupRole role = sub.roles.get(normalizeKey(roleKey));
+      if (role == null || ROLE_OWNER.equals(role.key)) {
+         return false;
+      }
+      if (role.permissions.contains(perm)) {
+         role.permissions.remove(perm);
+      } else {
+         role.permissions.add(perm);
+      }
+      this.saveData();
+      return true;
+   }
+
+   synchronized boolean adjustRoleWeight(String clanKey, String subgroupKey, String roleKey, int delta, int actorMaxWeight) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || roleKey == null) {
+         return false;
+      }
+      SubgroupRole role = sub.roles.get(normalizeKey(roleKey));
+      if (role == null || role.system) {
+         return false;
+      }
+      int maxAllowed = Math.min(OWNER_WEIGHT - 1, actorMaxWeight - 1);
+      int next = Math.max(MEMBER_WEIGHT + 1, Math.min(maxAllowed, role.weight + delta));
+      if (next == role.weight) {
+         return false;
+      }
+      role.weight = next;
+      this.saveData();
+      return true;
+   }
+
+   synchronized boolean assignRole(String clanKey, String subgroupKey, UUID memberId, String roleKey) {
+      SubgroupData sub = this.getSubgroup(clanKey, subgroupKey);
+      if (sub == null || memberId == null || !sub.members.contains(memberId)) {
+         return false;
+      }
+      sub.ensureSystemRoles(this.defaultMemberPermissions());
+      String rKey = normalizeKey(roleKey);
+      SubgroupRole role = sub.roles.get(rKey);
+      if (role == null || ROLE_OWNER.equals(role.key)) {
+         return false;
+      }
+      sub.memberRoles.put(memberId, role.key);
+      this.saveData();
+      return true;
+   }
+
+   // ------------------------------------------------------------------ Clan-Lifecycle-Hooks
 
    synchronized void removePlayerFromClan(String clanKey, UUID playerId) {
       if (clanKey == null || playerId == null) {
@@ -288,12 +580,14 @@ final class ClanSubgroupManager {
       boolean changed = false;
       for (SubgroupData sub : map.values()) {
          if (sub.members.remove(playerId)) {
+            sub.memberRoles.remove(playerId);
             changed = true;
          }
          if (playerId.equals(sub.ownerId)) {
             if (!sub.members.isEmpty()) {
                UUID nextOwner = sub.members.iterator().next();
                sub.members.remove(nextOwner);
+               sub.memberRoles.remove(nextOwner);
                sub.ownerId = nextOwner;
             } else {
                sub.ownerId = null;
@@ -356,6 +650,7 @@ final class ClanSubgroupManager {
       if (clansSec == null) {
          return;
       }
+      Set<String> defMemberPerms = this.defaultMemberPermissions();
       for (String clanKey : clansSec.getKeys(false)) {
          ConfigurationSection clanSec = clansSec.getConfigurationSection(clanKey);
          if (clanSec == null) {
@@ -379,6 +674,32 @@ final class ClanSubgroupManager {
             long createdAt = s.getLong("created-at", 0L);
             String normalized = normalizeKey(subKey);
             SubgroupData data = new SubgroupData(normalized, name, ownerId, createdAt);
+            data.pvpMember = s.getBoolean("settings.pvp-member", this.defaultPvpMember());
+            data.explosion = s.getBoolean("settings.explosion", this.defaultExplosion());
+
+            ConfigurationSection rolesSec = s.getConfigurationSection("roles");
+            if (rolesSec != null) {
+               for (String rKey : rolesSec.getKeys(false)) {
+                  ConfigurationSection rs = rolesSec.getConfigurationSection(rKey);
+                  if (rs == null) {
+                     continue;
+                  }
+                  String normRKey = normalizeKey(rKey);
+                  String rName = rs.getString("name", rKey);
+                  int weight = rs.getInt("weight", MEMBER_WEIGHT);
+                  boolean system = rs.getBoolean("system", ROLE_OWNER.equals(normRKey) || ROLE_MEMBER.equals(normRKey));
+                  Set<String> perms = new LinkedHashSet<>();
+                  for (String p : rs.getStringList("permissions")) {
+                     String low = p == null ? "" : p.trim().toLowerCase(Locale.ROOT);
+                     if (SUBGROUP_PERMISSIONS.contains(low)) {
+                        perms.add(low);
+                     }
+                  }
+                  data.roles.put(normRKey, new SubgroupRole(normRKey, rName, weight, perms, system));
+               }
+            }
+            data.ensureSystemRoles(defMemberPerms);
+
             for (String mStr : s.getStringList("members")) {
                try {
                   UUID mId = UUID.fromString(mStr.trim());
@@ -387,6 +708,22 @@ final class ClanSubgroupManager {
                   }
                } catch (IllegalArgumentException ignored) {
                }
+            }
+            ConfigurationSection mrSec = s.getConfigurationSection("member-roles");
+            if (mrSec != null) {
+               for (String uuidStr : mrSec.getKeys(false)) {
+                  try {
+                     UUID mId = UUID.fromString(uuidStr.trim());
+                     String assigned = normalizeKey(mrSec.getString(uuidStr, ROLE_MEMBER));
+                     if (data.members.contains(mId) && data.roles.containsKey(assigned) && !ROLE_OWNER.equals(assigned)) {
+                        data.memberRoles.put(mId, assigned);
+                     }
+                  } catch (IllegalArgumentException ignored) {
+                  }
+               }
+            }
+            for (UUID mId : data.members) {
+               data.memberRoles.putIfAbsent(mId, ROLE_MEMBER);
             }
             map.put(normalized, data);
          }
@@ -403,11 +740,25 @@ final class ClanSubgroupManager {
             String base = "clans." + clanEntry.getKey() + "." + sub.key;
             yaml.set(base + ".name", sub.name);
             yaml.set(base + ".owner", sub.ownerId == null ? "" : sub.ownerId.toString());
+            yaml.set(base + ".settings.pvp-member", sub.pvpMember);
+            yaml.set(base + ".settings.explosion", sub.explosion);
             List<String> memberStrings = new ArrayList<>();
             for (UUID mId : sub.members) {
                memberStrings.add(mId.toString());
             }
             yaml.set(base + ".members", memberStrings);
+            for (Map.Entry<UUID, String> mr : sub.memberRoles.entrySet()) {
+               if (sub.members.contains(mr.getKey())) {
+                  yaml.set(base + ".member-roles." + mr.getKey(), mr.getValue());
+               }
+            }
+            for (SubgroupRole role : sub.roles.values()) {
+               String rBase = base + ".roles." + role.key;
+               yaml.set(rBase + ".name", role.name);
+               yaml.set(rBase + ".weight", role.weight);
+               yaml.set(rBase + ".system", role.system);
+               yaml.set(rBase + ".permissions", new ArrayList<>(role.permissions));
+            }
             yaml.set(base + ".created-at", sub.createdAt);
          }
       }
@@ -440,18 +791,71 @@ final class ClanSubgroupManager {
    record RenameOutcome(boolean success, SubgroupData updated, String reason) {
    }
 
+   static final class SubgroupRole {
+      final String key;
+      final String name;
+      int weight;
+      final Set<String> permissions;
+      final boolean system;
+
+      SubgroupRole(String key, String name, int weight, Collection<String> permissions, boolean system) {
+         this.key = key;
+         this.name = name;
+         this.weight = weight;
+         this.permissions = new LinkedHashSet<>(permissions == null ? List.of() : permissions);
+         this.system = system;
+      }
+   }
+
    static final class SubgroupData {
       final String key;
       final String name;
       UUID ownerId;
       final long createdAt;
+      boolean pvpMember = false;
+      boolean explosion = false;
       final Set<UUID> members = new LinkedHashSet<>();
+      final Map<UUID, String> memberRoles = new LinkedHashMap<>();
+      final Map<String, SubgroupRole> roles = new LinkedHashMap<>();
 
       SubgroupData(String key, String name, UUID ownerId, long createdAt) {
          this.key = key;
          this.name = name;
          this.ownerId = ownerId;
          this.createdAt = createdAt;
+      }
+
+      void ensureSystemRoles(Set<String> defaultMemberPerms) {
+         this.roles.computeIfAbsent(ROLE_OWNER, k -> new SubgroupRole(ROLE_OWNER, "Besitzer", OWNER_WEIGHT, SUBGROUP_PERMISSIONS, true));
+         this.roles.computeIfAbsent(ROLE_MEMBER, k -> new SubgroupRole(ROLE_MEMBER, "Mitglied", MEMBER_WEIGHT, defaultMemberPerms, true));
+      }
+
+      List<SubgroupRole> sortedRoles() {
+         List<SubgroupRole> list = new ArrayList<>(this.roles.values());
+         list.sort(Comparator.comparingInt((SubgroupRole r) -> r.weight).reversed().thenComparing(r -> r.name, String.CASE_INSENSITIVE_ORDER));
+         return list;
+      }
+
+      int customRoleCount() {
+         int count = 0;
+         for (SubgroupRole role : this.roles.values()) {
+            if (!role.system) {
+               count++;
+            }
+         }
+         return count;
+      }
+
+      SubgroupRole roleOf(UUID playerId) {
+         if (playerId == null) {
+            return null;
+         }
+         if (playerId.equals(this.ownerId)) {
+            return this.roles.get(ROLE_OWNER);
+         }
+         String rKey = this.memberRoles.getOrDefault(playerId, ROLE_MEMBER);
+         SubgroupRole role = this.roles.get(rKey);
+         return role != null ? role : this.roles.get(ROLE_MEMBER);
       }
 
       Set<UUID> allMemberIdsView() {

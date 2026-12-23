@@ -83,4 +83,47 @@ class ClanSubgroupTest {
       assertFalse(clanLines.get(1).contains("TeamWater"));
       assertTrue(clanLines.get(1).contains("AQUVEX_THUNDER, Cediber"));
    }
+
+   @Test
+   void subgroupSettingsRespectMainClanSettingsAndRolesEnforcePermissions() {
+      // Haupt-Clan-Setting AUS sperrt Untergruppen-Setting immer!
+      assertFalse(ClanSubgroupManager.effectiveSetting(false, true));
+      assertFalse(ClanSubgroupManager.effectiveSetting(false, false));
+      assertFalse(ClanSubgroupManager.effectiveSetting(true, false));
+      assertTrue(ClanSubgroupManager.effectiveSetting(true, true));
+
+      // Untergruppen-Rollen-Validierung
+      assertEquals("Bauleiter", ClanSubgroupManager.validateRoleName("&eBauleiter"));
+      assertNull(ClanSubgroupManager.validateRoleName("owner"));
+      assertNull(ClanSubgroupManager.validateRoleName("member"));
+      assertNull(ClanSubgroupManager.validateRoleName("Besitzer"));
+
+      // Rollen-Permissions inkl. optionalem Haupt-Clan-Cap
+      UUID owner = UUID.randomUUID();
+      UUID builder = UUID.randomUUID();
+      UUID outsider = UUID.randomUUID();
+      var sub = new ClanSubgroupManager.SubgroupData("bauteam", "Bauteam", owner, 1000L);
+      sub.ensureSystemRoles(Set.of("members_view", "roles_view"));
+      sub.roles.put("bauleiter", new ClanSubgroupManager.SubgroupRole("bauleiter", "Bauleiter", 50, Set.of("chunks", "roles_edit", "settings"), false));
+      sub.members.add(builder);
+      sub.memberRoles.put(builder, "bauleiter");
+
+      // Besitzer hat immer alle Rechte
+      assertTrue(ClanSubgroupManager.hasSubgroupPermission(owner, false, false, true, sub, "chunks"));
+      assertTrue(ClanSubgroupManager.hasSubgroupPermission(owner, false, false, true, sub, "settings"));
+
+      // Bauleiter ohne strict cap: darf chunks & roles_edit & settings
+      assertTrue(ClanSubgroupManager.hasSubgroupPermission(builder, false, false, false, sub, "chunks"));
+      assertTrue(ClanSubgroupManager.hasSubgroupPermission(builder, false, false, false, sub, "roles_edit"));
+      assertFalse(ClanSubgroupManager.hasSubgroupPermission(builder, false, false, false, sub, "rename"));
+
+      // Bauleiter mit strict cap: braucht passendes Haupt-Clan-Recht
+      assertFalse(ClanSubgroupManager.hasSubgroupPermission(builder, false, false, true, sub, "chunks"));
+      assertTrue(ClanSubgroupManager.hasSubgroupPermission(builder, false, true, true, sub, "chunks"));
+
+      // Nicht-Mitglied ohne 'subgroups'-Recht hat keinen Zugriff
+      assertFalse(ClanSubgroupManager.hasSubgroupPermission(outsider, false, true, false, sub, "chunks"));
+      // Clan-Verwalter mit 'subgroups'-Recht darf immer
+      assertTrue(ClanSubgroupManager.hasSubgroupPermission(outsider, true, false, true, sub, "chunks"));
+   }
 }

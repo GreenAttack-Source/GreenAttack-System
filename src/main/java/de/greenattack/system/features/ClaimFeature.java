@@ -1876,7 +1876,14 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          return true;
       }
       if (!claim.clanKey.isEmpty()) {
-         return this.isClanSettingEnabled(claim.clanKey, flag);
+         boolean mainEnabled = this.isClanSettingEnabled(claim.clanKey, flag);
+         if (!claim.subgroupKey.isEmpty()) {
+            return ClanSubgroupManager.effectiveSetting(
+               mainEnabled,
+               this.plugin.isClanSubgroupSettingEnabled(claim.clanKey, claim.subgroupKey, flag)
+            );
+         }
+         return mainEnabled;
       }
       return switch (flag) {
          case "explosion" -> claim.explosion;
@@ -1916,9 +1923,23 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       if (clanFeature != null && clanFeature.isEnabled()) {
          String attackerClan = clanFeature.clanKeyOf(attacker.getUniqueId());
          String victimClan = clanFeature.clanKeyOf(victim.getUniqueId());
-         if (attackerClan != null && victimClan != null && attackerClan.equalsIgnoreCase(victimClan)
-            && !this.isClanSettingEnabled(attackerClan, "pvp_member")) {
-            return "&cClan-Mitglieder-PvP (&ePvP Member&c) ist in deinem Clan deaktiviert.";
+         if (attackerClan != null && victimClan != null && attackerClan.equalsIgnoreCase(victimClan)) {
+            boolean mainPvpOn = this.isClanSettingEnabled(attackerClan, "pvp_member");
+            if (!mainPvpOn) {
+               return "&cClan-Mitglieder-PvP (&ePvP Member&c) ist in deinem Clan deaktiviert.";
+            }
+            Claim victimClaim = this.claims.get(key(victim.getLocation()));
+            Claim attackerClaim = this.claims.get(key(attacker.getLocation()));
+            Claim subClaim = (victimClaim != null && attackerClan.equalsIgnoreCase(victimClaim.clanKey) && !victimClaim.subgroupKey.isEmpty())
+               ? victimClaim
+               : ((attackerClaim != null && attackerClan.equalsIgnoreCase(attackerClaim.clanKey) && !attackerClaim.subgroupKey.isEmpty()) ? attackerClaim : null);
+            if (subClaim != null && !ClanSubgroupManager.effectiveSetting(
+               mainPvpOn,
+               this.plugin.isClanSubgroupSettingEnabled(subClaim.clanKey, subClaim.subgroupKey, "pvp_member")
+            )) {
+               String subName = subClaim.subgroupName.isBlank() ? subClaim.subgroupKey : subClaim.subgroupName;
+               return "&cUntergruppen-PvP (&ePvP Member&c) ist in &b" + subName + " &cdeaktiviert.";
+            }
          }
       }
       return null;
