@@ -1650,10 +1650,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             break;
          }
          case "untergruppe":
-         case "untergruppen":
-         case "subgroup":
-         case "subgroups":
-         case "sub": {
+         case "subgroups": {
             Player player = this.requirePlayer(sender);
             if (player != null) {
                if (!this.isSubgroupsEnabled()) {
@@ -5906,7 +5903,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          MemberData me = current.members.get(player.getUniqueId());
          if (args.length == 1) {
             options.addAll(Arrays.asList("menu", "create", "invite", "accept", "deny", "join", "leave", "delete", "info", "list", "top", "members", "kick", "setrole", "roles",
-               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "konto", "untergruppe", "untergruppen", "subgroups", "transfer", "help"));
+               "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "konto", "untergruppe", "subgroups", "transfer", "help"));
             PendingDeleteConfirmation pending = this.pendingDeleteConfirmations.get(player.getUniqueId());
             if (me == null || !ClanModel.OWNER.equals(me.roleKey) || pending == null || !pending.clanKey().equals(me.clanKey)
                || (!player.hasPermission(DELETE_CONFIRM_BYPASS_PERMISSION) && pending.expiresAt() <= System.currentTimeMillis())) {
@@ -5914,8 +5911,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             } else {
                options.add("confirm");
             }
-         } else if (args.length >= 2 && (args[0].equalsIgnoreCase("untergruppe") || args[0].equalsIgnoreCase("untergruppen")
-            || args[0].equalsIgnoreCase("subgroup") || args[0].equalsIgnoreCase("subgroups") || args[0].equalsIgnoreCase("sub"))) {
+         } else if (args.length >= 2 && (args[0].equalsIgnoreCase("untergruppe") || args[0].equalsIgnoreCase("subgroups"))) {
             if (me != null && this.isSubgroupsEnabled()) {
                List<String> subNames = new ArrayList<>();
                List<String> clanMembers = new ArrayList<>();

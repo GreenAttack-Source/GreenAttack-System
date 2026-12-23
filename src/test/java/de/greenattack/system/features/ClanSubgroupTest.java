@@ -209,10 +209,10 @@ class ClanSubgroupTest {
       assertTrue(actions.contains("create"));
       assertTrue(actions.contains("delete"));
 
-      var subPick = ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppen", "chunk", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      var subPick = ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "chunk", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
       assertEquals(subs, subPick);
 
-      var chunkActs = ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppen", "chunk", "Bauteam", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
+      var chunkActs = ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "chunk", "Bauteam", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
       assertEquals(java.util.List.of("claim", "unclaim", "clear", "info"), chunkActs);
 
       var roleActs = ClanFeature.completePlayerSubgroupArgs(new String[]{"subgroups", "role", "Bauteam", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
