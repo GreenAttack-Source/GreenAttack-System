@@ -1,5 +1,5 @@
 # ============================================================
-# GREENATTACK-SYSTEM - CLAN UNTERGRUPPEN (v5.6.6-Beta)
+# GREENATTACK-SYSTEM - CLAN UNTERGRUPPEN (v5.6.6)
 # Eigene Konfiguration für Untergruppen innerhalb eines Clans.
 # - Hauptschalter ebenfalls in features/clans/config.yml (subgroups.enabled).
 # - Bestehende Untergruppen-Dateien werden niemals automatisch vom Plugin gelöscht.

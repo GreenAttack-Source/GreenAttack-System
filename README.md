@@ -19,7 +19,7 @@
    - [Persönliches `/pvp`-System & `%pvp%` für TAB](#2-persönliches-pvp-system--pvp-für-tab-featurespvp)
    - [1v1-Duel-System & flache Duel-Arena-Welt](#3-1v1-duel-system--flache-duel-arena-welt-featuresduel)
    - [Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)](#4-geld-meta-für-markt--sell-featuresgeldmeta)
-   - [Clan-System & Clan-Settings-GUI](#5-clan-system--clan-settings-gui-featuresclans)
+   - [Clan-System, Clan-Untergruppen & Clan-Settings-GUI](#5-clan-system-clan-untergruppen--clan-settings-gui-featuresclans)
    - [Economy, 8-Kategorien-SMP-Markt, Verkaufsmenü, Auktionshaus & Orders, Kristalle & Ränge](#6-economy-8-kategorien-smp-markt-verkaufsmenü-aktionshaus--orders-kristalle--ränge)
    - [Teleport, Homes, Spawn & Random-Teleport (RTP)](#7-teleport-homes-spawn--random-teleport-rtp)
    - [Spieler- & Komfort-Funktionen](#8-spieler--komfort-funktionen)
@@ -97,8 +97,15 @@
 - **Exploit-/Arbitrage-Schutz**: Konfigurierbar über `bonus.arbitrage-protection` (`block-buy` sperrt Kaufen des aktiven Meta-Items im Markt, `scale-buy` erhöht Kaufpreis proportional mit, `cap-below-buy` deckelt knapp unter dem Kaufpreis).
 - **Client-Sprache, GUI-Highlight & Discord-Embed (`de`/`en`)**: Zeigt Item- und Blocknamen ingame automatisch in der jeweiligen Minecraft-Clientsprache jedes Spielers an, hebt das aktive Meta-Item in `/markt` (Glint + Infobox im Hauptmenü mit Schnellklick zur Kategorie) und `/sell` (Live-Bonus-Badge) hervor und postet bzw. aktualisiert optional automatisch ein **Discord-Webhook-Embed** (`mode: "post"` oder `"edit-single"`, umschaltbare Sprache `discord.language: "de"` / `"en"` für Item-/Blocknamen & Embed-Felder, inkl. `<t:UNIX:R>`-Countdown und optionalem Rollen-Ping).
 
-### 5. Clan-System & Clan-Settings-GUI (`features/clans/`)
-- **Vollständige Clan-Verwaltung (`/clan`)**: Übersichtliches Menü für Mitglieder, eigene Rollen & Rechte, Einladungen, Name/Tag, Clan-Chat (`@clan <Nachricht>` direkt im normalen Chat), Clan-Homes, Clan-Chunks und Clan-Tresor.
+### 5. Clan-System, Clan-Untergruppen & Clan-Settings-GUI (`features/clans/`)
+- **Vollständige Clan-Verwaltung (`/clan`)**: Übersichtliches Menü für Mitglieder, eigene Rollen & Rechte (inkl. `subgroups` = *Untergruppen verwalten*), Einladungen, Name/Tag, Clan-Chat (`@clan <Nachricht>` direkt im normalen Chat), Clan-Homes, Clan-Chunks, Clan-Konto und Clan-Tresor.
+- **Clan-Untergruppen (`features/clans/subgroups.yml`, `/clan subgroups` & `/clan untergruppe`)**:
+  - **Hauptschalter & eigene Config**: Über `subgroups.enabled` in `features/clans/config.yml` an-/ausschaltbar; detaillierte Limits, Standard-Rechte, Standard-Einstellungen und Texte in `features/clans/subgroups.yml` (bestehende Dateien werden niemals automatisch gelöscht).
+  - **Eigene Rollen, Rechte & Hierarchie**: Systemrollen (`Besitzer`, `Mitglied`) plus eigene gewichtete Untergruppen-Rollen mit 8 granularen Rechten (`members_view`, `members_manage`, `roles_view`, `roles_edit`, `role_assign`, `chunks`, `rename`, `settings`) sowie optionalem `strict-main-clan-permission-cap`.
+  - **Eigene Untergruppen-Chunks & einheitliche Anzeige**: Separates Chunk-Limit pro Untergruppe (`max-chunks-per-subgroup`), Bauschutz für Untergruppen-Besitzer, Untergruppen-Mitglieder, `subgroups`-Rolle & Clan-Owner sowie einheitliche Darstellung für Spieler-, Clan- und Untergruppen-Chunks (`Chunk [TAG] » <Untergruppe>` in der Actionbar, kompaktes `/chunk info` mit Clan-Tag, Untergruppe, `★ Besitzer` & Untergruppen-Mitgliedern).
+  - **Untergruppen-Einstellungen**: `PvP Member` richtet sich nach der Haupt-Clan-Einstellung (Haupt-Clan AUS sperrt die Untergruppe), während `Explosionen` komplett eigenständig nur für die Chunks der Untergruppe gilt.
+  - **Vollständige Chat-Befehle & Tab-Complete**: Direkt ab `/clan subgroups ` und `/clan untergruppe ` mit `menu`, `list`, `info`, `create`, `delete`, `rename`, `setowner`, `members`, `add`, `remove`, `setrole`, `roles`, `role` (`list|create|delete|info|weight|perm|assign`), `settings` und `chunk` (`claim|unclaim|clear|info`).
+  - **Automatischer MySQL-/MariaDB-Sync**: Nutzt bei aktivierter Clan-Datenbank automatisch `<prefix>clan_subgroups` inkl. verlustfreier Auto-Migration (`INSERT IGNORE`) bestehender lokaler Einträge und Live-Aktualisierung im GUI.
 - **Clan-Settings-GUI (`/clan` → `Settings` oder `/clanadmin settings <Clan>`)**:
   - Zwei schaltbare Einstellungen mit Beschreibungs-Buch (`BOOK`) oben und Farbstoff darunter (`Grau` = `AUS / Geschützt` / `Lime` = `AN / Erlaubt`): **`PvP Member`** und **`Explosion`**.
   - **`PvP Member`** steuert global (ohne OP-Bypass), ob Mitglieder desselben Clans sich gegenseitig verletzen dürfen (nur wenn beide `/pvp` an haben).
@@ -188,18 +195,19 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 
 | Befehl & Aliase | Berechtigung(en) | Funktion |
 | --- | --- | --- |
-| `/clan` & `@clan <Nachricht>` | `system.clan.use`, `system.clan.create`, `system.clan.color` | Öffnet das Clan-Menü (Mitglieder, Rollen, Homes, Farbe, Chunks, Tresor, Settings-GUI) bzw. sendet Clan-Chat. |
+| `/clan` & `@clan <Nachricht>` | `system.clan.use`, `system.clan.create`, `system.clan.color` | Öffnet das Clan-Menü (Mitglieder, Rollen, Untergruppen, Homes, Farbe, Chunks, Konto, Tresor, Settings-GUI) bzw. sendet Clan-Chat. |
 | `/clan chunk <claim\|unclaim\|list\|tp [Nr\|set]>` | `system.clan.use` (+ Clan-Rollenrecht) | Verwaltet Clan-Chunks und deren Teleport-Punkte (`features/clans/chunks.yml`). |
+| `/clan subgroups` (`/clan untergruppe`) `[menu\|list\|info\|create\|delete\|rename\|setowner\|members\|add\|remove\|setrole\|roles\|role\|settings\|chunk]` | `system.clan.use` (+ Clan-Recht `subgroups` / Untergruppen-Rollenrechte) | Öffnet das **Clan-Untergruppen-GUI** bzw. verwaltet Untergruppen, eigene Rollen, Rechte, Chunks & Settings (PvP/Explosionen) direkt per Chat-Befehl & Tab-Complete inkl. MySQL-Sync. |
 | `/clan tresor [Seite]` | `system.clan.use` (+ Clan-Rollenrecht) | Öffnet den gemeinsamen mehrseitigen Clan-Tresor. |
-| `/clan konto` (`/clan bank`) | `system.clan.use` (+ Clan-Rollenrecht `konto_withdraw` zum Auszahlen) | Öffnet das mittig zentrierte **Clan-Konto-GUI** (auch über das neue „Konto“-Icon im `/clan`-Menü erreichbar) mit Einzahlen, Auszahlen & Transaktionsverlauf. |
-| `/clanadmin <disband\|kick\|settag\|setcolor\|tresor\|settings\|chunk\|home\|homes\|delhome>` | `system.clan.admin`, `clan.delete.confirm.bypass` | Vollständige Clan-Administration inkl. Tresor-, Settings-GUI- und Clan-Chunk-Zugriff. |
+| `/clan konto` (`/clan bank`) | `system.clan.use` (+ Clan-Rollenrecht `konto_withdraw` zum Auszahlen) | Öffnet das mittig zentrierte **Clan-Konto-GUI** (auch über das „Konto“-Icon im `/clan`-Menü erreichbar) mit Einzahlen, Auszahlen & paginiertem 54-Slot-Verlaufs-GUI. |
+| `/clanadmin <disband\|kick\|settag\|setcolor\|tresor\|settings\|chunk\|home\|homes\|delhome\|konto\|subgroup>` | `system.clan.admin`, `clan.delete.confirm.bypass` | Vollständige Clan-Administration inkl. Tresor-, Settings-GUI-, Clan-Chunk-, **Clan-Konto-** (`info\|set\|give\|take\|history`) und **Untergruppen-Verwaltung** (`list\|create\|delete\|rename\|setowner\|addmember\|removemember\|role\|settings\|chunk`). |
 
 ### Wirtschaft, Markt, Aktionshaus, Kristalle & Ränge
 
 | Befehl & Aliase | Berechtigung(en) | Funktion |
 | --- | --- | --- |
 | `/balance [Spieler]` (`/bal`) & `/balancetop` (`/baltop`) | `system.eco.balance` | Zeigt Kontostand bzw. die (bei aktiver Bridge MySQL-synchronisierte) Rangliste. |
-| `/konto [clan\|reload]` (`/bank`, `/konten`) | `system.konto.use`, `system.konto.admin` | Öffnet das zentrierte **Bank-GUI**: 1 Hauptkonto (Economy) + bis zu 3 per **Geld oder Kristallen** freischaltbare Unterkonten (Einzahlen, Auszahlen, Umbuchen, Umbenennen, Icon-Wahl, Verlauf) & Direktzugang zum Clan-Konto. |
+| `/konto [clan\|reload]` (`/bank`, `/konten`) | `system.konto.use`, `system.konto.admin` | Öffnet das zentrierte **Bank-GUI**: 1 kostenloses, komplett eigenständiges Konto #1 (entkoppelt vom normalen Guthaben) + bis zu 3 per **Geld oder Kristallen** freischaltbare weitere Konten mit Ein-/Auszahlen, Umbuchen, Umbenennen, Icon-Wahl, Spieler-Freigabe (*Geteilte Konten*), paginiertem **54-Slot-Transaktionsverlaufs-GUI** (Smaragd/Redstone) & Direktzugang zum Clan-Konto. |
 | `/pay <Spieler> <Betrag>` & `/payinfo [Anzahl]` | `system.pay`, `system.pay.admin` | Sendet Geld (`1k`, `1m` unterstützt) bzw. zeigt letzte Zahlungen an. |
 | `/eco <give\|take\|set\|reset\|balance> <Spieler> [Betrag]` | `system.eco` | Administrative Guthaben-Verwaltung. |
 | `/sell` | `system.sell` | Öffnet das Item-Verkaufsmenü. |
@@ -287,4 +295,4 @@ Voraussetzung ist ein installiertes **JDK 21** (oder neuer). Im Projektverzeichn
 .\gradlew.bat clean test build --no-daemon
 ```
 
-Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.3.jar`.
+Die fertige Plugin-Datei liegt anschließend unter `lib/GreenAttack-System-5.6.6.jar`.
