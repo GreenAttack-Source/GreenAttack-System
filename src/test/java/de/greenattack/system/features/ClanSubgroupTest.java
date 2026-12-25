@@ -231,6 +231,35 @@ class ClanSubgroupTest {
 
       var settingsKeys = ClanFeature.completePlayerSubgroupArgs(new String[]{"subgroups", "settings", "Bauteam", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles);
       assertEquals(java.util.List.of("pvp", "explosion"), settingsKeys);
+
+      // When player is already in a subgroup (1-subgroup rule), subgroup name is skipped in Tab-Complete & command resolution!
+      assertEquals(java.util.List.of("claim", "unclaim", "clear", "info"),
+         ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "chunk", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles, true));
+      assertEquals(java.util.List.of("pvp", "explosion"),
+         ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "settings", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles, true));
+      assertEquals(java.util.List.of("on", "off"),
+         ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "settings", "pvp", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles, true));
+      assertEquals(java.util.List.of("list", "create", "delete", "info", "weight", "perm", "assign"),
+         ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "role", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles, true));
+      assertEquals(java.util.List.of("on", "off"),
+         ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "role", "perm", "Bauleiter", "chunks", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles, true));
+      assertEquals(subMems,
+         ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "remove", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles, true));
+      assertEquals(editableRoles,
+         ClanFeature.completePlayerSubgroupArgs(new String[]{"untergruppe", "setrole", "Cediber", ""}, subs, clanMems, subMems, allRoles, editableRoles, customRoles, true));
+
+      // Command arg resolution injects own subgroup automatically while preserving explicit subgroup names
+      String[] resolvedChunk = ClanFeature.resolvePlayerSubgroupArgs(new String[]{"untergruppe", "chunk", "claim"}, "Test", n -> n.equalsIgnoreCase("Test"));
+      assertEquals(java.util.List.of("untergruppe", "chunk", "Test", "claim"), java.util.List.of(resolvedChunk));
+
+      String[] resolvedSettings = ClanFeature.resolvePlayerSubgroupArgs(new String[]{"untergruppe", "settings", "pvp", "on"}, "Test", n -> n.equalsIgnoreCase("Test"));
+      assertEquals(java.util.List.of("untergruppe", "settings", "Test", "pvp", "on"), java.util.List.of(resolvedSettings));
+
+      String[] resolvedRole = ClanFeature.resolvePlayerSubgroupArgs(new String[]{"untergruppe", "role", "create", "Bauleiter", "50"}, "Test", n -> n.equalsIgnoreCase("Test"));
+      assertEquals(java.util.List.of("untergruppe", "role", "Test", "create", "Bauleiter", "50"), java.util.List.of(resolvedRole));
+
+      String[] explicitOther = ClanFeature.resolvePlayerSubgroupArgs(new String[]{"untergruppe", "chunk", "Andere", "claim"}, "Test", n -> n.equalsIgnoreCase("Andere"));
+      assertEquals(java.util.List.of("untergruppe", "chunk", "Andere", "claim"), java.util.List.of(explicitOther));
    }
 
    @Test

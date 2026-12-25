@@ -4825,6 +4825,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }
       String action = args[1].toLowerCase(Locale.ROOT);
       String tag = this.formatTag(clan);
+      ClanSubgroupManager.SubgroupData ownSub = this.subgroupManager.findSubgroupOfPlayer(clan.key, player.getUniqueId());
+      args = resolvePlayerSubgroupArgs(args, ownSub == null ? null : ownSub.name, name -> this.subgroupManager.getSubgroup(clan.key, name) != null);
 
       switch (action) {
          case "menu", "gui" -> {
@@ -5338,7 +5340,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          }
          case "chunk", "chunks" -> {
             if (args.length < 4) {
-               this.send(player, "&7Verwendung: &f/clan subgroups chunk <Untergruppe> <claim|unclaim|clear|info>");
+               this.send(player, ownSub != null
+                  ? "&7Verwendung: &f/clan untergruppe chunk <claim|unclaim|clear|info>"
+                  : "&7Verwendung: &f/clan untergruppe chunk <Untergruppe> <claim|unclaim|clear|info>");
                return;
             }
             String subArg = args[2];
@@ -5383,14 +5387,99 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          }
          default -> {
             this.send(player, "&b&lClan-Untergruppen Befehle:");
-            player.sendMessage(color(" &8▪ &f/clan subgroups &8- &7Öffnet das Untergruppen-Menü"));
-            player.sendMessage(color(" &8▪ &f/clan subgroups <list|info|create|delete|rename|setowner>"));
-            player.sendMessage(color(" &8▪ &f/clan subgroups <members|add|remove|setrole> <Untergruppe> ..."));
-            player.sendMessage(color(" &8▪ &f/clan subgroups <roles|role> <Untergruppe> <list|create|delete|info|weight|perm|assign>"));
-            player.sendMessage(color(" &8▪ &f/clan subgroups settings <Untergruppe> [pvp|explosion] [on|off]"));
-            player.sendMessage(color(" &8▪ &f/clan subgroups chunk <Untergruppe> <claim|unclaim|clear|info>"));
+            player.sendMessage(color(" &8▪ &f/clan untergruppe &8- &7Öffnet das Untergruppen-Menü"));
+            player.sendMessage(color(" &8▪ &f/clan untergruppe <list|info|create|delete|rename|setowner>"));
+            player.sendMessage(color(" &8▪ &f/clan untergruppe <members|add|remove|setrole> ..."));
+            player.sendMessage(color(" &8▪ &f/clan untergruppe <roles|role> <list|create|delete|info|weight|perm|assign>"));
+            player.sendMessage(color(" &8▪ &f/clan untergruppe settings [pvp|explosion] [on|off]"));
+            player.sendMessage(color(" &8▪ &f/clan untergruppe chunk <claim|unclaim|clear|info>"));
          }
       }
+   }
+
+   private static boolean isSubActionTokenFor(String act, String token) {
+      String lower = token == null ? "" : token.toLowerCase(Locale.ROOT);
+      return switch (act) {
+         case "chunk", "chunks" -> lower.equals("claim") || lower.equals("unclaim") || lower.equals("clear") || lower.equals("info") || lower.equals("list");
+         case "settings", "setting" -> lower.equals("pvp") || lower.equals("pvp_member") || lower.equals("pvpmember")
+            || lower.equals("explosion") || lower.equals("explosions") || lower.equals("tnt");
+         case "role" -> lower.equals("list") || lower.equals("create") || lower.equals("delete") || lower.equals("info")
+            || lower.equals("weight") || lower.equals("perm") || lower.equals("permission")
+            || lower.equals("assign") || lower.equals("set");
+         default -> false;
+      };
+   }
+
+   private static boolean isSubgroupScopedSkipAction(String act) {
+      return switch (act) {
+         case "info", "rename", "setowner", "transfer", "members", "add", "addmember", "invite",
+            "remove", "removemember", "kick", "setrole", "roles", "role", "settings", "setting",
+            "chunk", "chunks" -> true;
+         default -> false;
+      };
+   }
+
+   private static String[] insertSubgroupName(String[] args, String subgroupName) {
+      String[] shifted = new String[args.length + 1];
+      shifted[0] = args[0];
+      shifted[1] = args[1];
+      shifted[2] = subgroupName;
+      System.arraycopy(args, 2, shifted, 3, args.length - 2);
+      return shifted;
+   }
+
+   /**
+    * Da jeder Spieler nur in genau einer Untergruppe seines Clans sein kann, wird der Untergruppen-Name
+    * automatisch eingesetzt/übersprungen, wenn der Spieler Mitglied einer Untergruppe ist und keinen
+    * abweichenden Untergruppen-Namen explizit angegeben hat.
+    */
+   static String[] resolvePlayerSubgroupArgs(String[] args, String ownSubgroupName, java.util.function.Predicate<String> subgroupExists) {
+      if (args == null || args.length < 2 || ownSubgroupName == null || ownSubgroupName.isBlank()) {
+         return args;
+      }
+      String act = args[1].toLowerCase(Locale.ROOT);
+      return switch (act) {
+         case "info", "delete", "remove-group", "members", "roles" ->
+            args.length == 2 ? insertSubgroupName(args, ownSubgroupName) : args;
+         case "rename", "setowner", "transfer", "add", "addmember", "invite", "remove", "removemember", "kick" ->
+            args.length == 3 ? insertSubgroupName(args, ownSubgroupName) : args;
+         case "setrole" ->
+            args.length == 4 ? insertSubgroupName(args, ownSubgroupName) : args;
+         case "chunk", "chunks" -> {
+            if (args.length == 3) {
+               String third = args[2].toLowerCase(Locale.ROOT);
+               if (third.equals("claim") || third.equals("unclaim") || third.equals("clear") || third.equals("info") || third.equals("list")
+                  || subgroupExists == null || !subgroupExists.test(args[2])) {
+                  yield insertSubgroupName(args, ownSubgroupName);
+               }
+            }
+            yield args;
+         }
+         case "settings", "setting" -> {
+            if (args.length == 2) {
+               yield insertSubgroupName(args, ownSubgroupName);
+            }
+            String third = args[2].toLowerCase(Locale.ROOT);
+            if (third.equals("pvp") || third.equals("pvp_member") || third.equals("pvpmember")
+               || third.equals("explosion") || third.equals("explosions") || third.equals("tnt")
+               || (args.length <= 4 && (subgroupExists == null || !subgroupExists.test(args[2])))) {
+               yield insertSubgroupName(args, ownSubgroupName);
+            }
+            yield args;
+         }
+         case "role" -> {
+            if (args.length >= 3) {
+               String third = args[2].toLowerCase(Locale.ROOT);
+               if (third.equals("list") || third.equals("create") || third.equals("delete") || third.equals("info")
+                  || third.equals("weight") || third.equals("perm") || third.equals("permission")
+                  || third.equals("assign") || third.equals("set")) {
+                  yield insertSubgroupName(args, ownSubgroupName);
+               }
+            }
+            yield args;
+         }
+         default -> args;
+      };
    }
 
    static List<String> completePlayerSubgroupArgs(
@@ -5402,10 +5491,36 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       List<String> editableRoles,
       List<String> customRoles
    ) {
+      return completePlayerSubgroupArgs(args, subgroupNames, clanMembers, subMembers, allRoles, editableRoles, customRoles, false);
+   }
+
+   static List<String> completePlayerSubgroupArgs(
+      String[] args,
+      List<String> subgroupNames,
+      List<String> clanMembers,
+      List<String> subMembers,
+      List<String> allRoles,
+      List<String> editableRoles,
+      List<String> customRoles,
+      boolean hasOwnSubgroup
+   ) {
       if (args.length == 2) {
          return List.of("menu", "list", "info", "create", "delete", "rename", "setowner", "members", "add", "remove", "setrole", "roles", "role", "settings", "chunk", "chunks", "help");
       }
       String act = args[1].toLowerCase(Locale.ROOT);
+      if (hasOwnSubgroup && args.length >= 3) {
+         if (act.equals("delete")) {
+            return (args.length == 3 && subgroupNames != null && subgroupNames.size() > 1) ? subgroupNames : List.of();
+         }
+         if (isSubgroupScopedSkipAction(act)) {
+            boolean explicitSubTyped = args.length >= 4 && !isSubActionTokenFor(act, args[2]) && subgroupNames != null
+               && subgroupNames.stream().anyMatch(n -> n != null && n.equalsIgnoreCase(args[2]));
+            if (!explicitSubTyped) {
+               String[] shifted = insertSubgroupName(args, "_own_");
+               return completePlayerSubgroupArgs(shifted, subgroupNames, clanMembers, subMembers, allRoles, editableRoles, customRoles, false);
+            }
+         }
+      }
       if (args.length == 3) {
          return switch (act) {
             case "menu", "gui", "info", "delete", "rename", "setowner", "transfer", "members", "add", "addmember", "invite",
@@ -6089,28 +6204,32 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                for (MemberData md : current.membersOf(me.clanKey)) {
                   clanMembers.add(md.name);
                }
-               if (args.length >= 3) {
-                  ClanSubgroupManager.SubgroupData targetSub = this.subgroupManager.getSubgroup(me.clanKey, args[2]);
-                  if (targetSub != null) {
-                     targetSub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
-                     for (UUID mId : targetSub.members) {
-                        MemberData md = current.members.get(mId);
-                        if (md != null) {
-                           subMembers.add(md.name);
-                        }
+               ClanSubgroupManager.SubgroupData ownSub = this.subgroupManager.findSubgroupOfPlayer(me.clanKey, player.getUniqueId());
+               ClanSubgroupManager.SubgroupData targetSub = (args.length >= 3)
+                  ? this.subgroupManager.getSubgroup(me.clanKey, args[2])
+                  : null;
+               if (targetSub == null) {
+                  targetSub = ownSub;
+               }
+               if (targetSub != null) {
+                  targetSub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
+                  for (UUID mId : targetSub.members) {
+                     MemberData md = current.members.get(mId);
+                     if (md != null) {
+                        subMembers.add(md.name);
                      }
-                     for (ClanSubgroupManager.SubgroupRole r : targetSub.sortedRoles()) {
-                        allRoles.add(r.name);
-                        if (!ClanSubgroupManager.ROLE_OWNER.equals(r.key)) {
-                           editableRoles.add(r.name);
-                        }
-                        if (!r.system) {
-                           customRoles.add(r.name);
-                        }
+                  }
+                  for (ClanSubgroupManager.SubgroupRole r : targetSub.sortedRoles()) {
+                     allRoles.add(r.name);
+                     if (!ClanSubgroupManager.ROLE_OWNER.equals(r.key)) {
+                        editableRoles.add(r.name);
+                     }
+                     if (!r.system) {
+                        customRoles.add(r.name);
                      }
                   }
                }
-               options.addAll(completePlayerSubgroupArgs(args, subNames, clanMembers, subMembers, allRoles, editableRoles, customRoles));
+               options.addAll(completePlayerSubgroupArgs(args, subNames, clanMembers, subMembers, allRoles, editableRoles, customRoles, ownSub != null));
             }
          } else if (args.length == 2) {
             switch (args[0].toLowerCase(Locale.ROOT)) {
