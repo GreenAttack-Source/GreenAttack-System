@@ -765,6 +765,68 @@ final class ClanSubgroupManager {
       return subgroup.members.contains(actorId);
    }
 
+   /**
+    * Formatiert eine @clan-Chatnachricht:
+    * - Ohne Untergruppe: [Clan] <clan_role> <Spieler>: <Nachricht>
+    * - Mit Untergruppe:  [Clan] <clan_role> [<Untergruppe>] <subgroup_role> <Spieler>: <Nachricht>
+    */
+   static String formatClanChatTemplate(
+      String template,
+      String clanRoleName,
+      String subgroupName,
+      String subgroupRoleName,
+      String playerName,
+      String messageToken
+   ) {
+      String base = (template == null || template.isBlank())
+         ? "&8[&dClan&8] &7%role% &f%player%&8: &f%message%"
+         : template;
+      String safeClanRole = clanRoleName == null ? "" : clanRoleName;
+      String safeSub = subgroupName == null ? "" : subgroupName.trim();
+      String safeSubRole = (subgroupRoleName == null || subgroupRoleName.isBlank()) ? "Mitglied" : subgroupRoleName.trim();
+
+      boolean hasSub = !safeSub.isEmpty();
+      String subSegment = hasSub ? (" &8[&b" + safeSub + "&8] &7" + safeSubRole) : "";
+      String result;
+      if (base.contains("%subgroup%") || base.contains("%subgroup_role%")) {
+         result = base
+            .replace("%role%", safeClanRole)
+            .replace("%subgroup%", hasSub ? safeSub : "")
+            .replace("%subgroup_role%", hasSub ? safeSubRole : "");
+      } else if (base.contains("%role%")) {
+         result = base.replace("%role%", safeClanRole + subSegment);
+      } else {
+         result = base + subSegment;
+      }
+      return result
+         .replace("%player%", playerName == null ? "" : playerName)
+         .replace("%message%", messageToken == null ? "" : messageToken);
+   }
+
+   synchronized SubgroupData findSubgroupOfPlayer(String clanKey, UUID playerId) {
+      return this.findOtherSubgroupOfPlayer(clanKey, playerId, null);
+   }
+
+   synchronized SubgroupData findOtherSubgroupOfPlayer(String clanKey, UUID playerId, String excludedSubgroupKey) {
+      if (clanKey == null || clanKey.isBlank() || playerId == null) {
+         return null;
+      }
+      Map<String, SubgroupData> map = this.clans.get(clanKey.toLowerCase(Locale.ROOT));
+      if (map == null || map.isEmpty()) {
+         return null;
+      }
+      String excluded = excludedSubgroupKey == null ? "" : normalizeKey(excludedSubgroupKey);
+      for (SubgroupData sub : map.values()) {
+         if (!excluded.isEmpty() && excluded.equals(sub.key)) {
+            continue;
+         }
+         if (playerId.equals(sub.ownerId) || sub.members.contains(playerId)) {
+            return sub;
+         }
+      }
+      return null;
+   }
+
    synchronized List<SubgroupData> listSubgroups(String clanKey) {
       if (clanKey == null || clanKey.isBlank()) {
          return List.of();
@@ -824,6 +886,9 @@ final class ClanSubgroupManager {
       String cKey = clanKey.toLowerCase(Locale.ROOT);
       String sKey = normalizeKey(name);
       if (sKey.isEmpty()) {
+         return null;
+      }
+      if (ownerId != null && this.findSubgroupOfPlayer(cKey, ownerId) != null) {
          return null;
       }
       Map<String, SubgroupData> map = this.clans.computeIfAbsent(cKey, k -> new LinkedHashMap<>());
@@ -900,6 +965,9 @@ final class ClanSubgroupManager {
       if (sub == null || newOwnerId == null) {
          return false;
       }
+      if (this.findOtherSubgroupOfPlayer(clanKey, newOwnerId, sub.key) != null) {
+         return false;
+      }
       UUID previousOwner = sub.ownerId;
       sub.ownerId = newOwnerId;
       sub.members.remove(newOwnerId);
@@ -919,6 +987,9 @@ final class ClanSubgroupManager {
          return false;
       }
       if (memberId.equals(sub.ownerId) || sub.members.contains(memberId)) {
+         return false;
+      }
+      if (this.findOtherSubgroupOfPlayer(clanKey, memberId, sub.key) != null) {
          return false;
       }
       sub.members.add(memberId);

@@ -103,10 +103,12 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    private void normalizePermissionSettings() {
       boolean changed = false;
       changed |= this.addDefault("permissions.request", "system.tpa");
+      changed |= this.addDefault("permissions.request-mob", "system.tpa.mob");
       changed |= this.addDefault("permissions.request-here", "system.tpa.here");
       changed |= this.addDefault("permissions.auto", "system.tpa.auto");
       changed |= this.addDefault("permissions.admin", "system.tpa.admin");
       changed |= this.addDefault("permissions.teleport", "system.tp");
+      changed |= this.addDefault("permissions.teleport-mob", "system.tp.mob");
       changed |= this.addDefault("permissions.teleport-here", "system.tp.here");
       changed |= this.addDefault("lookup.history-size", 100);
       changed |= this.addDefault("lookup.display-entries", 10);
@@ -256,8 +258,12 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             "CREATE TABLE IF NOT EXISTS greenattack_network_players (player_uuid CHAR(36) NOT NULL PRIMARY KEY, player_name VARCHAR(32) NOT NULL, server_id VARCHAR(64) NOT NULL, is_online BOOLEAN NOT NULL, last_seen BIGINT NOT NULL, INDEX idx_ga_network_name (player_name), INDEX idx_ga_network_online (is_online,last_seen)) ENGINE=InnoDB"
          );
          statement.executeUpdate(
-            "CREATE TABLE IF NOT EXISTS greenattack_tpa_requests (receiver_uuid CHAR(36) NOT NULL PRIMARY KEY, requester_uuid CHAR(36) NOT NULL, requester_name VARCHAR(32) NOT NULL, receiver_name VARCHAR(32) NOT NULL, requester_server VARCHAR(64) NOT NULL, here BOOLEAN NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL) ENGINE=InnoDB"
+            "CREATE TABLE IF NOT EXISTS greenattack_tpa_requests (receiver_uuid CHAR(36) NOT NULL PRIMARY KEY, requester_uuid CHAR(36) NOT NULL, requester_name VARCHAR(32) NOT NULL, receiver_name VARCHAR(32) NOT NULL, requester_server VARCHAR(64) NOT NULL, here BOOLEAN NOT NULL, include_mobs BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL) ENGINE=InnoDB"
          );
+         try {
+            statement.executeUpdate("ALTER TABLE greenattack_tpa_requests ADD COLUMN include_mobs BOOLEAN NOT NULL DEFAULT FALSE");
+         } catch (SQLException ignored) {
+         }
          statement.executeUpdate(
             "CREATE TABLE IF NOT EXISTS greenattack_tpa_auto (player_uuid CHAR(36) NOT NULL PRIMARY KEY, enabled BOOLEAN NOT NULL) ENGINE=InnoDB"
          );
@@ -438,16 +444,22 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          return true;
       }
 
-      if (args.length != 1) {
+      boolean includeMobs = false;
+      if (args.length == 2 && args[1].equalsIgnoreCase("mob")) {
+         if (!this.hasPermission(sender, "permissions.request-mob", "system.tpa.mob")) {
+            return true;
+         }
+         includeMobs = true;
+      } else if (args.length != 1) {
          this.sendPath(
-            sender, here ? "messages.usage-tpahere" : "messages.usage-tpa", here ? "&7Verwendung: &f/tpahere <Spieler>" : "&7Verwendung: &f/tpa <Spieler>"
+            sender, here ? "messages.usage-tpahere" : "messages.usage-tpa", here ? "&7Verwendung: &f/tpahere <Spieler> [mob]" : "&7Verwendung: &f/tpa <Spieler> [mob]"
          );
          return true;
       }
 
       this.ensureDatabaseAvailable();
       if (this.mysqlEnabled) {
-         return this.createNetworkRequest(player, args[0], here);
+         return this.createNetworkRequest(player, args[0], here, includeMobs);
       }
 
       Player target = Bukkit.getPlayerExact(args[0]);
@@ -461,6 +473,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                if (networkTarget.uuid().equals(player.getUniqueId())) {
                   this.sendPath(sender, "messages.cannot-target-self", "&cDu kannst dich nicht selbst auswählen.");
                   return true;
+               }
+               if (includeMobs) {
+                  this.send(player, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
                }
                if (!this.sendProxyTpaRequest(player, networkTarget.name(), here, false)) {
                   this.sendPath(player, "messages.teleport-failed", "&cDie Anfrage konnte nicht an Velocity gesendet werden.");
@@ -477,18 +492,18 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          return true;
       }
 
-      if (this.hasFreshProxySnapshot()) {
+      if (this.hasFreshProxySnapshot() && !includeMobs) {
          if (!this.sendProxyTpaRequest(player, target.getName(), here, this.autoAccept.contains(target.getUniqueId()))) {
             this.sendPath(player, "messages.teleport-failed", "&cDie Anfrage konnte nicht an Velocity gesendet werden.");
          }
          return true;
       }
 
-      // Lokaler Modus (ohne MySQL / ohne Velocity-Companion-Plugin)
+      // Lokaler Modus (oder gleicher Server mit mob-Flag)
       if (this.autoAccept.contains(target.getUniqueId())) {
          Player teleported = here ? target : player;
          Player destination = here ? player : target;
-         if (!this.performTeleport(teleported, destination, player.getName(), here ? "TPA-HERE (AUTO)" : "TPA (AUTO)")) {
+         if (!this.performTeleport(teleported, destination, player.getName(), here ? "TPA-HERE (AUTO)" : "TPA (AUTO)", includeMobs)) {
             this.sendPath(player, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
          } else {
             this.sendPath(player, "messages.teleported", "&aTeleportiert.");
@@ -503,13 +518,13 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       }
 
       long timeoutMillis = Math.max(0L, this.config.getLong("request.expires-seconds", 0L)) * 1000L;
-      this.requestsByReceiver.put(target.getUniqueId(), new TeleportFeature.TeleportRequest(player.getUniqueId(), target.getUniqueId(), here, System.currentTimeMillis(), timeoutMillis));
-      this.send(player, this.config.getString("messages.request-sent", "&aTeleport-Anfrage an &e%player% &agesendet.").replace("%player%", target.getName()));
-      this.showRequestToTarget(target, player.getName(), here);
+      this.requestsByReceiver.put(target.getUniqueId(), new TeleportFeature.TeleportRequest(player.getUniqueId(), target.getUniqueId(), here, includeMobs, System.currentTimeMillis(), timeoutMillis));
+      this.send(player, this.config.getString("messages.request-sent", "&aTeleport-Anfrage an &e%player% &agesendet.").replace("%player%", target.getName()) + (includeMobs ? " &8(&a+ Mobs&8)" : ""));
+      this.showRequestToTarget(target, player.getName(), here, includeMobs);
       return true;
    }
 
-   private boolean createNetworkRequest(Player requester, String targetInput, boolean here) {
+   private boolean createNetworkRequest(Player requester, String targetInput, boolean here, boolean includeMobs) {
       TeleportFeature.NetworkPlayer target = this.findNetworkPlayer(targetInput);
       if (target == null) {
          this.sendPath(requester, "messages.player-not-found", "&cDieser Spieler ist nicht online.");
@@ -529,7 +544,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          if (localTarget != null) {
             Player teleported = here ? localTarget : requester;
             Player destination = here ? requester : localTarget;
-            if (!this.performTeleport(teleported, destination, requester.getName(), here ? "TPA-HERE (AUTO)" : "TPA (AUTO)")) {
+            if (!this.performTeleport(teleported, destination, requester.getName(), here ? "TPA-HERE (AUTO)" : "TPA (AUTO)", includeMobs)) {
                this.sendPath(requester, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
             } else {
                this.sendPath(requester, "messages.teleported", "&aTeleportiert.");
@@ -543,6 +558,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
             return true;
          } else {
+            if (includeMobs) {
+               this.send(requester, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
+            }
             UUID mover = here ? target.uuid() : requester.getUniqueId();
             UUID destination = here ? requester.getUniqueId() : target.uuid();
             String type = here ? "TPA-HERE (AUTO)" : "TPA (AUTO)";
@@ -559,9 +577,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          try (
             Connection connection = this.openDatabaseConnection();
             PreparedStatement statement = connection.prepareStatement(
-               "INSERT INTO greenattack_tpa_requests (receiver_uuid,requester_uuid,requester_name,receiver_name,requester_server,here,created_at,expires_at) "
-                  + "VALUES (?,?,?,?,?,?,UNIX_TIMESTAMP()*1000, CASE WHEN ? = 0 THEN 0 ELSE (UNIX_TIMESTAMP()*1000 + ?) END) "
-                  + "ON DUPLICATE KEY UPDATE requester_uuid=VALUES(requester_uuid),requester_name=VALUES(requester_name),receiver_name=VALUES(receiver_name),requester_server=VALUES(requester_server),here=VALUES(here),created_at=VALUES(created_at),expires_at=VALUES(expires_at)"
+               "INSERT INTO greenattack_tpa_requests (receiver_uuid,requester_uuid,requester_name,receiver_name,requester_server,here,include_mobs,created_at,expires_at) "
+                  + "VALUES (?,?,?,?,?,?,?,UNIX_TIMESTAMP()*1000, CASE WHEN ? = 0 THEN 0 ELSE (UNIX_TIMESTAMP()*1000 + ?) END) "
+                  + "ON DUPLICATE KEY UPDATE requester_uuid=VALUES(requester_uuid),requester_name=VALUES(requester_name),receiver_name=VALUES(receiver_name),requester_server=VALUES(requester_server),here=VALUES(here),include_mobs=VALUES(include_mobs),created_at=VALUES(created_at),expires_at=VALUES(expires_at)"
             );
          ) {
             statement.setString(1, target.uuid().toString());
@@ -570,18 +588,21 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             statement.setString(4, target.name());
             statement.setString(5, this.serverId);
             statement.setBoolean(6, here);
-            statement.setLong(7, timeout);
+            statement.setBoolean(7, includeMobs);
             statement.setLong(8, timeout);
+            statement.setLong(9, timeout);
             statement.executeUpdate();
          } catch (SQLException exception) {
             throw new TeleportFeature.TeleportStorageException(exception);
          }
 
-         this.send(requester, this.config.getString("messages.request-sent", "&aTeleport-Anfrage an &e%player% &agesendet.").replace("%player%", target.name()));
+         this.send(requester, this.config.getString("messages.request-sent", "&aTeleport-Anfrage an &e%player% &agesendet.").replace("%player%", target.name()) + (includeMobs ? " &8(&a+ Mobs&8)" : ""));
          Player localTarget = Bukkit.getPlayer(target.uuid());
          if (localTarget != null) {
             this.notifiedRequestCreatedAt.put(localTarget.getUniqueId(), now);
-            this.showRequestToTarget(localTarget, requester.getName(), here);
+            this.showRequestToTarget(localTarget, requester.getName(), here, includeMobs);
+         } else if (includeMobs) {
+            this.send(requester, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
          }
 
          return true;
@@ -589,12 +610,16 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    private void showRequestToTarget(Player receiver, String requesterName, boolean here) {
+      this.showRequestToTarget(receiver, requesterName, here, false);
+   }
+
+   private void showRequestToTarget(Player receiver, String requesterName, boolean here, boolean includeMobs) {
       String received = this.config
          .getString(
             here ? "messages.request-here-received" : "messages.request-received",
             here ? "&e%player% &amöchte dich zu sich teleportieren." : "&e%player% &amöchte sich zu dir teleportieren."
          );
-      this.send(receiver, received.replace("%player%", requesterName));
+      this.send(receiver, received.replace("%player%", requesterName) + (includeMobs ? " &8(&a+ Mobs&8)" : ""));
       this.sendActions(receiver);
    }
 
@@ -657,7 +682,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          this.deleteNetworkRequest(receiver.getUniqueId());
          Player teleported = request.here() ? receiver : localRequester;
          Player destination = request.here() ? localRequester : receiver;
-         if (!this.performTeleport(teleported, destination, receiver.getName(), request.here() ? "TPA-HERE" : "TPA")) {
+         if (!this.performTeleport(teleported, destination, receiver.getName(), request.here() ? "TPA-HERE" : "TPA", request.includeMobs())) {
             this.sendPath(receiver, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
             return true;
          } else {
@@ -743,7 +768,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       try (
          Connection connection = this.openDatabaseConnection();
          PreparedStatement statement = connection.prepareStatement(
-            "SELECT requester_uuid,requester_name,requester_server,here,created_at,expires_at FROM greenattack_tpa_requests WHERE receiver_uuid=?"
+            "SELECT requester_uuid,requester_name,requester_server,here,include_mobs,created_at,expires_at FROM greenattack_tpa_requests WHERE receiver_uuid=?"
          );
       ) {
          statement.setString(1, receiverId.toString());
@@ -759,6 +784,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                result.getString("requester_name"),
                result.getString("requester_server"),
                result.getBoolean("here"),
+               result.getBoolean("include_mobs"),
                result.getLong("created_at"),
                expiresAt
             );
@@ -973,7 +999,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
          // 4. Offene TPA-Benachrichtigungen für lokal verbundene Empfänger
          try (PreparedStatement reqStmt = connection.prepareStatement(
-            "SELECT receiver_uuid,requester_name,here,created_at,expires_at FROM greenattack_tpa_requests WHERE expires_at=0 OR expires_at >= (UNIX_TIMESTAMP()*1000)"
+            "SELECT receiver_uuid,requester_name,here,include_mobs,created_at,expires_at FROM greenattack_tpa_requests WHERE expires_at=0 OR expires_at >= (UNIX_TIMESTAMP()*1000)"
          ); ResultSet rs = reqStmt.executeQuery()) {
             while (rs.next()) {
                UUID receiverUuid = UUID.fromString(rs.getString("receiver_uuid"));
@@ -988,10 +1014,11 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                this.notifiedRequestCreatedAt.put(receiverUuid, createdAt);
                String requesterName = rs.getString("requester_name");
                boolean here = rs.getBoolean("here");
+               boolean includeMobs = rs.getBoolean("include_mobs");
                Bukkit.getScheduler().runTask(this.plugin, () -> {
                   Player receiver = Bukkit.getPlayer(receiverUuid);
                   if (receiver != null && receiver.isOnline()) {
-                     this.showRequestToTarget(receiver, requesterName, here);
+                     this.showRequestToTarget(receiver, requesterName, here, includeMobs);
                   }
                });
             }
@@ -1188,7 +1215,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       }
    }
 
-   private boolean networkTeleport(CommandSender sender, String[] args) {
+   private boolean networkTeleport(CommandSender sender, String[] args, boolean includeMobs) {
       if (args.length == 1) {
          if (sender instanceof Player executor) {
             TeleportFeature.NetworkPlayer target = this.findNetworkPlayer(args[0]);
@@ -1199,7 +1226,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
             Player localTarget = Bukkit.getPlayer(target.uuid());
             if (localTarget != null) {
-               if (!this.performTeleport(executor, localTarget, executor.getName(), "TP")) {
+               if (!this.performTeleport(executor, localTarget, executor.getName(), "TP", includeMobs)) {
                   this.sendPath(sender, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
                } else {
                   this.sendPath(executor, "messages.teleported", "&aTeleportiert.");
@@ -1207,6 +1234,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
                return true;
             } else {
+               if (includeMobs) {
+                  this.send(executor, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
+               }
                if (!this.createNetworkTransfer(executor, executor.getUniqueId(), target.uuid(), executor.getName(), "TP", target.serverId())) {
                   this.sendPath(executor, "messages.teleport-failed", "&cDer Serverwechsel für den Teleport ist fehlgeschlagen.");
                }
@@ -1224,7 +1254,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             Player localFirst = Bukkit.getPlayer(first.uuid());
             Player localSecond = Bukkit.getPlayer(second.uuid());
             if (localFirst != null && localSecond != null) {
-               if (!this.performTeleport(localFirst, localSecond, sender.getName(), "TP")) {
+               if (!this.performTeleport(localFirst, localSecond, sender.getName(), "TP", includeMobs)) {
                   this.sendPath(sender, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
                } else {
                   this.send(
@@ -1239,6 +1269,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
                return true;
             } else {
+               if (includeMobs && sender instanceof Player p) {
+                  this.send(p, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
+               }
                Player actor = sender instanceof Player p ? p : null;
                String destinationServer = second.serverId();
                if (!this.createNetworkTransfer(actor, first.uuid(), second.uuid(), sender.getName(), "TP", destinationServer)) {
@@ -1309,7 +1342,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                } else {
                   Player teleported = request.here() ? receiver : requester;
                   Player destination = request.here() ? requester : receiver;
-                  if (!this.performTeleport(teleported, destination, receiver.getName(), request.here() ? "TPA-HERE" : "TPA")) {
+                  if (!this.performTeleport(teleported, destination, receiver.getName(), request.here() ? "TPA-HERE" : "TPA", request.includeMobs())) {
                      this.sendPath(receiver, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
                      return true;
                   } else {
@@ -1482,11 +1515,18 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    private boolean performTeleport(Player teleported, Player destination, String by, String type) {
-      if (!teleported.teleport(destination)) {
+      return this.performTeleport(teleported, destination, by, type, false);
+   }
+
+   private boolean performTeleport(Player teleported, Player destination, String by, String type, boolean includeMobs) {
+      boolean ok = includeMobs
+         ? MobTeleportUtil.teleportPlayerWithMobs(this.plugin, teleported, destination.getLocation(), msg -> this.send(teleported, msg))
+         : teleported.teleport(destination);
+      if (!ok) {
          return false;
       }
 
-      this.recordTeleport(teleported.getName(), by, destination.getName(), type);
+      this.recordTeleport(teleported.getName(), by, destination.getName(), includeMobs ? (type + "+MOB") : type);
       return true;
    }
 
@@ -1695,23 +1735,36 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          return true;
       }
 
-      if (args.length >= 1 && args.length <= 2) {
+      boolean includeMobs = false;
+      String[] effectiveArgs = args;
+      if (args.length >= 2 && args[args.length - 1].equalsIgnoreCase("mob")) {
+         if (!this.hasPermission(sender, "permissions.teleport-mob", "system.tp.mob")) {
+            return true;
+         }
+         includeMobs = true;
+         effectiveArgs = java.util.Arrays.copyOf(args, args.length - 1);
+      }
+
+      if (effectiveArgs.length >= 1 && effectiveArgs.length <= 2) {
          this.ensureDatabaseAvailable();
          if (this.mysqlEnabled) {
-            return this.networkTeleport(sender, args);
+            return this.networkTeleport(sender, effectiveArgs, includeMobs);
          }
 
-         Player first = Bukkit.getPlayerExact(args[0]);
-         Player second = args.length == 2 ? Bukkit.getPlayerExact(args[1]) : null;
-         if (args.length == 1) {
+         Player first = Bukkit.getPlayerExact(effectiveArgs[0]);
+         Player second = effectiveArgs.length == 2 ? Bukkit.getPlayerExact(effectiveArgs[1]) : null;
+         if (effectiveArgs.length == 1) {
             if (first == null) {
-               TeleportFeature.NetworkPlayer proxyTarget = this.findNetworkPlayer(args[0]);
+               TeleportFeature.NetworkPlayer proxyTarget = this.findNetworkPlayer(effectiveArgs[0]);
                if (proxyTarget == null) {
                   this.sendPath(sender, "messages.player-not-found", "&cDieser Spieler ist nicht online.");
                   return true;
                }
 
                if (sender instanceof Player executor) {
+                  if (includeMobs) {
+                     this.send(executor, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
+                  }
                   if (!this.sendProxyTeleport(executor, executor.getUniqueId(), proxyTarget.uuid(), "TP")) {
                      this.sendPath(sender, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
                   }
@@ -1728,7 +1781,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                return true;
             }
 
-            if (!this.performTeleport(executor, first, executor.getName(), "TP")) {
+            if (!this.performTeleport(executor, first, executor.getName(), "TP", includeMobs)) {
                this.sendPath(sender, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
                return true;
             }
@@ -1736,10 +1789,13 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             this.send(executor, this.config.getString("messages.teleported", "&aTeleportiert."));
          } else {
             if (first == null || second == null) {
-               TeleportFeature.NetworkPlayer proxyFirst = this.findNetworkPlayer(args[0]);
-               TeleportFeature.NetworkPlayer proxySecond = this.findNetworkPlayer(args[1]);
+               TeleportFeature.NetworkPlayer proxyFirst = this.findNetworkPlayer(effectiveArgs[0]);
+               TeleportFeature.NetworkPlayer proxySecond = this.findNetworkPlayer(effectiveArgs[1]);
                if (proxyFirst != null && proxySecond != null) {
                   if (sender instanceof Player executor) {
+                     if (includeMobs) {
+                        this.send(executor, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
+                     }
                      if (!this.sendProxyTeleport(executor, proxyFirst.uuid(), proxySecond.uuid(), "TP")) {
                         this.sendPath(sender, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
                      }
@@ -1755,7 +1811,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                return true;
             }
 
-            if (!this.performTeleport(first, second, sender.getName(), "TP")) {
+            if (!this.performTeleport(first, second, sender.getName(), "TP", includeMobs)) {
                this.sendPath(sender, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
                return true;
             }
@@ -1772,7 +1828,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
          return true;
       } else {
-         this.sendPath(sender, "messages.usage-tp", "&7Verwendung: &f/tp <Spieler> [Zielspieler]");
+         this.sendPath(sender, "messages.usage-tp", "&7Verwendung: &f/tp <Spieler> [Zielspieler] [mob]");
          return true;
       }
    }
@@ -1808,9 +1864,21 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       String commandName = command.getName().toLowerCase(Locale.ROOT);
       String partial = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
       if (commandName.equals("tpa")) {
-         return args.length <= 1 && this.hasConfiguredPermission(sender, "permissions.request", "system.tpa")
-            ? this.onlineNetworkNamesForCompletion(sender, partial, true)
-            : List.of();
+         if (args.length <= 1 && this.hasConfiguredPermission(sender, "permissions.request", "system.tpa")) {
+            return this.onlineNetworkNamesForCompletion(sender, partial, true);
+         }
+         if (args.length == 2 && this.hasConfiguredPermission(sender, "permissions.request-mob", "system.tpa.mob")) {
+            return this.matching(List.of("mob"), partial);
+         }
+         return List.of();
+      }
+      if (commandName.equals("tpahere") && args.length == 2 && this.hasConfiguredPermission(sender, "permissions.request-mob", "system.tpa.mob")) {
+         return this.matching(List.of("mob"), partial);
+      }
+      if ((commandName.equals("tp") || commandName.equals("gatp")) && args.length == 3
+         && !args[1].equalsIgnoreCase("mob")
+         && this.hasConfiguredPermission(sender, "permissions.teleport-mob", "system.tp.mob")) {
+         return this.matching(List.of("mob"), partial);
       }
 
       int playerArgument = switch (commandName) {
@@ -1825,7 +1893,16 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             case "tphere" -> this.config.getString("permissions.teleport-here", "system.tp.here");
             default -> this.config.getString("permissions.teleport", "system.tp");
          };
-         return this.hasFeaturePermission(sender, permission) ? this.onlineNetworkNamesForCompletion(sender, partial, false) : List.of();
+         if (!this.hasFeaturePermission(sender, permission)) {
+            return List.of();
+         }
+         List<String> list = new ArrayList<>(this.onlineNetworkNamesForCompletion(sender, partial, false));
+         if ((commandName.equals("tp") || commandName.equals("gatp")) && args.length == 2
+            && this.hasConfiguredPermission(sender, "permissions.teleport-mob", "system.tp.mob")
+            && "mob".startsWith(partial)) {
+            list.add("mob");
+         }
+         return list;
       } else {
          return List.of();
       }
@@ -2178,7 +2255,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    private record NetworkPlayer(UUID uuid, String name, String serverId) {
    }
 
-   private record NetworkTeleportRequest(UUID requesterUuid, String requesterName, String requesterServer, boolean here, long createdAt, long expiresAt) {
+   private record NetworkTeleportRequest(UUID requesterUuid, String requesterName, String requesterServer, boolean here, boolean includeMobs, long createdAt, long expiresAt) {
       private boolean expired() {
          return this.expiresAt > 0L && System.currentTimeMillis() >= this.expiresAt;
       }
@@ -2189,7 +2266,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       void write(DataOutputStream var1) throws IOException;
    }
 
-   private record TeleportRequest(UUID requester, UUID receiver, boolean here, long createdAt, long timeoutMillis) {
+   private record TeleportRequest(UUID requester, UUID receiver, boolean here, boolean includeMobs, long createdAt, long timeoutMillis) {
       private boolean isExpired() {
          return this.timeoutMillis > 0L && System.currentTimeMillis() - this.createdAt >= this.timeoutMillis;
       }

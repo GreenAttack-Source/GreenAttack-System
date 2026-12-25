@@ -1105,10 +1105,20 @@ public final class ClanMenus {
          pendingNewName != null ? "&7Untergruppe: &b" + pendingNewName : "&7Wähle den neuen Besitzer aus",
          "&7Klicke auf einen Clan-Spieler.")), null);
 
+      ClanSubgroupManager sm = this.feature.subgroups();
       for (int i = 0; i < clanMembers.size() && i < SUBGROUP_SLOTS.length; i++) {
          MemberData m = clanMembers.get(i);
          boolean online = Bukkit.getPlayer(m.uuid) != null;
+         ClanSubgroupManager.SubgroupData otherSub = sm.findOtherSubgroupOfPlayer(me.clanKey, m.uuid, existingSubgroupKey);
          final UUID targetId = m.uuid;
+         if (otherSub != null) {
+            this.put(holder, SUBGROUP_SLOTS[i], this.playerHead(m.uuid, m.name, "&7" + m.name + " &8(Belegt)", lines(
+               "&7Rolle: &f" + current.role(me.clanKey, m.roleKey).name,
+               "&cBereits in Untergruppe: &e" + otherSub.name,
+               "&7Ein Spieler kann nur in einer",
+               "&7Untergruppe gleichzeitig sein.")), null);
+            continue;
+         }
          this.put(holder, SUBGROUP_SLOTS[i], this.playerHead(m.uuid, m.name, "&a&l" + m.name, lines(
             "&7Rolle: &f" + current.role(me.clanKey, m.roleKey).name,
             "&7Status: " + (online ? "&aOnline" : "&7Offline"),
@@ -1232,7 +1242,16 @@ public final class ClanMenus {
             break;
          }
          boolean online = Bukkit.getPlayer(m.uuid) != null;
+         ClanSubgroupManager.SubgroupData otherSub = sm.findOtherSubgroupOfPlayer(me.clanKey, m.uuid, subKey);
          final UUID targetId = m.uuid;
+         if (otherSub != null) {
+            this.put(holder, SUBGROUP_SLOTS[idx++], this.playerHead(m.uuid, m.name, "&7" + m.name + " &8(Belegt)", lines(
+               "&7Rolle: &f" + current.role(me.clanKey, m.roleKey).name,
+               "&cBereits in Untergruppe: &e" + otherSub.name,
+               "&7Ein Spieler kann nur in einer",
+               "&7Untergruppe gleichzeitig sein.")), null);
+            continue;
+         }
          this.put(holder, SUBGROUP_SLOTS[idx++], this.playerHead(m.uuid, m.name, "&a&l" + m.name, lines(
             "&7Rolle: &f" + current.role(me.clanKey, m.roleKey).name,
             "&7Status: " + (online ? "&aOnline" : "&7Offline"),

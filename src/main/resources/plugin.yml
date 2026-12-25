@@ -266,7 +266,9 @@ permissions:
       system.news.config: true
       system.tpa.admin: true
       system.tp: true
+      system.tp.mob: true
       system.tp.here: true
+      system.tpa.mob: true
       system.tpa.here: true
       system.db.admin: true
       system.monitoring.admin: true
@@ -292,6 +294,7 @@ permissions:
       system.code.top: true
       system.code.admin: true
       system.clan.use: true
+      system.clan.home.mob: true
       system.clan.create: true
       system.clan.color: true
       system.clan.admin: true
@@ -409,6 +412,9 @@ permissions:
       system.code.top: true
   system.clan.use:
     description: Allows using the clan commands (/clan) and @clan chat.
+    default: false
+  system.clan.home.mob:
+    description: Allows bringing ridden and leashed mobs with /clan home <Name> mob.
     default: false
   system.clan.create:
     description: Allows creating a clan with /clan create.
@@ -722,16 +728,26 @@ permissions:
     default: op
     children:
       system.tpa: true
+      system.tpa.mob: true
       system.tpa.auto: true
       system.tpa.here: true
+  system.tpa.mob:
+    description: Allows bringing ridden and leashed mobs with /tpa <Spieler> mob.
+    default: false
   system.tp:
     description: Allows teleporting yourself or another player with /tp.
+    default: false
+  system.tp.mob:
+    description: Allows bringing ridden and leashed mobs with /tp <Spieler> mob.
     default: false
   system.tp.here:
     description: Allows teleporting another player to you with /tphere.
     default: false
   system.home:
     description: Allows listing and teleporting to saved homes.
+    default: false
+  system.home.mob:
+    description: Allows bringing ridden and leashed mobs with /home <Home> mob.
     default: false
   system.home.set:
     description: Allows setting, deleting, and renaming homes.
@@ -741,6 +757,7 @@ permissions:
     default: op
     children:
       system.home: true
+      system.home.mob: true
       system.home.set: true
       system.home.100: true
   system.home.1:

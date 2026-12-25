@@ -79,6 +79,7 @@ import org.bukkit.plugin.Plugin;
 public final class ClanFeature extends FeatureModule implements CommandExecutor, TabCompleter, Listener {
    static final String ADMIN_PERMISSION = "system.clan.admin";
    static final String USE_PERMISSION = "system.clan.use";
+   static final String CLAN_HOME_MOB_PERMISSION = "system.clan.home.mob";
    static final String CREATE_PERMISSION = "system.clan.create";
    static final String COLOR_PERMISSION = "system.clan.color";
    static final String DELETE_CONFIRM_BYPASS_PERMISSION = "clan.delete.confirm.bypass";
@@ -844,6 +845,13 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.tellSub(actor, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
          return;
       }
+      ClanSubgroupManager.SubgroupData existingMembership = this.subgroupManager.findSubgroupOfPlayer(me.clanKey, ownerId);
+      if (existingMembership != null) {
+         this.tellSub(actor, "already-in-other-subgroup",
+            "&c%player% ist bereits in der Untergruppe &e%subgroup%&c. Ein Spieler kann nur in einer Untergruppe sein.",
+            "player", targetOwner.name, "subgroup", existingMembership.name);
+         return;
+      }
       ClanSubgroupManager.SubgroupData created = this.subgroupManager.createSubgroup(me.clanKey, validName, ownerId);
       if (created == null) {
          this.tellSub(actor, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.",
@@ -965,6 +973,13 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.tellSub(actor, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
          return;
       }
+      ClanSubgroupManager.SubgroupData otherSub = this.subgroupManager.findOtherSubgroupOfPlayer(me.clanKey, newOwnerId, existing.key);
+      if (otherSub != null) {
+         this.tellSub(actor, "already-in-other-subgroup",
+            "&c%player% ist bereits in der Untergruppe &e%subgroup%&c. Ein Spieler kann nur in einer Untergruppe sein.",
+            "player", target.name, "subgroup", otherSub.name);
+         return;
+      }
       if (this.subgroupManager.setOwner(me.clanKey, existing.key, newOwnerId)) {
          this.tellSub(actor, "owner-changed", "&aDer neue Besitzer von &e%name% &aist jetzt &f%owner%&a.",
             "name", existing.name, "owner", target.name);
@@ -1004,6 +1019,13 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (maxMem > 0 && existing.members.size() >= maxMem) {
          this.tellSub(actor, "member-limit-reached", "&cDiese Untergruppe hat das Mitgliederlimit (&e%limit%&c) erreicht.",
             "limit", Integer.toString(maxMem));
+         return;
+      }
+      ClanSubgroupManager.SubgroupData otherSub = this.subgroupManager.findOtherSubgroupOfPlayer(me.clanKey, memberId, existing.key);
+      if (otherSub != null) {
+         this.tellSub(actor, "already-in-other-subgroup",
+            "&c%player% ist bereits in der Untergruppe &e%subgroup%&c. Ein Spieler kann nur in einer Untergruppe sein.",
+            "player", target.name, "subgroup", otherSub.name);
          return;
       }
       if (!this.subgroupManager.addMember(me.clanKey, existing.key, memberId)) {
@@ -1622,9 +1644,15 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                if (args.length == 1) {
                   this.handleHomesList(sender);
                } else if (args.length == 2) {
-                  this.teleportHome(player, args[1]);
+                  this.teleportHome(player, args[1], false);
+               } else if (args.length == 3 && args[2].equalsIgnoreCase("mob")) {
+                  if (!this.hasFeaturePermission(player, CLAN_HOME_MOB_PERMISSION)) {
+                     this.tell(sender, "messages.no-permission", "&cDafür hast du keine Berechtigung.");
+                  } else {
+                     this.teleportHome(player, args[1], true);
+                  }
                } else {
-                  this.tell(sender, "messages.usage-generic", "&7Verwendung: &f/clan %usage%", "usage", "home|h [Name]");
+                  this.tell(sender, "messages.usage-generic", "&7Verwendung: &f/clan %usage%", "usage", "home|h [Name] [mob]");
                }
             }
             break;
@@ -2407,14 +2435,20 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       }
       String text = rawMessage.replace("§", "");
       String template = this.config.getString("messages.chat-format", "&8[&dClan&8] &7%role% &f%player%&8: &f%message%");
-      if (template == null) {
-         template = "&8[&dClan&8] &7%role% &f%player%&8: &f%message%";
-      }
       String safeToken = "\u0000CLAN_MSG\u0000";
-      String rendered = template
-         .replace("%role%", current.role(me.clanKey, me.roleKey).name)
-         .replace("%player%", player.getName())
-         .replace("%message%", safeToken);
+      String clanRoleName = current.role(me.clanKey, me.roleKey).name;
+      String subName = null;
+      String subRoleName = null;
+      if (this.isSubgroupsEnabled()) {
+         ClanSubgroupManager.SubgroupData sub = this.subgroupManager.findSubgroupOfPlayer(me.clanKey, me.uuid);
+         if (sub != null) {
+            sub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
+            subName = sub.name;
+            ClanSubgroupManager.SubgroupRole sr = sub.roleOf(me.uuid);
+            subRoleName = sr != null ? sr.name : "Mitglied";
+         }
+      }
+      String rendered = ClanSubgroupManager.formatClanChatTemplate(template, clanRoleName, subName, subRoleName, player.getName(), safeToken);
       rendered = color(this.plugin.applyPlaceholders(player, rendered)).replace(safeToken, text);
       for (MemberData member : current.membersOf(me.clanKey)) {
          Player online = Bukkit.getPlayer(member.uuid);
@@ -3348,6 +3382,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    void teleportHome(Player player, String name) {
+      this.teleportHome(player, name, false);
+   }
+
+   void teleportHome(Player player, String name, boolean includeMobs) {
       if (name == null || name.isBlank()) {
          this.handleHomesList(player);
          return;
@@ -3391,6 +3429,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                this.tell(player, "messages.home-unknown", "&cEs gibt kein Clan-Home &e%home%&c.", "home", name);
                return;
             case "REMOTE":
+               if (includeMobs) {
+                  this.send(player, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
+               }
                if (this.dispatchServerSwitchCommand(player, home.serverId, home.name)) {
                   this.tell(player, "messages.home-remote", "&eVerbinde dich mit &6%server% &efür das Clan-Home &6%home%&e.", "server", home.serverId, "home", home.name);
                } else {
@@ -3399,7 +3440,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                }
                return;
             case "LOCAL":
-               this.teleportToLocalHome(player, home);
+               this.teleportToLocalHome(player, home, includeMobs);
                return;
             default:
                return;
@@ -3424,6 +3465,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    private void teleportToLocalHome(Player player, HomeData home) {
+      this.teleportToLocalHome(player, home, false);
+   }
+
+   private void teleportToLocalHome(Player player, HomeData home, boolean includeMobs) {
       World world = Bukkit.getWorld(home.world);
       if (world == null && this.config.getBoolean("world-fallback", true)) {
          File worldDir = new File(Bukkit.getWorldContainer(), home.world);
@@ -3441,7 +3486,11 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.tell(player, "messages.home-world-missing", "&cDie Welt dieses Homes ist gerade nicht verfügbar.");
          return;
       }
-      if (!player.teleport(new Location(world, home.x, home.y, home.z, home.yaw, home.pitch))) {
+      Location destination = new Location(world, home.x, home.y, home.z, home.yaw, home.pitch);
+      boolean ok = includeMobs
+         ? MobTeleportUtil.teleportPlayerWithMobs(this.plugin, player, destination, msg -> this.send(player, msg))
+         : player.teleport(destination);
+      if (!ok) {
          this.tell(player, "messages.home-teleport-failed", "&cTeleportation zum Clan-Home wurde abgebrochen.");
          return;
       }
@@ -4410,6 +4459,13 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                this.send(sender, "&cSpieler &e" + args[4] + " &cist kein Mitglied von &r" + tag + "&c.");
                return;
             }
+            ClanSubgroupManager.SubgroupData existingMembership = this.subgroupManager.findSubgroupOfPlayer(clan.key, targetOwner.uuid);
+            if (existingMembership != null) {
+               this.tellSub(sender, "already-in-other-subgroup",
+                  "&c%player% ist bereits in der Untergruppe &e%subgroup%&c. Ein Spieler kann nur in einer Untergruppe sein.",
+                  "player", targetOwner.name, "subgroup", existingMembership.name);
+               return;
+            }
             ClanSubgroupManager.SubgroupData created = this.subgroupManager.createSubgroup(clan.key, validName, targetOwner.uuid);
             if (created == null) {
                this.tellSub(sender, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.", "name", validName);
@@ -4824,6 +4880,13 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                this.tellSub(player, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
                return;
             }
+            ClanSubgroupManager.SubgroupData existingSub = this.subgroupManager.findSubgroupOfPlayer(clan.key, targetOwner.uuid);
+            if (existingSub != null) {
+               this.tellSub(player, "already-in-other-subgroup",
+                  "&c%player% ist bereits in der Untergruppe &e%subgroup%&c. Ein Spieler kann nur in einer Untergruppe sein.",
+                  "player", targetOwner.name, "subgroup", existingSub.name);
+               return;
+            }
             ClanSubgroupManager.SubgroupData created = this.subgroupManager.createSubgroup(clan.key, validName, targetOwner.uuid);
             if (created == null) {
                this.tellSub(player, "already-exists", "&cEine Untergruppe mit dem Namen &e%name% &cexistiert in diesem Clan bereits.",
@@ -4913,6 +4976,13 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             MemberData target = this.findMemberInClan(current, clan.key, args[3]);
             if (target == null) {
                this.tellSub(player, "target-not-in-clan", "&cDieser Spieler ist nicht mehr in deinem Clan.");
+               return;
+            }
+            ClanSubgroupManager.SubgroupData otherSub = this.subgroupManager.findOtherSubgroupOfPlayer(clan.key, target.uuid, existing.key);
+            if (otherSub != null) {
+               this.tellSub(player, "already-in-other-subgroup",
+                  "&c%player% ist bereits in der Untergruppe &e%subgroup%&c. Ein Spieler kann nur in einer Untergruppe sein.",
+                  "player", target.name, "subgroup", otherSub.name);
                return;
             }
             if (this.subgroupManager.setOwner(clan.key, existing.key, target.uuid)) {
@@ -6116,6 +6186,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                      options.add(Integer.toString(i));
                   }
                }
+            } else if ((first.equals("home") || first.equals("h")) && me != null
+               && this.hasFeaturePermission(player, CLAN_HOME_MOB_PERMISSION)) {
+               options.add("mob");
             } else if ((first.equals("konto") || first.equals("bank"))
                && (args[1].equalsIgnoreCase("einzahlen") || args[1].equalsIgnoreCase("auszahlen"))) {
                options.addAll(Arrays.asList("100", "1000", "10000", "1k", "10k", "100k"));

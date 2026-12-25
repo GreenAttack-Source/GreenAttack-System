@@ -251,4 +251,39 @@ class ClanSubgroupTest {
       assertEquals(Boolean.FALSE, ClanFeature.parseBooleanSettingValue("aus"));
       assertNull(ClanFeature.parseBooleanSettingValue("maybe"));
    }
+
+   @Test
+   void clanChatFormatIncludesSubgroupAndSubgroupRoleWhenPresent() {
+      String template = "&8[&dClan&8] &7%role% &f%player%&8: &f%message%";
+      String withoutSub = ClanSubgroupManager.formatClanChatTemplate(template, "Owner", null, null, "AQUVEX_THUNDER", "test");
+      assertEquals("&8[&dClan&8] &7Owner &fAQUVEX_THUNDER&8: &ftest", withoutSub);
+
+      String withSub = ClanSubgroupManager.formatClanChatTemplate(template, "Owner", "Test", "Besitzer", "AQUVEX_THUNDER", "test");
+      assertEquals("&8[&dClan&8] &7Owner &8[&bTest&8] &7Besitzer &fAQUVEX_THUNDER&8: &ftest", withSub);
+   }
+
+   @Test
+   void mobTeleportSpiralSearchAndLargeHitboxClearanceWork() {
+      var spiral = MobTeleportUtil.generateSortedSpiralOffsets(5);
+      assertFalse(spiral.isEmpty());
+      assertEquals(0, spiral.get(0)[0]);
+      assertEquals(0, spiral.get(0)[1]);
+      int prevDistSq = -1;
+      for (int[] o : spiral) {
+         int distSq = o[0] * o[0] + o[1] * o[1];
+         assertTrue(distSq >= prevDistSq, "Spiral offsets must be sorted nearest-first");
+         prevDistSq = distSq;
+      }
+
+      // Large mob (e.g. Happy Ghast width=4.0, height=4.0) needs > 2 blocks half-width clearance
+      assertTrue(MobTeleportUtil.computeClearanceHalfWidth(4.0) >= 2.15);
+      assertTrue(MobTeleportUtil.isFlyingEntityTypeName("HAPPY_GHAST"));
+      assertTrue(MobTeleportUtil.isFlyingEntityTypeName("GHAST"));
+      assertFalse(MobTeleportUtil.isFlyingEntityTypeName("HORSE"));
+      assertFalse(MobTeleportUtil.isFlyingEntityTypeName("CAMEL"));
+
+      // Room blocked at x=1 -> fails clearance for box [-2..2], passes for small box [-1..0]
+      assertFalse(MobTeleportUtil.isBoxClear(-2, 2, 64, 68, -2, 2, (x, y, z) -> x != 1));
+      assertTrue(MobTeleportUtil.isBoxClear(-1, 0, 64, 65, -1, 0, (x, y, z) -> x != 1));
+   }
 }

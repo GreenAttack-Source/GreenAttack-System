@@ -72,6 +72,7 @@ messages:
   member-added: "&a&f%player% &awurde zur Untergruppe &e%name% &ahinzugefügt."
   member-removed: "&c&f%player% &cwurde aus der Untergruppe &e%name% &centfernt."
   already-member: "&e%player% &cist bereits Mitglied oder Besitzer dieser Untergruppe."
+  already-in-other-subgroup: "&c%player% ist bereits in der Untergruppe &e%subgroup%&c. Ein Spieler kann nur in einer Untergruppe sein."
   prompt-create: "&aSchreibe den Namen der neuen Untergruppe in den Chat &7(%min%-%max% Zeichen):"
   prompt-rename: "&aSchreibe den neuen Namen für &e%name% &ain den Chat &7(%min%-%max% Zeichen):"
   prompt-role-create: "&aSchreibe &fName Gewicht &afür die neue Untergruppen-Rolle in den Chat &7(z. B. &fBauleiter 50&7):"

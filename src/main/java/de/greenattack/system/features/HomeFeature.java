@@ -520,17 +520,22 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
             this.sendHomeText(player, "list-empty", "&eDu hast noch keine Homes. Setze eines mit /sethome.");
          } else {
             this.sendHomeText(player, "list", "&aDeine Homes: &e%homes%", Map.of("%homes%", String.join(", ", names)));
-            this.sendHomeText(player, "list-usage", "&7Teleportieren: /home <name>");
+            this.sendHomeText(player, "list-usage", "&7Teleportieren: /home <name> [mob]");
          }
 
          return true;
+      } else if (args.length == 2 && args[1].equalsIgnoreCase("mob")) {
+         if (!this.checkPermission(player, "mob", "system.home.mob")) {
+            return true;
+         }
+         return this.teleportHome(player, args[0], true);
       } else if (args.length >= 2) {
          return !this.checkPermission(player, "admin", "system.home.admin") ? true : this.adminTeleport(player, args);
       } else if (args.length != 1) {
-         this.sendHomeText(player, "usage-home", "&eVerwendung: /home [name]");
+         this.sendHomeText(player, "usage-home", "&eVerwendung: /home [name] [mob]");
          return true;
       } else {
-         return this.teleportHome(player, args[0]);
+         return this.teleportHome(player, args[0], false);
       }
    }
 
@@ -595,12 +600,16 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
       return true;
    }
 
-   private boolean teleportHome(Player player, String inputName) {
+   private boolean teleportHome(Player player, String inputName, boolean includeMobs) {
       String name = this.normalize(inputName);
-      return name == null ? this.invalidName(player) : this.teleportHome(player, player.getUniqueId(), player.getName(), name, false);
+      return name == null ? this.invalidName(player) : this.teleportHome(player, player.getUniqueId(), player.getName(), name, false, includeMobs);
    }
 
    private boolean teleportHome(Player player, UUID ownerId, String ownerName, String name, boolean admin) {
+      return this.teleportHome(player, ownerId, ownerName, name, admin, false);
+   }
+
+   private boolean teleportHome(Player player, UUID ownerId, String ownerName, String name, boolean admin, boolean includeMobs) {
       HomeFeature.HomeEntry entry = this.findHome(ownerId, name);
       if (entry == null) {
          String path = this.mysqlEnabled ? "messages.home-not-found" : "messages.home-not-found-local";
@@ -612,6 +621,9 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
       }
 
       if (this.mysqlEnabled && !entry.serverId().equalsIgnoreCase(this.databaseServerId)) {
+         if (includeMobs) {
+            this.send(player, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
+         }
          try {
             this.savePendingTeleport(player.getUniqueId(), ownerId, ownerName, name, entry.serverId(), admin);
          } catch (SQLException exception) {
@@ -630,18 +642,25 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
             return true;
          }
       } else {
-         return this.teleportLocal(player, entry, ownerName, name, admin);
+         return this.teleportLocal(player, entry, ownerName, name, admin, includeMobs);
       }
    }
 
    private boolean teleportLocal(Player player, HomeFeature.HomeEntry entry, String ownerName, String name, boolean admin) {
+      return this.teleportLocal(player, entry, ownerName, name, admin, false);
+   }
+
+   private boolean teleportLocal(Player player, HomeFeature.HomeEntry entry, String ownerName, String name, boolean admin, boolean includeMobs) {
       Location location = this.toLocation(entry);
       if (location == null) {
          this.sendHomeText(player, "world-unavailable", "&cDie Welt dieses Homes ist gerade nicht verfügbar.");
          return true;
       }
 
-      if (!player.teleport(location)) {
+      boolean ok = includeMobs
+         ? MobTeleportUtil.teleportPlayerWithMobs(this.plugin, player, location, msg -> this.send(player, msg))
+         : player.teleport(location);
+      if (!ok) {
          this.sendHomeText(player, "teleport-failed", "&cDer Teleport wurde abgebrochen.");
          return true;
       }
@@ -942,6 +961,13 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
                   return List.of();
                }
                return this.prefix(this.getNamesNonBlocking(player.getUniqueId()), args[0]);
+            }
+
+            if (name.equals("home") && args.length == 2) {
+               if (!this.hasConfiguredPermissionSilent(player, "mob", "system.home.mob")) {
+                  return List.of();
+               }
+               return this.prefix(List.of("mob"), args[1]);
             }
 
             if ((name.equals("delhome") || name.equals("renamehome")) && args.length == 1) {

@@ -100,6 +100,7 @@
 ### 5. Clan-System, Clan-Untergruppen & Clan-Settings-GUI (`features/clans/`)
 - **Vollständige Clan-Verwaltung (`/clan`)**: Übersichtliches Menü für Mitglieder, eigene Rollen & Rechte (inkl. `subgroups` = *Untergruppen verwalten*), Einladungen, Name/Tag, Clan-Chat (`@clan <Nachricht>` direkt im normalen Chat), Clan-Homes, Clan-Chunks, Clan-Konto und Clan-Tresor.
 - **Clan-Untergruppen (`features/clans/subgroups.yml`, `/clan subgroups` & `/clan untergruppe`)**:
+  - **1-Untergruppen-Regel & `@clan`-Chat**: Jeder Spieler kann innerhalb seines Clans nur in **einer** Untergruppe gleichzeitig sein. Im `@clan`-Chat werden Clan-Rolle, Untergruppen-Name und Untergruppen-Rolle automatisch angezeigt (`[Clan] <Clan-Rolle> [<Untergruppe>] <Untergruppen-Rolle> <Spieler>: <Nachricht>`).
   - **Hauptschalter & eigene Config**: Über `subgroups.enabled` in `features/clans/config.yml` an-/ausschaltbar; detaillierte Limits, Standard-Rechte, Standard-Einstellungen und Texte in `features/clans/subgroups.yml` (bestehende Dateien werden niemals automatisch gelöscht).
   - **Eigene Rollen, Rechte & Hierarchie**: Systemrollen (`Besitzer`, `Mitglied`) plus eigene gewichtete Untergruppen-Rollen mit 8 granularen Rechten (`members_view`, `members_manage`, `roles_view`, `roles_edit`, `role_assign`, `chunks`, `rename`, `settings`) sowie optionalem `strict-main-clan-permission-cap`.
   - **Eigene Untergruppen-Chunks & einheitliche Anzeige**: Separates Chunk-Limit pro Untergruppe (`max-chunks-per-subgroup`), Bauschutz für Untergruppen-Besitzer, Untergruppen-Mitglieder, `subgroups`-Rolle & Clan-Owner sowie einheitliche Darstellung für Spieler-, Clan- und Untergruppen-Chunks (`Chunk [TAG] » <Untergruppe>` in der Actionbar, kompaktes `/chunk info` mit Clan-Tag, Untergruppe, `★ Besitzer` & Untergruppen-Mitgliedern).
@@ -128,8 +129,8 @@
 - **Rangmarkt (`features/rank/`)**: `/rank` (`/ränge`) öffnet ein frei konfigurierbares Menü zum Kaufen von Server-Rängen gegen Kristalle (z. B. mit LuckPerms-Befehlen).
 
 ### 7. Teleport, Homes, Spawn & Random-Teleport (RTP)
-- **Teleport- & TPA-System (`features/teleportsystem/`)**: `/tpa`, `/tpaaccept`, `/tpacancel`, `/tpaauto`, `/tpahere`, `/tp`, `/tphere` und `/tpalookup` — inkl. klickbarer Annehmen-/Ablehnen-Buttons im Chat und optionaler MySQL/MariaDB-Anbindung für serverübergreifende Teleports.
-- **Home-System (`features/home/`)**: `/home`, `/sethome`, `/delhome`, `/renamehome` und `/homeadmin` — mit flexiblen Home-Limits über `system.home.1` bis `system.home.100` und optionaler MySQL-Synchronisation zwischen Servern.
+- **Teleport- & TPA-System (`features/teleportsystem/`)**: `/tpa`, `/tpaaccept`, `/tpacancel`, `/tpaauto`, `/tpahere`, `/tp`, `/tphere` und `/tpalookup` — inkl. klickbarer Annehmen-/Ablehnen-Buttons im Chat, optionaler MySQL/MariaDB-Anbindung für serverübergreifende Teleports sowie **Mob-Mitnahme (`mob`)** für gerittene und angeleinte Mobs mit Hitbox- & Radiussuche (auch für große Mobs wie Happy Ghast, Kamel oder Pferd) über getrennte Permissions (`system.tp.mob`, `system.tpa.mob`).
+- **Home-System (`features/home/`)**: `/home [Name] [mob]`, `/sethome`, `/delhome`, `/renamehome` und `/homeadmin` — mit flexiblen Home-Limits über `system.home.1` bis `system.home.100`, optionaler MySQL-Synchronisation zwischen Servern und **Mob-Mitnahme** (`system.home.mob` bzw. `system.clan.home.mob` für `/clan home <Name> mob`).
 - **Spawn & Hauptwelt (`features/spawn/`)**: `/spawn [Spieler]` und `/setspawn [Gruppe|Spieler]` unterstützen Standard-Spawn, nach LuckPerms-Gruppen priorisierte Spawns sowie spielerspezifische Spawns. Mit `/haupt-world` lässt sich die Hauptwelt für den nächsten Serverstart festlegen.
 - **Random-Teleport (`features/rtp/`)**: `/rtp` teleportiert nach einem 3-Sekunden-Countdown (Umschauen erlaubt, Bewegung/WASD bricht ab) an einen sicheren Ort in der aktuellen Welt — in der **Overworld** bevorzugt an der Oberfläche (~88 %) und gelegentlich in sicheren Höhlen (~12 %), im **Nether** strikt unterhalb der Grundgesteins-Decke und oberhalb des Grundgesteins-Bodens.
 
@@ -195,7 +196,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 
 | Befehl & Aliase | Berechtigung(en) | Funktion |
 | --- | --- | --- |
-| `/clan` & `@clan <Nachricht>` | `system.clan.use`, `system.clan.create`, `system.clan.color` | Öffnet das Clan-Menü (Mitglieder, Rollen, Untergruppen, Homes, Farbe, Chunks, Konto, Tresor, Settings-GUI) bzw. sendet Clan-Chat. |
+| `/clan` & `@clan <Nachricht>` | `system.clan.use`, `system.clan.create`, `system.clan.color`, `system.clan.home.mob` | Öffnet das Clan-Menü (Mitglieder, Rollen, Untergruppen, Homes inkl. `/clan home <Name> mob`, Farbe, Chunks, Konto, Tresor, Settings-GUI) bzw. sendet Clan-Chat (inkl. Untergruppe & Untergruppen-Rolle). |
 | `/clan settings <join <invite\|close\|open> \| pvp <true\|false> \| explosion <true\|false>>` | `system.clan.use` (+ Clan-Rollenrecht `settings`) | Zeigt oder ändert Beitrittsmodus, `PvP Member` und `Explosionen` direkt per Chat-Befehl & Tab-Complete. |
 | `/clan chunk <claim\|unclaim\|list\|tp [Nr\|set]>` | `system.clan.use` (+ Clan-Rollenrecht) | Verwaltet Clan-Chunks und deren Teleport-Punkte (`features/clans/chunks.yml`). |
 | `/clan subgroups` (`/clan untergruppe`) `[menu\|list\|info\|create\|delete\|rename\|setowner\|members\|add\|remove\|setrole\|roles\|role\|settings\|chunk]` | `system.clan.use` (+ Clan-Recht `subgroups` / Untergruppen-Rollenrechte) | Öffnet das **Clan-Untergruppen-GUI** bzw. verwaltet Untergruppen, eigene Rollen, Rechte, Chunks & Settings (PvP/Explosionen) direkt per Chat-Befehl & Tab-Complete inkl. MySQL-Sync. |
@@ -223,11 +224,11 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 
 | Befehl & Aliase | Berechtigung(en) | Funktion |
 | --- | --- | --- |
-| `/tpa <Spieler>`, `/tpaaccept`, `/tpacancel` | `system.tpa` | Sendet, akzeptiert oder lehnt Teleport-Anfragen ab. |
-| `/tpaauto` & `/tpahere <Spieler>` (`/tpah`) | `system.tpa.auto`, `system.tpa.here` | Automatisches Annehmen umschalten bzw. Spieler zu sich anfragen. |
+| `/tpa <Spieler> [mob]`, `/tpaaccept`, `/tpacancel` | `system.tpa`, `system.tpa.mob` | Sendet, akzeptiert oder lehnt Teleport-Anfragen ab (mit `mob` inkl. gerittenen & angeleinten Mobs). |
+| `/tpaauto` & `/tpahere <Spieler> [mob]` (`/tpah`) | `system.tpa.auto`, `system.tpa.here`, `system.tpa.mob` | Automatisches Annehmen umschalten bzw. Spieler zu sich anfragen. |
 | `/tpalookup` | `system.tpa.admin` | Zeigt die letzten TPA- und TP-Teleports an. |
-| `/tp <Spieler> [Ziel]` (`/gatp`) & `/tphere <Spieler>` (`/tph`) | `system.tp`, `system.tp.here` | Direktes Teleportieren zu oder von Spielern. |
-| `/home [Name]` (`/h`), `/sethome` (`/seth`), `/delhome` (`/delh`), `/renamehome` (`/rh`) | `system.home`, `system.home.set`, `system.home.1`..`system.home.100` | Persönliches Homesystem mit konfigurierbarem Limit. |
+| `/tp <Spieler> [Ziel] [mob]` (`/gatp`) & `/tphere <Spieler>` (`/tph`) | `system.tp`, `system.tp.mob`, `system.tp.here` | Direktes Teleportieren zu oder von Spielern (mit `mob` inkl. Reittier & angeleinten Mobs). |
+| `/home [Name] [mob]` (`/h`), `/sethome` (`/seth`), `/delhome` (`/delh`), `/renamehome` (`/rh`) | `system.home`, `system.home.mob`, `system.home.set`, `system.home.1`..`system.home.100` | Persönliches Homesystem mit konfigurierbarem Limit und optionaler Mob-Mitnahme (`mob`). |
 | `/homeadmin [set\|remove] <Spieler> [Home]` | `system.home.admin` | Administrative Home-Verwaltung und Teleport zu fremden Homes. |
 | `/spawn [Spieler]` (`/espawn`), `/setspawn [Gruppe\|Spieler]` (`/esetspawn`) | `system.spawn`, `system.spawn.others`, `system.spawn.set`, `system.spawn.set.group`, `system.spawn.group.*`, `system.spawn.admin` | Teleportiert zum Standard-, Gruppen- oder Spieler-Spawn bzw. setzt Spawnpunkte. |
 | `/haupt-world` | `system.admin` | Setzt die aktuelle Welt als Hauptwelt für den nächsten Serverstart. |
