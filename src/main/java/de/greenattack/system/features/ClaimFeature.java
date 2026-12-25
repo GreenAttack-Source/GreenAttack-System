@@ -2005,8 +2005,12 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          }
          return;
       }
-      // PvE / Angreifen jeglicher Entities in gesicherten Chunks zählt als Interaktion -> nur mit Trust erlaubt
+      // Unbenannte feindliche Monster (Zombies, Skelette, Creeper usw.) dürfen auch ohne Trust angegriffen werden.
+      // Tiere, Villager, benannte Mobs (Nametags) sowie Rüstungsständer/Item-Frames bleiben geschützt.
       if (attacker != null) {
+         if (isUnprotectedHostileMob(target)) {
+            return;
+         }
          this.protect(attacker, target.getLocation(), event::setCancelled);
          return;
       }
@@ -2063,7 +2067,7 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
             continue;
          }
          if (thrower != null) {
-            if (!this.canBuild(thrower, claim)) {
+            if (!isUnprotectedHostileMob(affected) && !this.canBuild(thrower, claim)) {
                event.setIntensity(affected, 0.0);
             }
          } else if (blockSource == null || !sameClaimGroup(sourceClaim, claim)) {
@@ -2088,8 +2092,27 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          if (claim == null) {
             return false;
          }
+         if (thrower != null && isUnprotectedHostileMob(affected)) {
+            return false;
+         }
          return thrower == null || !this.canBuild(thrower, claim);
       });
+   }
+
+   /**
+    * Prüft, ob ein Entity ein unbenanntes feindliches Monster ist (z. B. Zombie, Creeper, Skelett).
+    * Benannte Monster (Nametag), Tiere, Villager und Deko-Entities (Frames/Rüstungsständer) bleiben geschützt.
+    */
+   public static boolean isUnprotectedHostileMob(Entity entity) {
+      if (!(entity instanceof Enemy)) {
+         return false;
+      }
+      if (entity.customName() != null) {
+         return false;
+      }
+      @SuppressWarnings("deprecation")
+      String legacyName = entity.getCustomName();
+      return legacyName == null || legacyName.isBlank();
    }
 
    @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGH)

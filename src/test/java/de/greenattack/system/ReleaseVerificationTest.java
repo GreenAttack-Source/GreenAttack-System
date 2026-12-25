@@ -305,6 +305,36 @@ class ReleaseVerificationTest {
    }
 
    @Test
+   void untrustedPlayersCanAttackUnnamedHostileMobsButNotNamedOrPassiveEntities() {
+      org.bukkit.entity.Entity unnamedZombie = (org.bukkit.entity.Entity) java.lang.reflect.Proxy.newProxyInstance(
+         org.bukkit.entity.Zombie.class.getClassLoader(),
+         new Class<?>[]{org.bukkit.entity.Zombie.class},
+         (proxy, method, args) -> null
+      );
+      org.bukkit.entity.Entity namedZombie = (org.bukkit.entity.Entity) java.lang.reflect.Proxy.newProxyInstance(
+         org.bukkit.entity.Zombie.class.getClassLoader(),
+         new Class<?>[]{org.bukkit.entity.Zombie.class},
+         (proxy, method, args) -> method.getName().equals("customName") ? net.kyori.adventure.text.Component.text("Eisenfarm") : null
+      );
+      org.bukkit.entity.Entity passiveCow = (org.bukkit.entity.Entity) java.lang.reflect.Proxy.newProxyInstance(
+         org.bukkit.entity.Cow.class.getClassLoader(),
+         new Class<?>[]{org.bukkit.entity.Cow.class},
+         (proxy, method, args) -> null
+      );
+      org.bukkit.entity.Entity armorStand = (org.bukkit.entity.Entity) java.lang.reflect.Proxy.newProxyInstance(
+         org.bukkit.entity.ArmorStand.class.getClassLoader(),
+         new Class<?>[]{org.bukkit.entity.ArmorStand.class},
+         (proxy, method, args) -> null
+      );
+
+      assertTrue(ClaimFeature.isUnprotectedHostileMob(unnamedZombie), "Unnamed hostile mobs must be attackable without trust");
+      assertFalse(ClaimFeature.isUnprotectedHostileMob(namedZombie), "Nametagged hostile mobs must remain protected");
+      assertFalse(ClaimFeature.isUnprotectedHostileMob(passiveCow), "Passive animals must remain protected");
+      assertFalse(ClaimFeature.isUnprotectedHostileMob(armorStand), "Armor stands / decorative entities must remain protected");
+      assertFalse(ClaimFeature.isUnprotectedHostileMob(null));
+   }
+
+   @Test
    void veinMinerConfigAndMaterialMatchingWorkForLogsAndOres() {
       Path cfgPath = Path.of("src", "main", "resources", "features", "veinminer", "config.yml");
       assertTrue(Files.isRegularFile(cfgPath), "features/veinminer/config.yml must exist");
