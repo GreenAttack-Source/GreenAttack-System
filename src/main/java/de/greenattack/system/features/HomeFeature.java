@@ -538,6 +538,19 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
       } else if (args.length != 1) {
          this.sendHomeText(player, "usage-home", "&eVerwendung: /home [name] [mob]");
          return true;
+      } else if (args[0].equalsIgnoreCase("mob")) {
+         // Falls kein Home namens "mob" existiert, als Kurzform für "/home home mob" nutzen;
+         // falls ein Home "mob" existiert und der Spieler gerade einen Mob mitführt, hilfreichen Tipp zeigen.
+         if (this.findHome(player.getUniqueId(), "mob") == null) {
+            if (!this.checkPermission(player, "mob", "system.home.mob")) {
+               return true;
+            }
+            return this.teleportHome(player, "home", true);
+         }
+         if (!MobTeleportUtil.capturePlayerMobs(player).isEmpty()) {
+            this.send(player, "&eHinweis: Dein Home heißt &6'mob' &e— um Mobs dorthin mitzunehmen, nutze &f/home mob mob&e!");
+         }
+         return this.teleportHome(player, args[0], false);
       } else {
          return this.teleportHome(player, args[0], false);
       }

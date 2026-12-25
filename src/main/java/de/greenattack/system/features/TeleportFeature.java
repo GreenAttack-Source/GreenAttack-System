@@ -309,6 +309,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       }
       MobTeleportUtil.CapturedMobs captured = MobTeleportUtil.capturePlayerMobs(player);
       if (captured.isEmpty()) {
+         this.send(player, "&7Hinweis: Du reitest oder leinst aktuell keinen Mob an — normaler Teleport wird ausgeführt.");
          return CrossServerMobStageResult.NO_MOBS;
       }
 
@@ -378,6 +379,8 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
       // Erst NACH erfolgreichem DB-Commit auf dem Quell-Server entfernen (Anti-Dupe!)
       MobTeleportUtil.removePreparedMobsAfterCommit(prepared);
+      this.plugin.getLogger().info("[Mob-Teleport] " + player.getName() + ": " + prepared.serializedMobs().size()
+         + " Mob(s) von '" + sourceServer + "' für Zielserver '" + targetServer.trim() + "' gespeichert.");
       this.send(player, "&a+ &e" + prepared.serializedMobs().size() + " &aMob(s) werden über die Datenbank nach &e" + targetServer.trim() + " &amitgenommen...");
       return CrossServerMobStageResult.STAGED;
    }
@@ -434,7 +437,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                Location spawnCenter = (fixedArrival != null && fixedArrival.getWorld() != null && fixedArrival.getWorld().equals(online.getWorld()))
                   ? fixedArrival
                   : online.getLocation();
-               MobTeleportUtil.spawnCrossServerMobs(this.plugin, online, spawnCenter, claimed, msg -> this.send(online, msg));
+               int spawned = MobTeleportUtil.spawnCrossServerMobs(this.plugin, online, spawnCenter, claimed, msg -> this.send(online, msg));
+               this.plugin.getLogger().info("[Mob-Teleport] " + online.getName() + ": " + spawned + "/" + claimed.size()
+                  + " Mob(s) aus Datenbank auf '" + localTargetServer + "' gespawnt.");
             }, 2L);
          } finally {
             this.deliveringCrossServerMobs.remove(playerId);
