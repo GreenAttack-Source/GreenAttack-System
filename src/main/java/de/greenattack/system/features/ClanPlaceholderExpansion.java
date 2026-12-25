@@ -5,7 +5,7 @@ import org.bukkit.OfflinePlayer;
 
 /**
  * PlaceholderAPI-Erweiterung "clan": %clan_tag%, %clan_tag_plain%, %clan_name%,
- * %clan_role%, %clan_members%. Liest nur aus dem Zwischenspeicher.
+ * %clan_role%, %clan_members% sowie globale Top-Clan-Placeholder (%clan_top_<1-50>_<feld>%).
  */
 public final class ClanPlaceholderExpansion extends PlaceholderExpansion {
    private final ClanFeature feature;
@@ -23,7 +23,7 @@ public final class ClanPlaceholderExpansion extends PlaceholderExpansion {
    }
 
    public String getVersion() {
-      return "1.0";
+      return "1.1";
    }
 
    public boolean persist() {
@@ -31,9 +31,6 @@ public final class ClanPlaceholderExpansion extends PlaceholderExpansion {
    }
 
    public String onRequest(OfflinePlayer player, String parameter) {
-      if (player == null) {
-         return "";
-      }
-      return this.feature.placeholder(player.getUniqueId(), parameter);
+      return this.feature.placeholder(player == null ? null : player.getUniqueId(), parameter);
    }
 }

@@ -1453,6 +1453,14 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (parameter == null || !this.isEnabled()) {
          return "";
       }
+      ClanTopRanking.TopPlaceholderQuery topQuery = ClanTopRanking.parseTopPlaceholder(parameter);
+      if (topQuery != null) {
+         List<ClanTopRanking.RankedClan> ranked = this.rankedClans(topQuery.mode());
+         return ClanTopRanking.resolveTopField(ranked, topQuery.rank(), topQuery.field());
+      }
+      if (playerId == null) {
+         return "";
+      }
       Snapshot current = this.snapshot;
       MemberData member = current.members.get(playerId);
       ClanData clan = member == null ? null : current.clans.get(member.clanKey);
@@ -1471,9 +1479,98 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             return current.role(clan.key, member.roleKey).name;
          case "members":
             return Integer.toString(current.membersOf(clan.key).size());
+         case "rank": {
+            List<ClanTopRanking.RankedClan> ranked = this.rankedClans(ClanTopRanking.TopSortMode.SCORE);
+            for (ClanTopRanking.RankedClan rc : ranked) {
+               if (rc.clanKey().equals(clan.key)) {
+                  return Integer.toString(rc.rank());
+               }
+            }
+            return "0";
+         }
+         case "score": {
+            List<ClanTopRanking.RankedClan> ranked = this.rankedClans(ClanTopRanking.TopSortMode.SCORE);
+            for (ClanTopRanking.RankedClan rc : ranked) {
+               if (rc.clanKey().equals(clan.key)) {
+                  return ClanTopRanking.formatScore(rc.score());
+               }
+            }
+            return "0";
+         }
          default:
             return null;
       }
+   }
+
+   double clanKontoBalance(String clanKey) {
+      KontoFeature konto = this.plugin.getKontoFeature();
+      if (konto == null || !konto.isClanKontoEnabled()) {
+         return 0.0;
+      }
+      return konto.getClanBalance(clanKey);
+   }
+
+   List<ClanTopRanking.RankedClan> rankedClans(ClanTopRanking.TopSortMode mode) {
+      Snapshot current = this.snapshot;
+      if (current == null || current.clans.isEmpty()) {
+         return List.of();
+      }
+      boolean kontoEnabled = this.isClanKontoAvailable();
+      boolean subEnabled = this.isSubgroupsEnabled();
+      List<ClanTopRanking.RankedClan> raw = new ArrayList<>(current.clans.size());
+      for (ClanData clan : current.clans.values()) {
+         List<MemberData> members = current.membersOf(clan.key);
+         UUID ownerUuid = null;
+         String ownerName = "---";
+         boolean ownerOnline = false;
+         int onlineCount = 0;
+         for (MemberData m : members) {
+            boolean online = Bukkit.getPlayer(m.uuid) != null;
+            if (online) {
+               onlineCount++;
+            }
+            if (ClanModel.OWNER.equals(m.roleKey)) {
+               ownerUuid = m.uuid;
+               ownerName = m.name;
+               ownerOnline = online;
+            }
+         }
+         if (ownerUuid == null && !members.isEmpty()) {
+            MemberData first = members.get(0);
+            ownerUuid = first.uuid;
+            ownerName = first.name;
+            ownerOnline = Bukkit.getPlayer(first.uuid) != null;
+         }
+         int chunks = this.countClanChunks(clan.key);
+         int subgroups = (subEnabled && this.subgroupManager != null)
+            ? this.subgroupManager.listSubgroups(clan.key).size()
+            : 0;
+         int homes = current.homesOf(clan.key).size();
+         double balance = kontoEnabled ? this.clanKontoBalance(clan.key) : 0.0;
+         String balanceLabel = kontoEnabled ? this.clanKontoBalanceLabel(clan.key) : "0,00 $";
+         long score = ClanTopRanking.computePowerScore(members.size(), chunks, subgroups, balance);
+         raw.add(new ClanTopRanking.RankedClan(
+            0,
+            clan.key,
+            clan.name,
+            clan.tag.toUpperCase(Locale.ROOT),
+            this.formatTag(clan),
+            ownerUuid,
+            ownerName,
+            ownerOnline,
+            members.size(),
+            onlineCount,
+            chunks,
+            subgroups,
+            homes,
+            balance,
+            balanceLabel,
+            score,
+            clan.createdAt,
+            clan.joinMode
+         ));
+      }
+      return ClanTopRanking.sortAndRank(raw, mode);
    }
 
    String formatTag(ClanData clan) {
@@ -1575,9 +1672,17 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          case "list":
             this.handleList(sender, false);
             break;
-         case "top":
-            this.handleList(sender, true);
+         case "top": {
+            ClanTopRanking.TopSortMode sortMode = args.length >= 2
+               ? ClanTopRanking.TopSortMode.parse(args[1])
+               : ClanTopRanking.TopSortMode.SCORE;
+            if (sender instanceof Player player && this.menus != null) {
+               this.menus.openTop(player, sortMode, 1);
+            } else {
+               this.handleTopConsole(sender, sortMode);
+            }
             break;
+         }
          case "members":
             this.handleMembers(sender);
             break;
@@ -1749,7 +1854,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          "&f/clan join <Clan> &7- offenem Clan beitreten", "&f/clan leave &7- Clan verlassen (nicht als Owner)",
          "&f/clan delete &7- Löschbestätigung anfordern (nur Owner)", "&f/clan confirm &7- Clan endgültig löschen",
          "&f/clan info [Clan] &7| &f/clan members",
-         "&f/clan list &7| &f/clan top", "&f@clan <Nachricht> &7- Nachricht im Clan-Chat senden", "&f/clan kick <Spieler> &7| &f/clan setrole <Spieler> <Rolle>",
+         "&f/clan list &7| &f/clan top [macht|konto|mitglieder|chunks] &7- Top-Clans GUI", "&f@clan <Nachricht> &7- Nachricht im Clan-Chat senden", "&f/clan kick <Spieler> &7| &f/clan setrole <Spieler> <Rolle>",
          "&f/clan roles &7| &f/clan role <create|delete|weight|perm|info> ...", "&f/clan home|h &7- Clan-Homes anzeigen | &f/clan home|h <Name> &7- teleportieren",
          "&f/clan sethome|seth <Name> &7| &f/clan delhome|delh <Name> &7| &f/clan homes",
          "&f/clan chunk <claim|unclaim|list> &7- Clan-Chunks verwalten",
@@ -2398,6 +2503,24 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       for (MemberData member : members) {
          this.send(sender, this.msg("messages.members-line", "&8- %state%%player% &7(%role%)",
             "state", Bukkit.getPlayer(member.uuid) != null ? "§a" : "§7", "player", member.name, "role", current.role(member.clanKey, member.roleKey).name));
+      }
+   }
+
+   private void handleTopConsole(CommandSender sender, ClanTopRanking.TopSortMode mode) {
+      List<ClanTopRanking.RankedClan> ranked = this.rankedClans(mode);
+      if (ranked.isEmpty()) {
+         this.tell(sender, "messages.list-empty", "&7Es gibt noch keine Clans.");
+         return;
+      }
+      int limit = Math.max(1, Math.min(50, this.config.getInt("top-size", 10)));
+      this.send(sender, "&6&lTop Clans &8(&e" + mode.label + "&8):");
+      for (int i = 0; i < ranked.size() && i < limit; i++) {
+         ClanTopRanking.RankedClan c = ranked.get(i);
+         this.send(sender, "&8#" + c.rank() + " " + c.formattedTag() + " &e" + c.name()
+            + " &8- &d" + ClanTopRanking.formatScore(c.score()) + " Pkt."
+            + " &8| &a" + c.balanceLabel()
+            + " &8| &f" + c.members() + " Mitgl."
+            + " &8| &b" + c.chunks() + " Chunks");
       }
    }
 
@@ -3815,6 +3938,11 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return "0.00$";
       }
       return konto.formatMoney(konto.getClanBalance(clanKey));
+   }
+
+   String formatMoney(double amount) {
+      KontoFeature konto = this.plugin.getKontoFeature();
+      return konto != null ? konto.formatMoney(amount) : String.format(Locale.GERMANY, "%.2f $", amount);
    }
 
    void openClanKonto(Player player) {
@@ -6295,6 +6423,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                   break;
                case "color":
                   options.addAll(NAMED_COLORS.keySet());
+                  break;
+               case "top":
+                  options.addAll(Arrays.asList("macht", "konto", "mitglieder", "chunks"));
                   break;
                case "style":
                   options.addAll(Arrays.asList("normal", "bold"));

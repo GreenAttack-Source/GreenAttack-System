@@ -786,7 +786,7 @@ public final class HelpMenuGui implements Listener {
                 anyPerm(List.of("claim.admin", "claim.admin.unclaim", "claim.admin.settings.title", "claim.admin.ban", "system.claim.admin"), List.of())));
 
         list.add(new CommandEntry("clan", "clan", Category.CLAIMS_PVP, Material.WHITE_BANNER,
-                "Öffnet das Clan-Menü & Clan-Chat.", "/clan", List.of(), true, false,
+                "Clan-Menü, /clan top GUI & Clan-Chat.", "/clan", List.of(), true, false,
                 () -> this.isFeatureEnabled(this.plugin.getClanFeature()),
                 perm("system.clan.use", "system.clan.admin")));
 

@@ -6,6 +6,11 @@ import de.greenattack.system.features.ClanModel.JoinMode;
 import de.greenattack.system.features.ClanModel.MemberData;
 import de.greenattack.system.features.ClanModel.RoleData;
 import de.greenattack.system.features.ClanModel.Snapshot;
+import de.greenattack.system.features.ClanTopRanking.RankedClan;
+import de.greenattack.system.features.ClanTopRanking.TopSortMode;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -71,6 +76,25 @@ public final class ClanMenus {
          stack.setItemMeta(meta);
       }
       return stack;
+   }
+
+   private ItemStack withGlint(ItemStack stack) {
+      if (stack == null) {
+         return null;
+      }
+      ItemMeta meta = stack.getItemMeta();
+      if (meta != null) {
+         meta.setEnchantmentGlintOverride(true);
+         stack.setItemMeta(meta);
+      }
+      return stack;
+   }
+
+   private void playUiSound(Player player, String soundKey, float pitch) {
+      try {
+         player.playSound(player.getLocation(), soundKey, 0.7F, pitch);
+      } catch (Throwable ignored) {
+      }
    }
 
    private MenuHolder open(Player player, int size, String title) {
@@ -200,6 +224,26 @@ public final class ClanMenus {
                "&aKlick zum Öffnen &7(oder &f/clan untergruppe&7)")),
             (p, right) -> this.openSubgroups(p));
       }
+      List<RankedClan> topPreview = this.feature.rankedClans(TopSortMode.SCORE);
+      int ownRank = 0;
+      long ownScore = 0L;
+      for (RankedClan rc : topPreview) {
+         if (rc.clanKey().equals(me.clanKey)) {
+            ownRank = rc.rank();
+            ownScore = rc.score();
+            break;
+         }
+      }
+      this.put(holder, 23, this.withGlint(this.item("NETHER_STAR", "&6&l✦ Top Clans", lines(
+            "&7Podium & Rangliste aller Clans.",
+            ownRank > 0 ? "&7Dein Platz: &e#" + ownRank + " &8von &f" + topPreview.size() + " &8(&d" + ClanTopRanking.formatScore(ownScore) + " Pkt.&8)"
+               : "&7Clans gesamt: &f" + topPreview.size(),
+            "&7Sortierbar nach Macht, Konto, Mitgliedern & Chunks.",
+            "&aKlick zum Öffnen &7(oder &f/clan top&7)"))),
+         (p, right) -> {
+            this.playUiSound(p, "minecraft:ui.button.click", 1.2F);
+            this.openTop(p, TopSortMode.SCORE, 1);
+         });
       if (ClanModel.OWNER.equals(me.roleKey)) {
          this.put(holder, 27, this.item("TNT", "&cClan löschen", lines("&7Klick: &f/clan delete", "&7Die Löschung muss bestätigt werden.")), (p, right) -> {
             p.closeInventory();
@@ -260,7 +304,7 @@ public final class ClanMenus {
    private void openNoClan(Player player) {
       Snapshot current = this.feature.snapshot();
       MenuHolder holder = this.open(player, 27, "&8Clan");
-      this.put(holder, 11, this.item("NETHER_STAR", "&aClan gründen", lines("&7Befehl: &f/clan create <Name> <Tag>",
+      this.put(holder, 10, this.item("NETHER_STAR", "&aClan gründen", lines("&7Befehl: &f/clan create <Name> <Tag>",
          "&7Kosten: &e" + this.feature.creationCostLabel())), null);
       int open = 0;
       for (ClanData clan : current.clans.values()) {
@@ -268,9 +312,17 @@ public final class ClanMenus {
             open++;
          }
       }
-      this.put(holder, 13, this.item("BOOK", "&aOffene Clans", lines("&7Clans, denen du direkt beitreten kannst.", "&7Offen: &f" + open)), (p, right) -> this.openJoinable(p));
+      this.put(holder, 12, this.item("BOOK", "&aOffene Clans", lines("&7Clans, denen du direkt beitreten kannst.", "&7Offen: &f" + open)), (p, right) -> this.openJoinable(p));
+      this.put(holder, 14, this.withGlint(this.item("GOLD_INGOT", "&6&l✦ Top Clans", lines(
+            "&7Podium & Rangliste aller Clans.",
+            "&7Clans gesamt: &f" + current.clans.size(),
+            "&aKlick zum Öffnen &7(oder &f/clan top&7)"))),
+         (p, right) -> {
+            this.playUiSound(p, "minecraft:ui.button.click", 1.2F);
+            this.openTop(p, TopSortMode.SCORE, 1);
+         });
       if (this.feature.hasInvite(player.getUniqueId())) {
-         this.put(holder, 15, this.item("LIME_DYE", "&aEinladung annehmen", lines("&7Klick: &f/clan accept")), (p, right) -> {
+         this.put(holder, 16, this.item("LIME_DYE", "&aEinladung annehmen", lines("&7Klick: &f/clan accept")), (p, right) -> {
             p.closeInventory();
             p.performCommand("clan accept");
          });
@@ -1269,6 +1321,447 @@ public final class ClanMenus {
       }
       this.back(holder, 40, () -> this.openSubgroupMembers(player, subKey));
       this.show(player, holder);
+   }
+
+   // ------------------------------------------------------------------ Top Clans GUI (Podium + Rangliste + Profil-Inspektor)
+
+   private static final int[] TOP_PODIUM_SLOTS = {13, 11, 15, 20, 24};
+   private static final int[] TOP_PAGE1_LIST_SLOTS = {
+      28, 29, 30, 31, 32, 33, 34,
+      37, 38, 39, 40, 41, 42, 43
+   };
+   private static final int[] TOP_NEXT_PAGE_SLOTS = {
+      10, 11, 12, 13, 14, 15, 16,
+      19, 20, 21, 22, 23, 24, 25,
+      28, 29, 30, 31, 32, 33, 34,
+      37, 38, 39, 40, 41, 42, 43
+   };
+   private static final DateTimeFormatter CLAN_DATE_FMT = DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(ZoneId.systemDefault());
+
+   void openTop(Player player, TopSortMode rawMode, int rawPage) {
+      TopSortMode mode = rawMode == null ? TopSortMode.SCORE : rawMode;
+      List<RankedClan> ranked = this.feature.rankedClans(mode);
+      int page1Cap = TOP_PODIUM_SLOTS.length + TOP_PAGE1_LIST_SLOTS.length; // 19 Clans auf Seite 1
+      int nextCap = TOP_NEXT_PAGE_SLOTS.length; // 28 Clans pro Folgeseite
+      int maxPages = ranked.size() <= page1Cap ? 1 : 1 + (int) Math.ceil((ranked.size() - page1Cap) / (double) nextCap);
+      int page = Math.max(1, Math.min(rawPage, maxPages));
+
+      MenuHolder holder = this.open(player, 54, "&8✦ &6&lTop Clans &8» &e" + mode.label);
+      ItemStack darkPane = this.item("BLACK_STAINED_GLASS_PANE", " ", List.of());
+      ItemStack goldPane = this.item("YELLOW_STAINED_GLASS_PANE", " ", List.of());
+      for (int slot = 0; slot < 54; slot++) {
+         holder.inventory.setItem(slot, darkPane);
+      }
+      // Edler Rahmen oben & unten
+      holder.inventory.setItem(3, goldPane);
+      holder.inventory.setItem(5, goldPane);
+
+      MemberData me = this.me(player);
+      boolean viewerHasClan = me != null && this.feature.snapshot().clans.containsKey(me.clanKey);
+      RankedClan ownEntry = null;
+      RankedClan aboveOwn = null;
+      int totalMembers = 0;
+      for (int i = 0; i < ranked.size(); i++) {
+         RankedClan rc = ranked.get(i);
+         totalMembers += rc.members();
+         if (viewerHasClan && rc.clanKey().equals(me.clanKey)) {
+            ownEntry = rc;
+            if (i > 0) {
+               aboveOwn = ranked.get(i - 1);
+            }
+         }
+      }
+
+      // Slot 4: Kopfbereich mit Server-Statistik & eigenem Rang
+      List<String> headerLore = lines(
+         "&8&m────────────────────────",
+         "&7Sortierung: &e&l" + mode.label,
+         "&7&o" + mode.description,
+         "",
+         "&7Clans gesamt: &f" + ranked.size() + " &8| &7Spieler in Clans: &f" + totalMembers,
+         "&7Seite: &f" + page + "&8/&f" + maxPages,
+         "&8&m────────────────────────"
+      );
+      if (ownEntry != null) {
+         headerLore.add("&a★ Dein Clan: " + ownEntry.formattedTag() + " &f" + ownEntry.name());
+         headerLore.add("&7Aktueller Platz: &e&l#" + ownEntry.rank() + " &8von &f" + ranked.size()
+            + " &8(" + this.formatPrimaryMetric(ownEntry, mode) + "&8)");
+      } else {
+         headerLore.add("&7Du bist derzeit in keinem Clan.");
+         headerLore.add("&7Gründe einen mit &f/clan create &7oder tritt bei!");
+      }
+      this.put(holder, 4, this.withGlint(this.item("NETHER_STAR", "&6&l✦ CLAN-RANGLISTE ✦", headerLore)), null);
+
+      if (ranked.isEmpty()) {
+         this.put(holder, 22, this.item("BARRIER", "&cNoch keine Clans vorhanden", lines(
+            "&7Gründe als Erster einen Clan mit",
+            "&f/clan create <Name> <Tag> &7und sichere dir &6Platz #1&7!")), null);
+      } else if (page == 1) {
+         // Podium-Akzente rund um Platz #1, #2, #3
+         holder.inventory.setItem(12, this.item("YELLOW_STAINED_GLASS_PANE", "&6✦ Platz #1 ✦", List.of()));
+         holder.inventory.setItem(14, this.item("YELLOW_STAINED_GLASS_PANE", "&6✦ Platz #1 ✦", List.of()));
+         holder.inventory.setItem(10, this.item("LIGHT_BLUE_STAINED_GLASS_PANE", "&b✦ Platz #2 ✦", List.of()));
+         holder.inventory.setItem(16, this.item("ORANGE_STAINED_GLASS_PANE", "&6✦ Platz #3 ✦", List.of()));
+
+         // Platz #1 bis #5 auf dem Podium
+         for (int pIdx = 0; pIdx < TOP_PODIUM_SLOTS.length; pIdx++) {
+            int slot = TOP_PODIUM_SLOTS[pIdx];
+            if (pIdx < ranked.size()) {
+               RankedClan rc = ranked.get(pIdx);
+               this.placeRankedClanItem(holder, slot, rc, mode, page, viewerHasClan, pIdx == 0);
+            } else {
+               this.put(holder, slot, this.item("LIGHT_GRAY_STAINED_GLASS_PANE", "&8Platz #" + (pIdx + 1) + " — Noch frei", lines(
+                  "&7Noch kein Clan auf diesem Podestplatz.",
+                  "&7Gründe einen Clan mit &f/clan create&7!")), null);
+            }
+         }
+
+         // Slot 22: Podium-Trophäe & Abstand zum nächsten Platz
+         List<String> trophyLore = lines("&8&m────────────────────────");
+         for (int i = 0; i < Math.min(3, ranked.size()); i++) {
+            RankedClan top3 = ranked.get(i);
+            trophyLore.add(rankColor(top3.rank()) + "#" + top3.rank() + " " + top3.formattedTag() + " &f" + top3.name()
+               + " &8» " + this.formatPrimaryMetric(top3, mode));
+         }
+         trophyLore.add("&8&m────────────────────────");
+         if (ownEntry != null) {
+            if (ownEntry.rank() == 1) {
+               trophyLore.add("&6&l★ Dein Clan führt die Rangliste an!");
+            } else if (aboveOwn != null) {
+               trophyLore.add("&7Nächstes Ziel: &e#" + aboveOwn.rank() + " " + aboveOwn.formattedTag());
+               trophyLore.add("&7Abstand: &f" + this.formatGapToNext(ownEntry, aboveOwn, mode));
+            }
+         } else {
+            trophyLore.add("&7Klicke auf einen Clan-Kopf,");
+            trophyLore.add("&7um sein vollständiges Profil zu sehen!");
+         }
+         this.put(holder, 22, this.withGlint(this.item("GOLD_BLOCK", "&6&l✦ TOP-3 PODIUM ✦", trophyLore)), null);
+
+         // Plätze #6 bis #19
+         for (int i = 0; i < TOP_PAGE1_LIST_SLOTS.length; i++) {
+            int rankIdx = TOP_PODIUM_SLOTS.length + i;
+            if (rankIdx >= ranked.size()) {
+               break;
+            }
+            this.placeRankedClanItem(holder, TOP_PAGE1_LIST_SLOTS[i], ranked.get(rankIdx), mode, page, viewerHasClan, false);
+         }
+      } else {
+         int startIdx = page1Cap + (page - 2) * nextCap;
+         for (int i = 0; i < TOP_NEXT_PAGE_SLOTS.length; i++) {
+            int rankIdx = startIdx + i;
+            if (rankIdx >= ranked.size()) {
+               break;
+            }
+            this.placeRankedClanItem(holder, TOP_NEXT_PAGE_SLOTS[i], ranked.get(rankIdx), mode, page, viewerHasClan, false);
+         }
+      }
+
+      // Untere Steuerleiste (Slots 45..53)
+      if (page > 1) {
+         int prevPage = page - 1;
+         this.put(holder, 45, this.item("ARROW", "&e« Vorherige Seite", lines("&7Zur Seite &f" + prevPage + "&8/&f" + maxPages)), (p, right) -> {
+            this.playUiSound(p, "minecraft:item.book.page_turn", 1.0F);
+            this.openTop(p, mode, prevPage);
+         });
+      }
+
+      this.putSortButton(holder, 47, "NETHER_STAR", TopSortMode.SCORE, mode, lines(
+         "&7Gesamtwertung deines Clans:",
+         "&8• &f100 Pkt. &7pro Mitglied",
+         "&8• &f25 Pkt. &7pro Clan-Chunk",
+         "&8• &f50 Pkt. &7pro Untergruppe",
+         "&8• &f1 Pkt. &7pro 1.000$ im Clan-Konto"));
+      this.putSortButton(holder, 48, "GOLD_INGOT", TopSortMode.BALANCE, mode, lines(
+         "&7Zeigt die reichsten Clans",
+         "&7nach Guthaben im Clan-Konto."));
+      this.putSortButton(holder, 49, "EMERALD", TopSortMode.MEMBERS, mode, lines(
+         "&7Zeigt die größten Clans",
+         "&7nach Anzahl der Mitglieder."));
+      this.putSortButton(holder, 50, "GRASS_BLOCK", TopSortMode.CHUNKS, mode, lines(
+         "&7Zeigt die flächenstärksten Clans",
+         "&7nach gesicherten Clan-Chunks."));
+
+      if (ownEntry != null) {
+         RankedClan myClan = ownEntry;
+         this.put(holder, 51, this.item("COMPASS", "&a★ Mein Clan-Profil", lines(
+               "&7Clan: " + myClan.formattedTag() + " &f" + myClan.name(),
+               "&7Rang: &e#" + myClan.rank() + " &8(" + mode.label + ")",
+               "&aKlick: &fProfil & Detail-Ränge öffnen")),
+            (p, right) -> {
+               this.playUiSound(p, "minecraft:block.amethyst_block.chime", 1.1F);
+               this.openTopClanDetail(p, myClan.clanKey(), mode, page);
+            });
+      } else {
+         this.put(holder, 51, this.item("COMPASS", "&aOffene Clans ansehen", lines(
+               "&7Du bist in keinem Clan.",
+               "&aKlick: &fOffene Clans zum Beitreten")),
+            (p, right) -> {
+               this.playUiSound(p, "minecraft:ui.button.click", 1.1F);
+               this.openJoinable(p);
+            });
+      }
+
+      this.put(holder, 52, this.item("OAK_DOOR", "&7Zurück zum Clan-Menü", lines(
+            "&7Linksklick: &fClan-Menü öffnen",
+            "&7Rechtsklick: &cSchließen")),
+         (p, right) -> {
+            if (right) {
+               p.closeInventory();
+            } else {
+               this.openMain(p);
+            }
+         });
+
+      if (page < maxPages) {
+         int nextPage = page + 1;
+         this.put(holder, 53, this.item("ARROW", "&eNächste Seite »", lines("&7Zur Seite &f" + nextPage + "&8/&f" + maxPages)), (p, right) -> {
+            this.playUiSound(p, "minecraft:item.book.page_turn", 1.0F);
+            this.openTop(p, mode, nextPage);
+         });
+      }
+
+      this.show(player, holder);
+   }
+
+   private void putSortButton(MenuHolder holder, int slot, String material, TopSortMode target, TopSortMode active, List<String> extraLore) {
+      boolean isSelected = target == active;
+      List<String> lore = new ArrayList<>(extraLore);
+      lore.add("");
+      lore.add(isSelected ? "&a✔ Aktuelle Sortierung" : "&e▸ Klick zum Sortieren");
+      ItemStack icon = this.item(material, (isSelected ? "&a&l" : "&e") + target.label, lore);
+      if (isSelected) {
+         this.withGlint(icon);
+      }
+      this.put(holder, slot, icon, isSelected ? null : (p, right) -> {
+         this.playUiSound(p, "minecraft:ui.button.click", 1.25F);
+         this.openTop(p, target, 1);
+      });
+   }
+
+   private void placeRankedClanItem(MenuHolder holder, int slot, RankedClan rc, TopSortMode mode, int page, boolean viewerHasClan, boolean glint) {
+      String rColor = rankColor(rc.rank());
+      String medal = rc.rank() == 1 ? "&6&l★ #1 " : (rc.rank() == 2 ? "&b&l★ #2 " : (rc.rank() == 3 ? "&6&l★ #3 " : rColor + "#" + rc.rank() + " "));
+      String title = medal + rc.formattedTag() + " &f" + rc.name();
+
+      List<String> lore = lines(
+         "&8&m────────────────────────",
+         "&7Anführer: &f" + rc.ownerName() + (rc.ownerOnline() ? " &a●" : " &8●"),
+         "&7Macht-Score: &d&l" + ClanTopRanking.formatScore(rc.score()) + " Pkt."
+      );
+      if (this.feature.isClanKontoAvailable()) {
+         lore.add("&7Clan-Konto: &a&l" + rc.balanceLabel());
+      }
+      lore.add("&7Mitglieder: &e" + rc.members() + " &8(&a" + rc.onlineMembers() + " online&8)");
+      lore.add("&7Clan-Chunks: &b" + rc.chunks());
+      if (this.feature.isSubgroupsEnabled()) {
+         lore.add("&7Untergruppen: &3" + rc.subgroups());
+      }
+      lore.add("&7Beitritt: &f" + this.feature.joinModeLabel(rc.joinMode()));
+      lore.add("&8&m────────────────────────");
+      lore.add("&a▸ Linksklick: &fClan-Profil ansehen");
+      boolean canQuickJoin = !viewerHasClan && rc.joinMode() == JoinMode.OPEN;
+      if (canQuickJoin) {
+         lore.add("&e▸ Rechtsklick: &fDirekt beitreten");
+      }
+
+      ItemStack head = this.playerHead(rc.ownerUuid(), rc.ownerName(), title, lore);
+      if (glint) {
+         this.withGlint(head);
+      }
+      this.put(holder, slot, head, (p, right) -> {
+         if (right && canQuickJoin) {
+            p.closeInventory();
+            this.feature.joinClan(p, rc.clanKey(), rc.name(), true);
+         } else {
+            this.playUiSound(p, "minecraft:block.amethyst_block.chime", 1.1F);
+            this.openTopClanDetail(p, rc.clanKey(), mode, page);
+         }
+      });
+   }
+
+   void openTopClanDetail(Player player, String clanKey, TopSortMode returnMode, int returnPage) {
+      List<RankedClan> byScore = this.feature.rankedClans(TopSortMode.SCORE);
+      List<RankedClan> byBalance = this.feature.rankedClans(TopSortMode.BALANCE);
+      List<RankedClan> byMembers = this.feature.rankedClans(TopSortMode.MEMBERS);
+      List<RankedClan> byChunks = this.feature.rankedClans(TopSortMode.CHUNKS);
+
+      RankedClan target = findRanked(byScore, clanKey);
+      if (target == null) {
+         this.openTop(player, returnMode, returnPage);
+         return;
+      }
+      int total = byScore.size();
+      int scoreRank = target.rank();
+      int balRank = rankOf(byBalance, clanKey);
+      int memRank = rankOf(byMembers, clanKey);
+      int chunkRank = rankOf(byChunks, clanKey);
+
+      MenuHolder holder = this.open(player, 36, "&8Clan-Profil &8» " + target.formattedTag());
+      ItemStack darkPane = this.item("BLACK_STAINED_GLASS_PANE", " ", List.of());
+      for (int slot = 0; slot < 36; slot++) {
+         holder.inventory.setItem(slot, darkPane);
+      }
+
+      String founded = target.createdAt() > 0L ? CLAN_DATE_FMT.format(Instant.ofEpochMilli(target.createdAt())) : "Unbekannt";
+      this.put(holder, 4, this.withGlint(this.playerHead(target.ownerUuid(), target.ownerName(),
+         target.formattedTag() + " &f&l" + target.name(), lines(
+            "&8&m────────────────────────",
+            "&7Anführer: &f" + target.ownerName() + (target.ownerOnline() ? " &a(Online)" : " &7(Offline)"),
+            "&7Gesamtrang: &e&l#" + scoreRank + " &8von &f" + total,
+            "&7Beitritt: &f" + this.feature.joinModeLabel(target.joinMode()),
+            "&7Gegründet: &f" + founded,
+            "&8&m────────────────────────"))), null);
+
+      // Slot 10: Macht-Score Aufschlüsselung
+      long memPts = target.members() * 100L;
+      long chunkPts = target.chunks() * 25L;
+      long subPts = target.subgroups() * 50L;
+      long moneyPts = (target.balance() > 0.0 && Double.isFinite(target.balance())) ? (long) Math.floor(target.balance() / 1000.0) : 0L;
+      this.put(holder, 10, this.withGlint(this.item("NETHER_STAR", "&d&lMacht-Score", lines(
+         "&7Gesamt: &d&l" + ClanTopRanking.formatScore(target.score()) + " Pkt.",
+         "&7Rang: &e#" + scoreRank + " &8von &f" + total,
+         "",
+         "&8• &7Mitglieder: &f+" + ClanTopRanking.formatScore(memPts),
+         "&8• &7Chunks: &f+" + ClanTopRanking.formatScore(chunkPts),
+         "&8• &7Untergruppen: &f+" + ClanTopRanking.formatScore(subPts),
+         "&8• &7Clan-Konto: &f+" + ClanTopRanking.formatScore(moneyPts)))), null);
+
+      // Slot 11: Clan-Konto
+      this.put(holder, 11, this.item("GOLD_INGOT", "&6&lClan-Konto", lines(
+         this.feature.isClanKontoAvailable()
+            ? "&7Guthaben: &a&l" + target.balanceLabel()
+            : "&7Clan-Konto ist derzeit deaktiviert.",
+         "&7Konto-Rang: &e#" + balRank + " &8von &f" + total)), null);
+
+      // Slot 12: Clan-Chunks
+      this.put(holder, 12, this.item("GRASS_BLOCK", "&b&lClan-Chunks", lines(
+         "&7Gesicherte Chunks: &b&l" + target.chunks(),
+         "&7Chunk-Rang: &e#" + chunkRank + " &8von &f" + total)), null);
+
+      // Slot 14: Mitglieder-Vorschau
+      Snapshot current = this.feature.snapshot();
+      List<MemberData> sortedMembers = new ArrayList<>(current.membersOf(clanKey));
+      sortedMembers.sort(Comparator.<MemberData>comparingInt(m -> -current.weight(m))
+         .thenComparing(m -> m.name.toLowerCase(Locale.ROOT)));
+      List<String> memberLore = lines(
+         "&7Mitglieder: &e" + target.members() + " &8(&a" + target.onlineMembers() + " online&8)",
+         "&7Mitglieder-Rang: &e#" + memRank + " &8von &f" + total,
+         "&8&m────────────────────────");
+      int shown = Math.min(12, sortedMembers.size());
+      for (int i = 0; i < shown; i++) {
+         MemberData m = sortedMembers.get(i);
+         boolean online = Bukkit.getPlayer(m.uuid) != null;
+         String roleName = current.role(clanKey, m.roleKey).name;
+         memberLore.add((online ? "&a● " : "&8● ") + "&f" + m.name + " &8(" + roleName + ")");
+      }
+      if (sortedMembers.size() > shown) {
+         memberLore.add("&7... und &f" + (sortedMembers.size() - shown) + " &7weitere");
+      }
+      this.put(holder, 14, this.item("EMERALD", "&a&lMitglieder &8(" + target.members() + ")", memberLore), null);
+
+      // Slot 15: Untergruppen & Homes
+      List<String> extraLore = lines(
+         "&7Clan-Homes: &f" + target.homes()
+      );
+      if (this.feature.isSubgroupsEnabled() && this.feature.subgroups() != null) {
+         List<ClanSubgroupManager.SubgroupData> subs = this.feature.subgroups().listSubgroups(clanKey);
+         extraLore.add("&7Untergruppen: &3" + subs.size());
+         if (!subs.isEmpty()) {
+            extraLore.add("");
+            int maxSubs = Math.min(8, subs.size());
+            for (int i = 0; i < maxSubs; i++) {
+               ClanSubgroupManager.SubgroupData sd = subs.get(i);
+               extraLore.add("&8• &b" + sd.name + " &8(&f" + sd.members.size() + " Mitgl.&8)");
+            }
+         }
+      }
+      this.put(holder, 15, this.item("COMPASS", "&3&lStruktur & Gebiete", extraLore), null);
+
+      // Slot 16: Kontext-Aktion (Beitreten / Eigenes Menü / Beitrittsstatus)
+      MemberData viewerMe = this.me(player);
+      if (viewerMe != null && viewerMe.clanKey.equals(clanKey)) {
+         this.put(holder, 16, this.withGlint(this.item("BOOK", "&a&lDas ist dein Clan!", lines(
+               "&7Klicke, um direkt dein",
+               "&fClan-Hauptmenü &7zu öffnen."))),
+            (p, right) -> this.openMain(p));
+      } else if (viewerMe == null && target.joinMode() == JoinMode.OPEN) {
+         this.put(holder, 16, this.withGlint(this.item("LIME_DYE", "&a&lDiesem Clan beitreten!", lines(
+               "&7Dieser Clan ist &aoffen&7.",
+               "&aKlick: &fDirekt beitreten"))),
+            (p, right) -> {
+               p.closeInventory();
+               this.feature.joinClan(p, target.clanKey(), target.name(), true);
+            });
+      } else {
+         this.put(holder, 16, this.item("IRON_BARS", "&7Beitritt: &f" + this.feature.joinModeLabel(target.joinMode()), lines(
+            target.joinMode() == JoinMode.INVITE
+               ? "&7Nur per Einladung eines Mitglieds."
+               : (target.joinMode() == JoinMode.OPEN ? "&7Du bist bereits in einem Clan." : "&7Dieser Clan nimmt derzeit niemand auf."))), null);
+      }
+
+      this.put(holder, 31, this.item("ARROW", "&e« Zurück zur Top-Liste", lines("&7Zurück zu &f" + returnMode.label + " &8(Seite " + returnPage + ")")), (p, right) -> {
+         this.playUiSound(p, "minecraft:ui.button.click", 1.0F);
+         this.openTop(p, returnMode, returnPage);
+      });
+      this.show(player, holder);
+   }
+
+   private static String rankColor(int rank) {
+      if (rank == 1) return "&6&l";
+      if (rank == 2) return "&b&l";
+      if (rank == 3) return "&6";
+      if (rank <= 5) return "&e";
+      return "&7";
+   }
+
+   private String formatPrimaryMetric(RankedClan rc, TopSortMode mode) {
+      switch (mode) {
+         case BALANCE:
+            return "&a" + rc.balanceLabel();
+         case MEMBERS:
+            return "&e" + rc.members() + " Mitgl.";
+         case CHUNKS:
+            return "&b" + rc.chunks() + " Chunks";
+         case SCORE:
+         default:
+            return "&d" + ClanTopRanking.formatScore(rc.score()) + " Pkt.";
+      }
+   }
+
+   private String formatGapToNext(RankedClan own, RankedClan above, TopSortMode mode) {
+      switch (mode) {
+         case BALANCE: {
+            double diff = Math.max(0.0, above.balance() - own.balance());
+            return "&a+" + this.feature.formatMoney(diff);
+         }
+         case MEMBERS: {
+            int diff = Math.max(0, above.members() - own.members());
+            return "&e+" + diff + (diff == 1 ? " Mitglied" : " Mitglieder");
+         }
+         case CHUNKS: {
+            int diff = Math.max(0, above.chunks() - own.chunks());
+            return "&b+" + diff + (diff == 1 ? " Chunk" : " Chunks");
+         }
+         case SCORE:
+         default: {
+            long diff = Math.max(0L, above.score() - own.score());
+            return "&d+" + ClanTopRanking.formatScore(diff) + " Pkt.";
+         }
+      }
+   }
+
+   private static RankedClan findRanked(List<RankedClan> list, String clanKey) {
+      for (RankedClan rc : list) {
+         if (rc.clanKey().equals(clanKey)) {
+            return rc;
+         }
+      }
+      return null;
+   }
+
+   private static int rankOf(List<RankedClan> list, String clanKey) {
+      RankedClan rc = findRanked(list, clanKey);
+      return rc == null ? 0 : rc.rank();
    }
 
    // ------------------------------------------------------------------ Ereignisse
