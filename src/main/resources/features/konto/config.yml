@@ -1,21 +1,21 @@
 # ============================================================
-# GREENATTACK-SYSTEM - KONTO & CLAN-KONTO SYSTEM (v5.6.5)
-# Alle Bankkonten (inkl. Konto #1) sind extern vom normalen Economy-/TAB-Guthaben getrennt.
-# Konto #1 ist für jeden Spieler immer kostenlos freigeschaltet, umbenennbar & mit Spielern teilbar.
+# GREENATTACK-SYSTEM - KONTO & CLAN-KONTO SYSTEM (v5.6.10)
+# Alle Bankkonten (inkl. Standard Konto #1) sind separat vom normalen Bargeld (Economy & Tab).
+# Standard Konto #1 ist für jeden Spieler kostenlos freigeschaltet, umbenennbar & mit beliebig vielen Spielern teilbar.
 # Bis zu 3 weitere Konten lassen sich mit Geld oder Kristallen freischalten.
 # Jeder Clan erhält zusätzlich ein eigenes Clan-Konto (/clan konto & im /clan GUI).
 # ============================================================
 enabled: true
 
 accounts:
-  # Standard-Einstellungen für das kostenlose, externe Konto #1
+  # Standard-Einstellungen für das kostenlose Standard Konto #1
   default-slot-1:
     default-name: "Haupt-Konto"
     default-icon: "GOLD_INGOT"
-  # Maximalanzahl freischaltbarer Zusatzkonten (zusätzlich zum kostenlosen Konto #1; Standard: 3 -> insgesamt 4 Konten)
+  # Maximalanzahl freischaltbarer Zusatzkonten (zusätzlich zum Standard Konto #1; Standard: 3 -> insgesamt 4 Konten)
   max-extra-accounts: 3
-  # Maximale Anzahl hinzugefügter Mitglieder pro Konto (max. 14 im GUI)
-  max-members-per-account: 14
+  # Maximale Anzahl hinzugefügter Mitglieder pro Konto (0 = unbegrenzt)
+  max-members-per-account: 0
   # Maximales Guthaben pro Konto (0 = unbegrenzt)
   max-balance-per-account: 100000000000.0
   # Mindestbetrag für Ein-/Auszahlungen

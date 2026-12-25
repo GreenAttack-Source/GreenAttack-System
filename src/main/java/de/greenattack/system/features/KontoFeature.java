@@ -48,11 +48,11 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
 
 /**
- * Konto & Clan-Konto Bank-System (v5.6.4):
- * - Alle Konten (inkl. Konto #1) sind extern vom normalen Economy-/TAB-Guthaben getrennt.
- * - Konto #1 ist für jeden Spieler immer kostenlos freigeschaltet, umbenennbar & mit Spielern teilbar.
+ * Konto & Clan-Konto Bank-System:
+ * - Alle Konten (inkl. Konto #1) sind vom normalen Bargeld (Economy & Tab) getrennt.
+ * - Konto #1 ist für jeden Spieler immer kostenlos freigeschaltet, umbenennbar & mit beliebig vielen Spielern teilbar.
  * - Bis zu 3 weitere Konten (Konto #2-#4) können per Geld ODER Kristalle freigeschaltet werden.
- * - Vollständig zentriertes Premium-GUI (Einzahlen, Auszahlen, Umbuchen, Umbenennen, Icon, Mitglieder add/remove, Geteilte Konten, Verlauf).
+ * - Vollständig zentriertes Premium-GUI (Einzahlen, Auszahlen, Umbuchen, Umbenennen, alle Minecraft-Items als Icon, Mitglieder add/remove, Geteilte Konten, paginierter Verlauf).
  * - Direkte Clan-Konto Integration (/clan konto + Icon im /clan-GUI) mit Clan-Rollenrecht 'konto_withdraw'.
  */
 public final class KontoFeature extends FeatureModule implements Listener, CommandExecutor, TabCompleter {
@@ -60,14 +60,26 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    public static final String USE_PERMISSION = "system.konto.use";
    public static final String ADMIN_PERMISSION = "system.konto.admin";
    public static final int MAX_EXTRA_SLOTS_CAP = 3;
-   public static final int MAX_MEMBERS_CAP = 14;
 
-   private static final DateTimeFormatter HISTORY_TIME = DateTimeFormatter.ofPattern("dd.MM. HH:mm");
-   private static final List<Material> ICON_CHOICES = List.of(
-      Material.EMERALD, Material.DIAMOND, Material.GOLD_INGOT, Material.NETHERITE_INGOT,
-      Material.AMETHYST_SHARD, Material.NETHER_STAR, Material.CHEST,
-      Material.EXPERIENCE_BOTTLE, Material.TOTEM_OF_UNDYING
-   );
+   static final DateTimeFormatter HISTORY_TIME = DateTimeFormatter.ofPattern("dd.MM.yyyy | HH:mm");
+   private static volatile List<Material> cachedAllIcons;
+
+   static List<Material> allSelectableIcons() {
+      List<Material> existing = cachedAllIcons;
+      if (existing != null) {
+         return existing;
+      }
+      List<Material> list = new ArrayList<>();
+      for (Material mat : Material.values()) {
+         if (mat != null && mat.isItem() && !mat.isAir() && !mat.isLegacy()) {
+            list.add(mat);
+         }
+      }
+      list.sort(java.util.Comparator.comparing(Enum::name));
+      List<Material> immutable = List.copyOf(list);
+      cachedAllIcons = immutable;
+      return immutable;
+   }
 
    private final File dataFile = this.featureFile("data.yml");
    private final Map<UUID, PlayerBank> playerBanks = new ConcurrentHashMap<>();
@@ -104,7 +116,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    }
 
    public int getMaxMembersPerAccount() {
-      return Math.max(1, Math.min(MAX_MEMBERS_CAP, this.config.getInt("accounts.max-members-per-account", 14)));
+      return 0; // Unbegrenzt viele Mitglieder pro Konto
    }
 
    public static boolean isPrimarySlotFree(int slotNumber) {
@@ -507,13 +519,6 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             "%player%", targetName));
          return false;
       }
-      int maxMembers = this.getMaxMembersPerAccount();
-      if (acc.members.size() >= maxMembers) {
-         this.send(owner, this.formattedText("messages.member-limit-reached",
-            "&cDieses Konto hat bereits die maximale Anzahl von &e%limit% &cMitgliedern erreicht.",
-            "%limit%", Integer.toString(maxMembers)));
-         return false;
-      }
       acc.members.put(targetId, targetName);
       acc.addHistory(this.historyLine("&b+Mitglied: &f" + targetName), this.maxHistory());
       this.saveDataNow();
@@ -754,18 +759,18 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       // Top Center (Slot 4): Player Net Worth Summary
       this.put(holder, 4, this.playerHead(player, "&6&l" + player.getName() + "s Bank", List.of(
          "&8&m----------------------------",
-         "&7Bargeld (Economy/TAB): &e&l" + this.formatMoney(walletBal),
-         "&7Bank-Konten (extern): &a&l" + this.formatMoney(bankBal),
+         "&7Bargeld (Economy & Tab): &e&l" + this.formatMoney(walletBal),
+         "&7Bank-Konten: &a&l" + this.formatMoney(bankBal),
          "&7Gesamtvermögen: &6&l" + this.formatMoney(total),
          "&8&m----------------------------",
          "&7Freigeschaltet: &f" + (1 + unlocked) + "&7/&f" + (1 + maxExtra) + " Konten",
          "&7Deine Kristalle: &b&l" + kristalle + " ✦"
       )), null);
 
-      // Row 3 (Centered Slots: 19, 21, 23, 25): Konto #1 (always free & external!) + up to 3 Extra Accounts
+      // Row 3 (Centered Slots: 19, 21, 23, 25): Konto #1 (always free) + up to 3 Extra Accounts
       List<String> primaryLore = new ArrayList<>();
       primaryLore.add("&8&m------------------------");
-      primaryLore.add("&7Konto-Stand (extern):");
+      primaryLore.add("&7Konto-Stand:");
       primaryLore.add("&a&l" + this.formatMoney(primary.balance));
       primaryLore.add("&8&m------------------------");
       primaryLore.add("&7Mitglieder: &b" + primary.members.size() + " Spieler");
@@ -774,7 +779,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          primaryLore.add("&8• " + primary.history.get(primary.history.size() - 1));
       }
       primaryLore.add("");
-      primaryLore.add("&e★ Kostenloses Konto #1 &8(immer frei)");
+      primaryLore.add("&e★ Standard Konto #1");
       primaryLore.add("&a▸ Linksklick: &fVerwalten & Mitglieder");
       primaryLore.add("&e▸ Rechtsklick: &fUmbenennen");
       this.put(holder, 19, this.makeItem(primary.icon, "&a&l" + primary.name + " &8(#1)", primaryLore, true), (p, click) -> {
@@ -797,7 +802,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          if (sub != null) {
             List<String> lore = new ArrayList<>();
             lore.add("&8&m------------------------");
-            lore.add("&7Konto-Stand (extern):");
+            lore.add("&7Konto-Stand:");
             lore.add("&a&l" + this.formatMoney(sub.balance));
             lore.add("&8&m------------------------");
             lore.add("&7Mitglieder: &b" + sub.members.size() + " Spieler");
@@ -864,9 +869,9 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          (p, click) -> p.closeInventory());
 
       this.put(holder, 41, this.makeItem(Material.BOOK, "&e&lBank-Info", List.of(
-         "&7• Alle Konten (#1-#4) sind &aextern",
-         "&7  vom normalen Economy-/TAB-Guthaben.",
-         "&7• Konto #1 ist &eimmer kostenlos&7,",
+         "&7• Alle Konten (#1-#4) sind separat",
+         "&7  vom normalen Bargeld (Economy & Tab).",
+         "&7• Standard Konto #1 ist kostenlos,",
          "&7  umbenennbar & mit Spielern teilbar!",
          "&7• Nutze &f/clan konto &7für deinen Clan!"
       ), false), null);
@@ -948,12 +953,12 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       // Top Center (Slot 4): Account Info
       List<String> headerLore = new ArrayList<>();
       headerLore.add("&8&m------------------------");
-      headerLore.add("&7Konto-Stand (extern): &a&l" + this.formatMoney(acc.balance));
-      headerLore.add("&7Dein Bargeld: &e" + this.formatMoney(walletBal));
+      headerLore.add("&7Konto-Stand: &a&l" + this.formatMoney(acc.balance));
+      headerLore.add("&7Dein Bargeld (Economy & Tab): &e" + this.formatMoney(walletBal));
       if (!isOwner) {
          headerLore.add("&7Inhaber: &f" + ownerLabel);
       } else {
-         headerLore.add("&7Mitglieder: &b" + acc.members.size() + "&7/&f" + this.getMaxMembersPerAccount());
+         headerLore.add("&7Mitglieder: &b" + acc.members.size() + " Spieler");
       }
       headerLore.add("&8&m------------------------");
       this.put(holder, 4, this.makeItem(acc.icon, "&a&l" + acc.name + " &8(#" + slotNumber + ")", headerLore, true), null);
@@ -976,15 +981,15 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       if (isOwner) {
          // Centered Row 3 (Slots 20, 21, 22, 23, 24)
          this.put(holder, 20, this.makeItem(Material.LIME_DYE, "&a&lEinzahlen", List.of(
-            "&7Von deinem Bargeld auf dieses Konto",
-            "&7einzahlen (Schnellbeträge & Eigener Betrag).",
+            "&7Von deinem Bargeld (Economy & Tab) auf",
+            "&7dieses Konto einzahlen.",
             "",
             "&a▸ Klick zum Einzahlen"
          ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_DEPOSIT, ownerId, slotNumber, 0));
 
          this.put(holder, 21, this.makeItem(Material.RED_DYE, "&c&lAuszahlen", List.of(
             "&7Von diesem Konto zurück auf dein",
-            "&7Bargeld (Economy) auszahlen.",
+            "&7Bargeld (Economy & Tab) auszahlen.",
             "",
             "&c▸ Klick zum Auszahlen"
          ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_WITHDRAW, ownerId, slotNumber, 0));
@@ -1005,19 +1010,20 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          ), false), (p, click) -> this.startRenamePrompt(p, slotNumber));
 
          this.put(holder, 24, this.makeItem(Material.PAINTING, "&d&lIcon ändern", List.of(
-            "&7Wähle ein neues Symbol für dieses Konto.",
+            "&7Wähle ein beliebiges Minecraft-Item",
+            "&7als Symbol für dieses Konto.",
             "",
             "&d▸ Klick zur Auswahl"
-         ), false), (p, click) -> this.openIconPickerGui(p, slotNumber));
+         ), false), (p, click) -> this.openIconPickerGui(p, slotNumber, 0, ""));
 
          // Row 4 Centered (Slots 30, 32): Members Management & History GUI
          this.put(holder, 30, this.playerHead(viewer, "&b&lMitglieder verwalten &8(" + acc.members.size() + ")", List.of(
-            "&7Füge Spieler zu diesem Konto hinzu",
+            "&7Füge beliebig viele Spieler hinzu",
             "&7oder entferne sie direkt im GUI.",
             "&7Mitglieder können ein- & auszahlen.",
             "",
             "&b▸ Klick zum Verwalten"
-         )), (p, click) -> this.openMembersGui(p, slotNumber));
+         )), (p, click) -> this.openMembersGui(p, slotNumber, 0));
 
          this.put(holder, 32, this.makeItem(Material.BOOK, "&f&lKonto-Verlauf &8(" + acc.history.size() + ")", histBtnLore, false),
             (p, click) -> openHist.run());
@@ -1028,8 +1034,8 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       } else {
          // Shared-Member View (Centered Slots 20, 22, 24)
          this.put(holder, 20, this.makeItem(Material.LIME_DYE, "&a&lEinzahlen", List.of(
-            "&7Von deinem Bargeld auf dieses",
-            "&7geteilte Konto einzahlen.",
+            "&7Von deinem Bargeld (Economy & Tab) auf",
+            "&7dieses geteilte Konto einzahlen.",
             "",
             "&a▸ Klick zum Einzahlen"
          ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_DEPOSIT, ownerId, slotNumber, 0));
@@ -1038,20 +1044,24 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             (p, click) -> openHist.run());
 
          this.put(holder, 24, this.makeItem(Material.RED_DYE, "&c&lAuszahlen", List.of(
-            "&7Von diesem geteilten Konto auf",
-            "&7dein Bargeld auszahlen.",
+            "&7Von diesem geteilten Konto auf dein",
+            "&7Bargeld (Economy & Tab) auszahlen.",
             "",
             "&c▸ Klick zum Auszahlen"
          ), false), (p, click) -> this.openAmountPickerGui(p, AmountMode.SUB_WITHDRAW, ownerId, slotNumber, 0));
 
          this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zu Geteilte Konten", List.of(), false),
-            (p, click) -> this.openSharedAccountsGui(p));
+            (p, click) -> this.openSharedAccountsGui(p, 0));
       }
 
       viewer.openInventory(holder.inventory);
    }
 
    private void openMembersGui(Player owner, int slotNumber) {
+      this.openMembersGui(owner, slotNumber, 0);
+   }
+
+   private void openMembersGui(Player owner, int slotNumber, int requestedPage) {
       if (slotNumber == 1) {
          this.ensurePrimaryAccount(owner.getUniqueId());
       }
@@ -1062,26 +1072,29 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          return;
       }
 
-      MenuHolder holder = this.createFramedMenu(45, "&8&l👥 Mitglieder: &b" + acc.name);
-      int maxMembers = this.getMaxMembersPerAccount();
+      List<Map.Entry<UUID, String>> allMembers = new ArrayList<>(acc.members.entrySet());
+      int pageSize = HISTORY_GUI_SLOTS.length; // 28 pro Seite
+      int totalPages = Math.max(1, (allMembers.size() + pageSize - 1) / pageSize);
+      int page = Math.max(0, Math.min(requestedPage, totalPages - 1));
+
+      MenuHolder holder = this.createFramedMenu(54, "&8&l👥 Mitglieder: &b" + acc.name + " &8(" + (page + 1) + "/" + totalPages + ")");
       this.put(holder, 4, this.makeItem(acc.icon, "&b&lMitglieder von " + acc.name, List.of(
-         "&7Aktuelle Mitglieder: &f" + acc.members.size() + "&7/&f" + maxMembers,
+         "&7Aktuelle Mitglieder: &f" + allMembers.size() + " &8(unbegrenzt)",
+         "&7Seite: &f" + (page + 1) + " &7/ &f" + totalPages,
          "&7Klicke auf einen Spielerkopf, um",
          "&7ihn sofort aus dem Konto zu entfernen."
       ), true), null);
 
-      int[] memberSlots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25};
-      if (acc.members.isEmpty()) {
+      if (allMembers.isEmpty()) {
          this.put(holder, 22, this.makeItem(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "&7Noch keine Mitglieder", List.of(
             "&7Nutze unten &a+ Spieler hinzufügen",
             "&7oder &bOnline-Spieler auswählen&7."
          ), false), null);
       } else {
-         int idx = 0;
-         for (Map.Entry<UUID, String> entry : new ArrayList<>(acc.members.entrySet())) {
-            if (idx >= memberSlots.length) {
-               break;
-            }
+         int start = page * pageSize;
+         int end = Math.min(allMembers.size(), start + pageSize);
+         for (int i = start; i < end; i++) {
+            Map.Entry<UUID, String> entry = allMembers.get(i);
             UUID memberId = entry.getKey();
             String memberName = entry.getValue();
             Player onlineMember = Bukkit.getPlayer(memberId);
@@ -1093,35 +1106,52 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
                "",
                "&c▸ Klick zum Entfernen"
             ));
-            this.put(holder, memberSlots[idx++], head, (p, click) -> {
+            final int currentPage = page;
+            this.put(holder, HISTORY_GUI_SLOTS[i - start], head, (p, click) -> {
                this.removeAccountMember(p, slotNumber, memberId);
-               this.openMembersGui(p, slotNumber);
+               this.openMembersGui(p, slotNumber, currentPage);
             });
          }
       }
 
-      // Bottom Bar (39, 40, 41)
-      this.put(holder, 39, this.makeItem(Material.LIME_CONCRETE, "&a&l+ Spieler hinzufügen &8(Chat)", List.of(
+      // Bottom Navigation Bar (Row 6)
+      if (page > 0) {
+         int prevPage = page - 1;
+         this.put(holder, 45, this.makeItem(Material.ARROW, "&a« Vorherige Seite &8(" + (prevPage + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
+            this.openMembersGui(p, slotNumber, prevPage);
+         });
+      }
+
+      this.put(holder, 48, this.makeItem(Material.LIME_CONCRETE, "&a&l+ Spieler hinzufügen &8(Chat)", List.of(
          "&7Gib einen beliebigen Spielernamen",
          "&7im Chat ein (auch Offline-Spieler).",
          "",
          "&a▸ Klick zum Eingeben"
       ), false), (p, click) -> this.startAddMemberPrompt(p, slotNumber));
 
-      this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zum Konto", List.of(), false),
+      this.put(holder, 49, this.makeItem(Material.BARRIER, "&c« Zurück zum Konto", List.of(), false),
          (p, click) -> this.openSubAccountGui(p, p.getUniqueId(), slotNumber));
 
-      this.put(holder, 41, this.makeItem(Material.COMPASS, "&b&lOnline-Spieler auswählen", List.of(
+      this.put(holder, 50, this.makeItem(Material.COMPASS, "&b&lOnline-Spieler auswählen", List.of(
          "&7Wähle einen aktuell online befindlichen",
          "&7Spieler direkt mit 1 Klick im GUI aus.",
          "",
          "&b▸ Klick zum Auswählen"
-      ), false), (p, click) -> this.openOnlineMemberPickerGui(p, slotNumber));
+      ), false), (p, click) -> this.openOnlineMemberPickerGui(p, slotNumber, 0));
+
+      if (page < totalPages - 1) {
+         int nextPage = page + 1;
+         this.put(holder, 53, this.makeItem(Material.ARROW, "&eNächste Seite » &8(" + (nextPage + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.95f);
+            this.openMembersGui(p, slotNumber, nextPage);
+         });
+      }
 
       owner.openInventory(holder.inventory);
    }
 
-   private void openOnlineMemberPickerGui(Player owner, int slotNumber) {
+   private void openOnlineMemberPickerGui(Player owner, int slotNumber, int requestedPage) {
       PlayerBank bank = this.playerBanks.get(owner.getUniqueId());
       SubAccount acc = bank == null ? null : bank.subAccounts.get(slotNumber);
       if (acc == null) {
@@ -1129,56 +1159,86 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          return;
       }
 
-      MenuHolder holder = this.createFramedMenu(45, "&8&l➕ Online-Spieler hinzufügen");
-      int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
-      int idx = 0;
+      List<Player> candidates = new ArrayList<>();
       for (Player online : Bukkit.getOnlinePlayers()) {
-         if (online.getUniqueId().equals(owner.getUniqueId()) || acc.members.containsKey(online.getUniqueId())) {
-            continue;
+         if (!online.getUniqueId().equals(owner.getUniqueId()) && !acc.members.containsKey(online.getUniqueId())) {
+            candidates.add(online);
          }
-         if (idx >= slots.length) {
-            break;
-         }
-         this.put(holder, slots[idx++], this.playerHead(online, "&a&l" + online.getName(), List.of(
-            "&7Status: &aOnline",
-            "",
-            "&a▸ Klick zum Hinzufügen zu &f" + acc.name
-         )), (p, click) -> {
-            this.addAccountMember(p, slotNumber, online);
-            this.openMembersGui(p, slotNumber);
-         });
       }
-      if (idx == 0) {
+      int pageSize = HISTORY_GUI_SLOTS.length;
+      int totalPages = Math.max(1, (candidates.size() + pageSize - 1) / pageSize);
+      int page = Math.max(0, Math.min(requestedPage, totalPages - 1));
+
+      MenuHolder holder = this.createFramedMenu(54, "&8&l➕ Online-Spieler &8(" + (page + 1) + "/" + totalPages + ")");
+      if (candidates.isEmpty()) {
          this.put(holder, 22, this.makeItem(Material.BARRIER, "&7Keine weiteren Online-Spieler", List.of(
             "&7Alle anderen Online-Spieler sind bereits",
             "&7Mitglied oder es ist niemand sonst online.",
             "&7Nutze &a+ Spieler hinzufügen (Chat) &7für Offline-Spieler."
          ), false), null);
+      } else {
+         int start = page * pageSize;
+         int end = Math.min(candidates.size(), start + pageSize);
+         for (int i = start; i < end; i++) {
+            Player online = candidates.get(i);
+            this.put(holder, HISTORY_GUI_SLOTS[i - start], this.playerHead(online, "&a&l" + online.getName(), List.of(
+               "&7Status: &aOnline",
+               "",
+               "&a▸ Klick zum Hinzufügen zu &f" + acc.name
+            )), (p, click) -> {
+               this.addAccountMember(p, slotNumber, online);
+               this.openMembersGui(p, slotNumber, 0);
+            });
+         }
       }
 
-      this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zu Mitglieder", List.of(), false),
-         (p, click) -> this.openMembersGui(p, slotNumber));
+      if (page > 0) {
+         int prevPage = page - 1;
+         this.put(holder, 48, this.makeItem(Material.ARROW, "&a« Vorherige Seite &8(" + (prevPage + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
+            this.openOnlineMemberPickerGui(p, slotNumber, prevPage);
+         });
+      }
+      this.put(holder, 49, this.makeItem(Material.BARRIER, "&c« Zurück zu Mitglieder", List.of(), false),
+         (p, click) -> this.openMembersGui(p, slotNumber, 0));
+      if (page < totalPages - 1) {
+         int nextPage = page + 1;
+         this.put(holder, 50, this.makeItem(Material.ARROW, "&eNächste Seite » &8(" + (nextPage + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.95f);
+            this.openOnlineMemberPickerGui(p, slotNumber, nextPage);
+         });
+      }
       owner.openInventory(holder.inventory);
    }
 
    private void openSharedAccountsGui(Player viewer) {
+      this.openSharedAccountsGui(viewer, 0);
+   }
+
+   private void openSharedAccountsGui(Player viewer, int requestedPage) {
       List<SharedAccountRef> shared = this.getSharedAccountsFor(viewer.getUniqueId());
-      MenuHolder holder = this.createFramedMenu(45, "&8&l🤝 &b&lGETEILTE KONTEN");
+      int pageSize = HISTORY_GUI_SLOTS.length; // 28 pro Seite
+      int totalPages = Math.max(1, (shared.size() + pageSize - 1) / pageSize);
+      int page = Math.max(0, Math.min(requestedPage, totalPages - 1));
+
+      MenuHolder holder = this.createFramedMenu(54, "&8&l🤝 &b&lGETEILTE KONTEN &8(" + (page + 1) + "/" + totalPages + ")");
       this.put(holder, 4, this.makeItem(Material.CHEST_MINECART, "&b&lGeteilte Konten &8(" + shared.size() + ")", List.of(
          "&7Hier siehst du alle Konten anderer",
-         "&7Spieler, auf die du Zugriff hast."
+         "&7Spieler, auf die du Zugriff hast.",
+         "&7Seite: &f" + (page + 1) + " &7/ &f" + totalPages
       ), !shared.isEmpty()), null);
 
-      int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
       if (shared.isEmpty()) {
          this.put(holder, 22, this.makeItem(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "&7Keine geteilten Konten", List.of(
             "&7Sobald dich jemand zu seinem Konto",
             "&7hinzufügt, erscheint es direkt hier."
          ), false), null);
       } else {
-         for (int i = 0; i < shared.size() && i < slots.length; i++) {
+         int start = page * pageSize;
+         int end = Math.min(shared.size(), start + pageSize);
+         for (int i = start; i < end; i++) {
             SharedAccountRef ref = shared.get(i);
-            this.put(holder, slots[i], this.makeItem(ref.account.icon, "&b&l" + ref.account.name + " &8(#" + ref.account.slotNumber + ")", List.of(
+            this.put(holder, HISTORY_GUI_SLOTS[i - start], this.makeItem(ref.account.icon, "&b&l" + ref.account.name + " &8(#" + ref.account.slotNumber + ")", List.of(
                "&8&m------------------------",
                "&7Inhaber: &e" + ref.ownerName,
                "&7Konto-Stand: &a&l" + this.formatMoney(ref.account.balance),
@@ -1188,8 +1248,22 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          }
       }
 
-      this.put(holder, 40, this.makeItem(Material.ARROW, "&7« Zurück zur Bank", List.of(), false),
+      if (page > 0) {
+         int prevPage = page - 1;
+         this.put(holder, 48, this.makeItem(Material.ARROW, "&a« Vorherige Seite &8(" + (prevPage + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
+            this.openSharedAccountsGui(p, prevPage);
+         });
+      }
+      this.put(holder, 49, this.makeItem(Material.BARRIER, "&c« Zurück zur Bank", List.of(), false),
          (p, click) -> this.openMainBankGui(p));
+      if (page < totalPages - 1) {
+         int nextPage = page + 1;
+         this.put(holder, 50, this.makeItem(Material.ARROW, "&eNächste Seite » &8(" + (nextPage + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.95f);
+            this.openSharedAccountsGui(p, nextPage);
+         });
+      }
       viewer.openInventory(holder.inventory);
    }
 
@@ -1218,28 +1292,146 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       player.openInventory(holder.inventory);
    }
 
-   private void openIconPickerGui(Player player, int slotNumber) {
-      MenuHolder holder = this.createFramedMenu(27, "&8&l🎨 Konto-Icon wählen");
-      int[] slots = {9, 10, 11, 12, 13, 14, 15, 16, 17};
-      for (int i = 0; i < ICON_CHOICES.size() && i < slots.length; i++) {
-         Material mat = ICON_CHOICES.get(i);
-         this.put(holder, slots[i], this.makeItem(mat, "&a" + mat.name().replace('_', ' '), List.of("&7Klick zum Auswählen"), false), (p, click) -> {
-            synchronized (this) {
-               PlayerBank b = this.playerBanks.get(p.getUniqueId());
-               SubAccount a = b == null ? null : b.subAccounts.get(slotNumber);
-               if (a != null) {
-                  a.icon = mat;
-                  this.saveDataNow();
-                  p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.3f);
-                  this.sendPath(p, "messages.icon-changed", "&aKonto-Icon wurde aktualisiert.");
-               }
-            }
-            this.openSubAccountGui(p, slotNumber);
+   static List<Material> filterIconMaterials(List<Material> candidates, String searchFilter) {
+      if (candidates == null || candidates.isEmpty()) {
+         return List.of();
+      }
+      String filterLower = searchFilter == null ? "" : searchFilter.trim().toLowerCase(Locale.ROOT);
+      if (filterLower.isEmpty()) {
+         return candidates;
+      }
+      List<Material> matches = new ArrayList<>();
+      for (Material m : candidates) {
+         if (m == null) {
+            continue;
+         }
+         String key = m.name().toLowerCase(Locale.ROOT);
+         if (key.contains(filterLower) || key.replace('_', ' ').contains(filterLower)) {
+            matches.add(m);
+         }
+      }
+      return matches;
+   }
+
+   private void openIconPickerGui(Player player, int slotNumber, int requestedPage, String searchFilter) {
+      String filter = searchFilter == null ? "" : searchFilter.trim();
+      List<Material> matches = filterIconMaterials(allSelectableIcons(), filter);
+
+      int pageSize = 36; // Slots 9..44 (4 volle Reihen à 9 Items)
+      int totalPages = Math.max(1, (matches.size() + pageSize - 1) / pageSize);
+      int page = Math.max(0, Math.min(requestedPage, totalPages - 1));
+
+      MenuHolder holder = this.createFramedMenu(54, "&8&l🎨 Konto-Icon wählen &8(" + (page + 1) + "/" + totalPages + ")");
+      List<String> infoLore = new ArrayList<>();
+      infoLore.add("&7Verfügbare Items: &f" + matches.size());
+      infoLore.add("&7Seite: &f" + (page + 1) + " &7/ &f" + totalPages);
+      if (!filter.isEmpty()) {
+         infoLore.add("&7Aktiver Filter: &e" + filter);
+      }
+      infoLore.add("&8Blättere, suche per Chat oder nutze");
+      infoLore.add("&8direkt das Item in deiner Hand!");
+      this.put(holder, 4, this.makeItem(Material.PAINTING, "&d&lAlle Minecraft-Items", infoLore, false), null);
+
+      // Clear inner 4 rows (9..44) before placing items
+      ItemStack emptyPane = this.makeItem(Material.GRAY_STAINED_GLASS_PANE, " ", List.of(), false);
+      for (int s = 9; s < 45; s++) {
+         this.put(holder, s, emptyPane, null);
+      }
+
+      if (matches.isEmpty()) {
+         this.put(holder, 22, this.makeItem(Material.BARRIER, "&cKeine Items gefunden", List.of(
+            "&7Kein Item passt zu &e'" + filter + "'&7.",
+            "&7Klicke unten auf &eSuchen (Rechtsklick) &7zum Zurücksetzen."
+         ), false), null);
+      } else {
+         int start = page * pageSize;
+         int end = Math.min(matches.size(), start + pageSize);
+         for (int i = start; i < end; i++) {
+            Material mat = matches.get(i);
+            this.put(holder, 9 + (i - start), this.makeItem(mat, "&a" + mat.name().replace('_', ' '), List.of(
+               "&7Klick zum Auswählen als Konto-Icon"
+            ), false), (p, click) -> this.applyAccountIcon(p, slotNumber, mat));
+         }
+      }
+
+      // Bottom Navigation Bar (Row 6)
+      if (page >= 10) {
+         int jumpBack = page - 10;
+         this.put(holder, 45, this.makeItem(Material.SPECTRAL_ARROW, "&a«« -10 Seiten &8(" + (jumpBack + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+            this.openIconPickerGui(p, slotNumber, jumpBack, filter);
          });
       }
-      this.put(holder, 22, this.makeItem(Material.ARROW, "&7« Zurück", List.of(), false),
+      if (page > 0) {
+         int prevPage = page - 1;
+         this.put(holder, 46, this.makeItem(Material.ARROW, "&a« Vorherige Seite &8(" + (prevPage + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
+            this.openIconPickerGui(p, slotNumber, prevPage, filter);
+         });
+      }
+
+      this.put(holder, 48, this.makeItem(Material.OAK_SIGN, "&e&l🔍 Suchen" + (filter.isEmpty() ? "" : " &8(" + filter + ")"), List.of(
+         "&7Suche nach einem Item-Namen (englisch,",
+         "&7z. B. &fdiamond&7, &fsword&7, &fbanner&7).",
+         "",
+         "&e▸ Linksklick: &fSuchbegriff eingeben",
+         filter.isEmpty() ? "" : "&c▸ Rechtsklick: &fFilter zurücksetzen"
+      ), !filter.isEmpty()), (p, click) -> {
+         if (click.isRightClick() && !filter.isEmpty()) {
+            this.openIconPickerGui(p, slotNumber, 0, "");
+         } else {
+            p.closeInventory();
+            this.activePrompts.put(p.getUniqueId(), new ChatPrompt(PromptKind.ICON_SEARCH, null, p.getUniqueId(), slotNumber, 0, System.currentTimeMillis() + 45000L));
+            this.send(p, "&aSchreibe einen Suchbegriff für das Konto-Icon in den Chat &7(z. B. &fdiamond&7, &fbanner&7, &fall &7oder &cabbrechen&7).");
+         }
+      });
+
+      this.put(holder, 49, this.makeItem(Material.BARRIER, "&c« Zurück zum Konto", List.of(), false),
          (p, click) -> this.openSubAccountGui(p, slotNumber));
+
+      ItemStack inHand = player.getInventory().getItemInMainHand();
+      boolean validHand = inHand != null && !inHand.getType().isAir() && inHand.getType().isItem();
+      this.put(holder, 50, this.makeItem(validHand ? inHand.getType() : Material.HOPPER, "&b&l✋ Item in deiner Hand nutzen", List.of(
+         validHand ? "&7Aktuell in Hand: &f" + inHand.getType().name().replace('_', ' ') : "&7Halte ein beliebiges Item in der Hand,",
+         validHand ? "&a▸ Klick zum direkten Übernehmen!" : "&7um es sofort als Icon zu übernehmen."
+      ), validHand), validHand ? (p, click) -> this.applyAccountIcon(p, slotNumber, inHand.getType()) : null);
+
+      if (page < totalPages - 1) {
+         int nextPage = page + 1;
+         this.put(holder, 52, this.makeItem(Material.ARROW, "&eNächste Seite » &8(" + (nextPage + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.95f);
+            this.openIconPickerGui(p, slotNumber, nextPage, filter);
+         });
+      }
+      if (page + 10 < totalPages) {
+         int jumpFwd = page + 10;
+         this.put(holder, 53, this.makeItem(Material.SPECTRAL_ARROW, "&e+10 Seiten »» &8(" + (jumpFwd + 1) + "/" + totalPages + ")", List.of(), false), (p, click) -> {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.9f);
+            this.openIconPickerGui(p, slotNumber, jumpFwd, filter);
+         });
+      }
+
       player.openInventory(holder.inventory);
+   }
+
+   private void applyAccountIcon(Player player, int slotNumber, Material mat) {
+      if (mat == null || !mat.isItem() || mat.isAir()) {
+         return;
+      }
+      synchronized (this) {
+         if (slotNumber == 1) {
+            this.ensurePrimaryAccount(player.getUniqueId());
+         }
+         PlayerBank b = this.playerBanks.get(player.getUniqueId());
+         SubAccount a = b == null ? null : b.subAccounts.get(slotNumber);
+         if (a != null) {
+            a.icon = mat;
+            this.saveDataNow();
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.3f);
+            this.sendPath(player, "messages.icon-changed", "&aKonto-Icon wurde aktualisiert.");
+         }
+      }
+      this.openSubAccountGui(player, slotNumber);
    }
 
    /**
@@ -1487,12 +1679,20 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          if (raw.equalsIgnoreCase("abbrechen") || raw.equalsIgnoreCase("cancel")) {
             this.sendPath(player, "messages.prompt-cancelled", "&7Eingabe abgebrochen.");
             if (prompt.kind == PromptKind.ADD_MEMBER) {
-               this.openMembersGui(player, prompt.slotA);
+               this.openMembersGui(player, prompt.slotA, 0);
+            } else if (prompt.kind == PromptKind.ICON_SEARCH) {
+               this.openIconPickerGui(player, prompt.slotA, 0, "");
             } else if (prompt.mode == AmountMode.CLAN_DEPOSIT || prompt.mode == AmountMode.CLAN_WITHDRAW) {
                this.openClanKontoGui(player);
             } else {
                this.openSubAccountGui(player, prompt.ownerId, prompt.slotA);
             }
+            return;
+         }
+
+         if (prompt.kind == PromptKind.ICON_SEARCH) {
+            String query = (raw.equalsIgnoreCase("all") || raw.equalsIgnoreCase("alle") || raw.equalsIgnoreCase("reset")) ? "" : raw;
+            this.openIconPickerGui(player, prompt.slotA, 0, query);
             return;
          }
 
@@ -1661,7 +1861,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       this.ensurePrimaryAccount(player.getUniqueId());
       double bankTotal = this.getSubAccountsTotal(player.getUniqueId());
       this.send(player, "&6&lDeine Bank-Übersicht:");
-      this.send(player, "&7• Bargeld (Economy): &e&l" + this.formatMoney(walletBal));
+      this.send(player, "&7• Bargeld (Economy & Tab): &e&l" + this.formatMoney(walletBal));
       PlayerBank bank = this.playerBanks.get(player.getUniqueId());
       if (bank != null) {
          for (SubAccount acc : bank.subAccounts.values()) {
@@ -1807,10 +2007,10 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       String roleName = snap.role(me.clanKey, me.roleKey).name;
       boolean canWithdraw = ClanModel.OWNER.equals(me.roleKey) || snap.can(me, "konto_withdraw");
       String formattedTag = clanFeature.formatTag(clan);
-      String tagWithName = (formattedTag != null && !formattedTag.isBlank())
-         ? formattedTag + " &8(&e" + clan.name + "&8)"
+      String tagOnly = (formattedTag != null && !formattedTag.isBlank())
+         ? formattedTag
          : "&e" + clan.name;
-      return new ClanContext(clan.key.toLowerCase(Locale.ROOT), clan.name, tagWithName, roleName, canWithdraw);
+      return new ClanContext(clan.key.toLowerCase(Locale.ROOT), clan.name, tagOnly, roleName, canWithdraw);
    }
 
    // -------------------------------------------------------------------------
@@ -2225,7 +2425,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       }
    }
 
-   private enum PromptKind { AMOUNT, RENAME, ADD_MEMBER }
+   private enum PromptKind { AMOUNT, RENAME, ADD_MEMBER, ICON_SEARCH }
 
    private record ChatPrompt(PromptKind kind, AmountMode mode, UUID ownerId, int slotA, int slotB, long expiresAt) {
    }

@@ -128,7 +128,23 @@ class CookieClickerAndKontoTest {
       var memberAdd = KontoFeature.classifyHistoryEntry("&8[20.12. 19:30] &b+Mitglied: &fAlex", 10000.0);
       assertEquals(org.bukkit.Material.LIME_DYE, memberAdd.material());
 
-      var memberRem = KontoFeature.classifyHistoryEntry("&8[20.12. 19:30] &c-Mitglied: &fAlex", 10000.0);
+      var memberRem = KontoFeature.classifyHistoryEntry("&8[25.12.2026 | 11:58] &c-Mitglied: &fAlex", 10000.0);
       assertEquals(org.bukkit.Material.ORANGE_DYE, memberRem.material());
+
+      var newDateDeposit = KontoFeature.classifyHistoryEntry("&8[25.12.2026 | 11:58] &a+100,00 $ &7von &fAQUVEX_THUNDER", 10000.0);
+      assertEquals(org.bukkit.Material.EMERALD, newDateDeposit.material());
+
+      String formattedNow = java.time.LocalDateTime.of(2026, 12, 25, 11, 58).format(KontoFeature.HISTORY_TIME);
+      assertEquals("25.12.2026 | 11:58", formattedNow);
+
+      var sample = java.util.List.of(
+         org.bukkit.Material.DIAMOND,
+         org.bukkit.Material.NETHERITE_SWORD,
+         org.bukkit.Material.GOLD_INGOT,
+         org.bukkit.Material.EMERALD_BLOCK
+      );
+      assertEquals(4, KontoFeature.filterIconMaterials(sample, "").size());
+      assertEquals(java.util.List.of(org.bukkit.Material.NETHERITE_SWORD), KontoFeature.filterIconMaterials(sample, "sword"));
+      assertEquals(java.util.List.of(org.bukkit.Material.EMERALD_BLOCK), KontoFeature.filterIconMaterials(sample, "emerald block"));
    }
 }
