@@ -203,4 +203,62 @@ class CookieClickerAndKontoTest {
       assertTrue(KontoFeature.shouldApplyIncomingClanBank(cbOld, cbNew));
       assertFalse(KontoFeature.shouldApplyIncomingClanBank(cbNew, cbOld));
    }
+
+   @Test
+   void bankAdminTabCompletionSupportsBothPlayersAndClansWhenActive() {
+      var players = java.util.List.of("Tobia", "Cediber");
+      var clans = java.util.List.of("TeamWater", "GreenGang");
+      var unlocked = java.util.List.of("1", "2");
+      var locked = java.util.List.of("3", "4");
+      var members = java.util.List.of("Cediber");
+      var icons = java.util.List.of("DIAMOND", "DIAMOND_BLOCK", "GOLD_INGOT");
+
+      // Arg 1 with Clan enabled: contains both players & clans + admin actions
+      var arg1WithClan = KontoFeature.completeBankAdminArgs(new String[]{""}, players, clans, true, false, unlocked, locked, members, icons);
+      assertTrue(arg1WithClan.contains("Tobia"));
+      assertTrue(arg1WithClan.contains("TeamWater"));
+      assertTrue(arg1WithClan.contains("reload"));
+      assertTrue(arg1WithClan.contains("sync"));
+
+      // Arg 1 with Clan disabled: contains players, NO clans
+      var arg1NoClan = KontoFeature.completeBankAdminArgs(new String[]{""}, players, clans, false, false, unlocked, locked, members, icons);
+      assertTrue(arg1NoClan.contains("Tobia"));
+      assertFalse(arg1NoClan.contains("TeamWater"));
+
+      // Arg 2 after Player -> full player admin commands
+      var playerActs = KontoFeature.completeBankAdminArgs(new String[]{"Tobia", ""}, players, clans, true, false, unlocked, locked, members, icons);
+      assertTrue(playerActs.contains("info"));
+      assertTrue(playerActs.contains("gui"));
+      assertTrue(playerActs.contains("set"));
+      assertTrue(playerActs.contains("give"));
+      assertTrue(playerActs.contains("take"));
+      assertTrue(playerActs.contains("reset"));
+      assertTrue(playerActs.contains("unlock"));
+      assertTrue(playerActs.contains("lock"));
+      assertTrue(playerActs.contains("rename"));
+      assertTrue(playerActs.contains("icon"));
+      assertTrue(playerActs.contains("addmember"));
+      assertTrue(playerActs.contains("removemember"));
+      assertTrue(playerActs.contains("history"));
+      assertTrue(playerActs.contains("clearhistory"));
+
+      // Arg 2 after Clan -> full clan admin commands
+      var clanActs = KontoFeature.completeBankAdminArgs(new String[]{"TeamWater", ""}, players, clans, true, true, unlocked, locked, members, icons);
+      assertEquals(KontoFeature.BANKADMIN_CLAN_ACTIONS, clanActs);
+
+      // Arg 3 & 4 for Player & Clan
+      assertEquals(java.util.List.of("1", "2"),
+         KontoFeature.completeBankAdminArgs(new String[]{"Tobia", "set", ""}, players, clans, true, false, unlocked, locked, members, icons));
+      assertEquals(java.util.List.of("3", "4"),
+         KontoFeature.completeBankAdminArgs(new String[]{"Tobia", "unlock", ""}, players, clans, true, false, unlocked, locked, members, icons));
+      assertEquals(java.util.List.of("2"),
+         KontoFeature.completeBankAdminArgs(new String[]{"Tobia", "lock", ""}, players, clans, true, false, unlocked, locked, members, icons));
+      assertEquals(java.util.List.of("force"),
+         KontoFeature.completeBankAdminArgs(new String[]{"Tobia", "lock", "2", ""}, players, clans, true, false, unlocked, locked, members, icons));
+      assertEquals(java.util.List.of("Cediber"),
+         KontoFeature.completeBankAdminArgs(new String[]{"Tobia", "removemember", "1", ""}, players, clans, true, false, unlocked, locked, members, icons));
+      assertEquals(java.util.List.of("DIAMOND", "DIAMOND_BLOCK"),
+         KontoFeature.completeBankAdminArgs(new String[]{"Tobia", "icon", "1", "dia"}, players, clans, true, false, unlocked, locked, members, icons));
+      assertTrue(KontoFeature.completeBankAdminArgs(new String[]{"TeamWater", "give", ""}, players, clans, true, true, unlocked, locked, members, icons).contains("10k"));
+   }
 }

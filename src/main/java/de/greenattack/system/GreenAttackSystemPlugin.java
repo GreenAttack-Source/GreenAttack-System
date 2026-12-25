@@ -402,6 +402,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("cookies", this.cookieClickerFeature, this.cookieClickerFeature);
       this.registerFeatureCommand("cookietop", this.cookieClickerFeature, this.cookieClickerFeature);
       this.registerFeatureCommand("konto", this.kontoFeature, this.kontoFeature);
+      this.registerFeatureCommand("bankadmin", this.kontoFeature, this.kontoFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
@@ -1170,7 +1171,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.discordSyncFeature, List.of("link", "unlink", "galink"), List.of("system.discordsync.link", "system.discordsync.unlink", "system.discordsync.admin", "greenattacklink.admin")),
          new FeatureBinding(this.geldMetaFeature, List.of("geldmeta"), List.of("system.geldmeta.use", "system.geldmeta.admin")),
          new FeatureBinding(this.cookieClickerFeature, List.of("cookieclicker", "cookies", "cookietop"), List.of("system.cookieclicker.use", "system.cookieclicker.alerts", "system.cookieclicker.admin")),
-         new FeatureBinding(this.kontoFeature, List.of("konto"), List.of("system.konto.use", "system.konto.admin")),
+         new FeatureBinding(this.kontoFeature, List.of("konto", "bankadmin"), List.of("system.konto.use", "system.konto.admin")),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
       );

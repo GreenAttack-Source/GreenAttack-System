@@ -116,6 +116,7 @@
 - **Lokal oder MySQL/MariaDB**: Speichert standardmäßig lokal in `features/clans/clans.yml` oder bei aktivierter Datenbank serverübergreifend über das gesamte Netzwerk (inkl. **Clan-Konto** in `<prefix>clan_konto` mit automatischer Migration & Live-Sync).
 
 ### 6. Economy, 8-Kategorien-SMP-Markt, Verkaufsmenü, Auktionshaus & Orders, Kristalle & Ränge
+- **Konto-Bank-System & `/bankadmin`**: `/konto` (`/bank`, `/konten`) für persönliche Bankkonten (#1–#4) & Clan-Konto; **`/bankadmin`** (`/kontoadmin`, `system.konto.admin`) zur vollständigen Administration aller Spieler-Konten (`info`, `gui`, `set`, `give`, `take`, `reset`, `unlock`, `lock`, `rename`, `icon`, `members`, `addmember`, `removemember`, `history`, `clearhistory`) sowie bei aktivem Clan-System auch direkt aller Clan-Konten (`/bankadmin <ClanName> <info|set|give|take|reset|history|clearhistory>`) inkl. `reload`, `sync` und Tab-Complete.
 - **GreenAttack-Economy (`features/economy/`)**:
   - Unterstützt Kurzschreibweisen wie `1k`, `2.5m` und `3b` in `/pay` und `/eco`, Zahlungsprotokolle via `/payinfo` sowie vollständige **Vault**-Integration.
   - **Verlustfreie Speicherung**: Atomares Schreiben mit `fsync`, rollierendem Backup (`balances.yml.bak`), automatischer Wiederherstellung bei beschädigter/leerer Datei und Shutdown-Flush beim `/stop`. Guthaben werden niemals still zurückgesetzt (nur explizit über `/eco reset`).

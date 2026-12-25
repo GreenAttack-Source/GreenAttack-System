@@ -962,6 +962,11 @@ public final class HelpMenuGui implements Listener {
                 () -> this.isFeatureEnabled(this.plugin.getKontoFeature()),
                 perm(KontoFeature.USE_PERMISSION)));
 
+        list.add(new CommandEntry("bankadmin", "bankadmin", Category.ECONOMY, Material.NETHERITE_BLOCK,
+                "Verwaltet Spieler- & Clan-Konten als Admin.", "/bankadmin <Spieler|Clan> <Aktion>", List.of("kontoadmin"), false, true,
+                () -> this.isFeatureEnabled(this.plugin.getKontoFeature()),
+                perm(KontoFeature.ADMIN_PERMISSION)));
+
         list.add(new CommandEntry("cookies", "cookies", Category.UTILITY, Material.COOKIE,
                 "Zeigt deine gesammelten Cookies & deinen Rang.", "/cookies [Spieler]", List.of("cookie"), true, false,
                 () -> this.isFeatureEnabled(this.plugin.getCookieClickerFeature()),

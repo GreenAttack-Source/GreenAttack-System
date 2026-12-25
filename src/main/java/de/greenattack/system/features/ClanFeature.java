@@ -6056,6 +6056,34 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       });
    }
 
+   public record ClanBankTarget(String clanKey, String clanName, String formattedTag) {
+   }
+
+   public ClanBankTarget findClanBankTarget(String input) {
+      if (!this.isEnabled() || input == null || input.isBlank()) {
+         return null;
+      }
+      ClanData clan = this.findClanByName(this.snapshot, input.trim());
+      if (clan == null) {
+         return null;
+      }
+      return new ClanBankTarget(clan.key, clan.name, this.formatTag(clan));
+   }
+
+   public List<String> listAllClanNames() {
+      if (!this.isEnabled()) {
+         return List.of();
+      }
+      List<String> names = new ArrayList<>();
+      for (ClanData clan : this.snapshot.clans.values()) {
+         if (clan != null && clan.name != null && !clan.name.isBlank()) {
+            names.add(clan.name);
+         }
+      }
+      names.sort(String.CASE_INSENSITIVE_ORDER);
+      return names;
+   }
+
    private ClanData findClanByName(Snapshot current, String input) {
       if (input == null || input.isBlank()) {
          return null;

@@ -1820,14 +1820,31 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    }
 
    // -------------------------------------------------------------------------
-   // Commands (/konto, /bank, /konten)
+   // Commands (/konto, /bank, /konten, /bankadmin, /kontoadmin)
    // -------------------------------------------------------------------------
+
+   static final List<String> BANKADMIN_PLAYER_ACTIONS = List.of(
+      "info", "gui", "set", "give", "take", "reset", "unlock", "lock",
+      "rename", "icon", "members", "addmember", "removemember", "history", "clearhistory"
+   );
+
+   static final List<String> BANKADMIN_CLAN_ACTIONS = List.of(
+      "info", "set", "give", "take", "reset", "history", "clearhistory"
+   );
+
+   private static final java.util.Set<String> BANKADMIN_PLAYER_ONLY_ACTIONS = java.util.Set.of(
+      "gui", "open", "unlock", "lock", "rename", "icon", "members", "addmember", "removemember"
+   );
 
    @Override
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
       if (!this.isEnabled()) {
          this.sendPath(sender, "messages.disabled", "&cDas Konto-System ist derzeit deaktiviert.");
          return true;
+      }
+
+      if (command != null && command.getName().equalsIgnoreCase("bankadmin")) {
+         return this.handleBankAdminCommand(sender, args);
       }
 
       if (args.length >= 1 && args[0].equalsIgnoreCase("reload")) {
@@ -1975,12 +1992,703 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       }
    }
 
+   private boolean isClanBankAdminAvailable() {
+      ClanFeature cf = this.plugin.getClanFeature();
+      return cf != null && cf.isEnabled() && this.isClanKontoEnabled();
+   }
+
+   private boolean handleBankAdminCommand(CommandSender sender, String[] args) {
+      if (!PermissionUtil.hasSystemPermission(this.plugin, sender, ADMIN_PERMISSION)) {
+         this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+         return true;
+      }
+      if (args == null || args.length == 0 || args[0].equalsIgnoreCase("help")) {
+         this.sendBankAdminHelp(sender);
+         return true;
+      }
+      String first = args[0];
+      if (first.equalsIgnoreCase("reload")) {
+         this.reloadFeature();
+         this.sendPath(sender, "messages.reloaded", "&aKonto-Konfiguration wurde neu geladen.");
+         return true;
+      }
+      if (first.equalsIgnoreCase("sync")) {
+         this.bindExternalDatabases();
+         Bukkit.getScheduler().runTaskAsynchronously(this.plugin, this::pollRemoteDatabases);
+         this.send(sender, "&aDatenbank-Synchronisation für &e/konto &aund &e/clan konto &awurde angestoßen.");
+         return true;
+      }
+
+      boolean clanAvail = this.isClanBankAdminAvailable();
+      ClanFeature cf = this.plugin.getClanFeature();
+
+      // Explizite Präfixe clan:<Name> oder player:<Name>
+      if (first.regionMatches(true, 0, "clan:", 0, 5)) {
+         if (!clanAvail || cf == null) {
+            this.send(sender, "&cDas Clan-Konto-System ist derzeit nicht aktiv.");
+            return true;
+         }
+         String clanQuery = first.substring(5).trim();
+         ClanFeature.ClanBankTarget clanTarget = cf.findClanBankTarget(clanQuery);
+         if (clanTarget == null) {
+            this.send(sender, "&cClan &e" + clanQuery + " &cwurde nicht gefunden.");
+            return true;
+         }
+         return this.handleBankAdminClan(sender, clanTarget, args);
+      }
+
+      boolean forcePlayer = first.regionMatches(true, 0, "player:", 0, 7);
+      String query = forcePlayer ? first.substring(7).trim() : first.trim();
+
+      OfflinePlayer resolvedPlayer = this.resolveAdminOfflinePlayer(query);
+      ClanFeature.ClanBankTarget resolvedClan = (!forcePlayer && clanAvail && cf != null) ? cf.findClanBankTarget(query) : null;
+
+      if (resolvedPlayer != null && resolvedClan != null) {
+         // Bei Namensgleichheit entscheidet die gewählte Aktion (oder Online-Spieler > Clan)
+         String nextAct = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "";
+         if (BANKADMIN_PLAYER_ONLY_ACTIONS.contains(nextAct) || resolvedPlayer.isOnline()) {
+            return this.handleBankAdminPlayer(sender, resolvedPlayer, args);
+         }
+         return this.handleBankAdminClan(sender, resolvedClan, args);
+      }
+      if (resolvedClan != null) {
+         return this.handleBankAdminClan(sender, resolvedClan, args);
+      }
+      if (resolvedPlayer != null) {
+         return this.handleBankAdminPlayer(sender, resolvedPlayer, args);
+      }
+
+      this.send(sender, clanAvail
+         ? "&cKein Spieler oder Clan mit dem Namen &e" + query + " &cgefunden."
+         : "&cSpieler &e" + query + " &cwurde nicht gefunden (muss mindestens einmal auf dem Server gewesen sein).");
+      return true;
+   }
+
+   private void sendBankAdminHelp(CommandSender sender) {
+      boolean clanAvail = this.isClanBankAdminAvailable();
+      this.send(sender, "&6&lBankAdmin-Befehle &8(/bankadmin):");
+      sender.sendMessage(this.colorize(" &8▪ &f/bankadmin <Spieler> <info|gui>"));
+      sender.sendMessage(this.colorize(" &8▪ &f/bankadmin <Spieler> <set|give|take> <Slot 1-" + (1 + this.getMaxExtraAccounts()) + "> <Betrag>"));
+      sender.sendMessage(this.colorize(" &8▪ &f/bankadmin <Spieler> reset [Slot|all]"));
+      sender.sendMessage(this.colorize(" &8▪ &f/bankadmin <Spieler> <unlock|lock> <Slot 2-" + (1 + this.getMaxExtraAccounts()) + "> [force]"));
+      sender.sendMessage(this.colorize(" &8▪ &f/bankadmin <Spieler> <rename|icon> <Slot> <Wert>"));
+      sender.sendMessage(this.colorize(" &8▪ &f/bankadmin <Spieler> <members|addmember|removemember> <Slot> [Spieler]"));
+      sender.sendMessage(this.colorize(" &8▪ &f/bankadmin <Spieler> <history|clearhistory> <Slot>"));
+      if (clanAvail) {
+         sender.sendMessage(this.colorize(" &8▪ &e/bankadmin <ClanName> <info|set|give|take|reset|history|clearhistory> [Betrag]"));
+      }
+      sender.sendMessage(this.colorize(" &8▪ &f/bankadmin <reload|sync>"));
+   }
+
+   private OfflinePlayer resolveAdminOfflinePlayer(String rawName) {
+      if (rawName == null || rawName.isBlank()) {
+         return null;
+      }
+      Player exactOnline = Bukkit.getPlayerExact(rawName);
+      if (exactOnline != null) {
+         return exactOnline;
+      }
+      try {
+         UUID uid = UUID.fromString(rawName);
+         OfflinePlayer byId = Bukkit.getOfflinePlayer(uid);
+         if (byId.hasPlayedBefore() || byId.isOnline() || this.playerBanks.containsKey(uid)) {
+            return byId;
+         }
+      } catch (IllegalArgumentException ignored) {
+      }
+      OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(rawName);
+      if (cached != null && (cached.hasPlayedBefore() || cached.isOnline() || this.playerBanks.containsKey(cached.getUniqueId()))) {
+         return cached;
+      }
+      for (UUID uid : this.playerBanks.keySet()) {
+         OfflinePlayer op = Bukkit.getOfflinePlayer(uid);
+         if (op.getName() != null && op.getName().equalsIgnoreCase(rawName)) {
+            return op;
+         }
+      }
+      return null;
+   }
+
+   private boolean handleBankAdminClan(CommandSender sender, ClanFeature.ClanBankTarget clan, String[] args) {
+      this.refreshSingleClanBankFromDb(clan.clanKey());
+      String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "info";
+      String label = clan.formattedTag() + " &8(&e" + clan.clanName() + "&8)";
+
+      switch (action) {
+         case "info" -> {
+            ClanBank bank = this.clanBanks.get(clan.clanKey().toLowerCase(Locale.ROOT));
+            double bal = bank == null ? 0.0 : round2(Math.max(0.0, bank.balance));
+            int histCount = bank == null ? 0 : bank.history.size();
+            this.send(sender, "&6&lClan-Konto " + label + "&6:");
+            sender.sendMessage(this.colorize(" &8▪ &7Guthaben: &e&l" + this.formatMoney(bal)));
+            sender.sendMessage(this.colorize(" &8▪ &7Verlaufseinträge: &f" + histCount));
+            if (bank != null && !bank.history.isEmpty()) {
+               sender.sendMessage(this.colorize(" &8▪ &7Letzte Buchung: " + bank.history.get(bank.history.size() - 1)));
+            }
+            return true;
+         }
+         case "set", "give", "add", "take", "remove" -> {
+            if (args.length < 3) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + clan.clanName() + " " + action + " <Betrag>");
+               return true;
+            }
+            double amt;
+            try {
+               amt = CompactAmountParser.parse(args[2]).doubleValue();
+            } catch (Exception ex) {
+               this.sendPath(sender, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag an (z. B. 500, 10k, 1.5m).");
+               return true;
+            }
+            if (!Double.isFinite(amt) || amt < 0.0 || (!action.equals("set") && amt <= 0.0)) {
+               this.sendPath(sender, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag an.");
+               return true;
+            }
+            double updated;
+            if (action.equals("set")) {
+               updated = this.adminSetClanBalance(clan.clanKey(), amt, sender.getName());
+            } else if (action.equals("give") || action.equals("add")) {
+               updated = this.adminModifyClanBalance(clan.clanKey(), amt, sender.getName());
+            } else {
+               updated = this.adminModifyClanBalance(clan.clanKey(), -amt, sender.getName());
+            }
+            if (updated < 0.0) {
+               this.send(sender, "&cClan-Konto konnte nicht aktualisiert werden.");
+               return true;
+            }
+            this.send(sender, "&aClan-Konto von " + label + " &aaktualisiert. Neuer Stand: &e&l" + this.formatMoney(updated));
+            return true;
+         }
+         case "reset" -> {
+            double updated = this.adminSetClanBalance(clan.clanKey(), 0.0, sender.getName());
+            if (updated < 0.0) {
+               this.send(sender, "&cClan-Konto konnte nicht zurückgesetzt werden.");
+               return true;
+            }
+            this.send(sender, "&aClan-Konto von " + label + " &awurde auf &e" + this.formatMoney(0.0) + " &azurückgesetzt.");
+            return true;
+         }
+         case "history", "verlauf" -> {
+            if (sender instanceof Player adminPlayer) {
+               this.openAdminClanHistoryGui(adminPlayer, clan.clanKey(), clan.formattedTag());
+            } else {
+               ClanBank bank = this.clanBanks.get(clan.clanKey().toLowerCase(Locale.ROOT));
+               List<String> hist = bank == null ? List.of() : bank.history;
+               this.send(sender, "&6&lClan-Konto Verlauf " + label + " &8(" + hist.size() + " Einträge):");
+               int start = Math.max(0, hist.size() - 15);
+               for (int i = hist.size() - 1; i >= start; i--) {
+                  sender.sendMessage(this.colorize(" &8• " + hist.get(i)));
+               }
+            }
+            return true;
+         }
+         case "clearhistory" -> {
+            synchronized (this) {
+               ClanBank bank = this.clanBanks.computeIfAbsent(clan.clanKey().toLowerCase(Locale.ROOT), k -> new ClanBank());
+               int count = bank.history.size();
+               bank.history.clear();
+               this.markClanBankDirtyAndSync(clan.clanKey(), bank);
+               this.send(sender, "&aVerlauf von " + label + " &ageleert &8(" + count + " Einträge entfernt)&a.");
+            }
+            return true;
+         }
+         default -> {
+            this.send(sender, "&7Verwendung: &f/bankadmin " + clan.clanName() + " <info|set|give|take|reset|history|clearhistory> [Betrag]");
+            return true;
+         }
+      }
+   }
+
+   private boolean handleBankAdminPlayer(CommandSender sender, OfflinePlayer target, String[] args) {
+      UUID targetId = target.getUniqueId();
+      String targetName = target.getName() != null ? target.getName() : targetId.toString().substring(0, 8);
+      this.refreshSinglePlayerBankFromMpb(targetId);
+      int maxSlot = 1 + this.getMaxExtraAccounts();
+      String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "info";
+
+      switch (action) {
+         case "info" -> {
+            EconomyService eco = this.plugin.getEconomyService();
+            double wallet = eco == null ? 0.0 : round2(eco.balance(target));
+            synchronized (this) {
+               this.ensurePrimaryAccount(targetId);
+               PlayerBank bank = this.playerBanks.get(targetId);
+               double bankTotal = this.getSubAccountsTotal(targetId);
+               this.send(sender, "&6&lBank-Übersicht von &e" + targetName + "&6:");
+               sender.sendMessage(this.colorize(" &8▪ &7Bargeld (Economy & Tab): &e&l" + this.formatMoney(wallet)));
+               if (bank != null) {
+                  for (SubAccount acc : bank.subAccounts.values()) {
+                     String memberNote = acc.members.isEmpty() ? "" : " &8│ &7Mitglieder: &b" + String.join(", ", acc.members.values());
+                     sender.sendMessage(this.colorize(" &8▪ &f#" + acc.slotNumber + " " + acc.name
+                        + " &8[&7" + acc.icon.name() + "&8]: &a&l" + this.formatMoney(acc.balance) + memberNote));
+                  }
+               }
+               sender.sendMessage(this.colorize(" &8▪ &7Bank-Konten Gesamt: &a&l" + this.formatMoney(bankTotal)
+                  + " &8│ &7Gesamtvermögen: &6&l" + this.formatMoney(round2(wallet + bankTotal))));
+            }
+            return true;
+         }
+         case "gui", "open" -> {
+            if (!(sender instanceof Player adminPlayer)) {
+               this.sendPath(sender, "messages.player-only", "&cDieser Befehl kann nur von Spielern ausgeführt werden.");
+               return true;
+            }
+            this.openAdminPlayerBankGui(adminPlayer, targetId, targetName);
+            return true;
+         }
+         case "set", "give", "add", "take", "remove" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " " + action + " <Slot 1-" + maxSlot + "> <Betrag>");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 1, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            double amt;
+            try {
+               amt = CompactAmountParser.parse(args[3]).doubleValue();
+            } catch (Exception ex) {
+               this.sendPath(sender, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag an (z. B. 500, 10k, 1.5m).");
+               return true;
+            }
+            if (!Double.isFinite(amt) || amt < 0.0 || (!action.equals("set") && amt <= 0.0)) {
+               this.sendPath(sender, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag an.");
+               return true;
+            }
+            synchronized (this) {
+               if (slot == 1) {
+                  this.ensurePrimaryAccount(targetId);
+               }
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet. Nutze &f/bankadmin " + targetName + " unlock " + slot + "&c.");
+                  return true;
+               }
+               double prev = acc.balance;
+               double next;
+               if (action.equals("set")) {
+                  next = round2(Math.max(0.0, amt));
+                  double diff = round2(next - prev);
+                  String sign = diff >= 0.0 ? "&a+" + this.formatMoney(diff) : "&c-" + this.formatMoney(Math.abs(diff));
+                  acc.balance = next;
+                  acc.addHistory(this.historyLine(sign + " &7(Admin-Set: &f" + this.formatMoney(next) + " &7durch &e" + sender.getName() + "&7)"), this.maxHistory());
+               } else if (action.equals("give") || action.equals("add")) {
+                  next = round2(acc.balance + amt);
+                  acc.balance = next;
+                  acc.addHistory(this.historyLine("&a+" + this.formatMoney(amt) + " &7(Admin durch &e" + sender.getName() + "&7)"), this.maxHistory());
+               } else {
+                  next = round2(Math.max(0.0, acc.balance - amt));
+                  double actual = round2(prev - next);
+                  acc.balance = next;
+                  acc.addHistory(this.historyLine("&c-" + this.formatMoney(actual) + " &7(Admin durch &e" + sender.getName() + "&7)"), this.maxHistory());
+               }
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&aKonto &f#" + slot + " (" + acc.name + ") &avon &e" + targetName + " &aaktualisiert. Neuer Stand: &e&l" + this.formatMoney(next));
+            }
+            return true;
+         }
+         case "reset" -> {
+            String slotArg = args.length >= 3 ? args[2] : "all";
+            synchronized (this) {
+               this.ensurePrimaryAccount(targetId);
+               PlayerBank bank = this.playerBanks.get(targetId);
+               if (slotArg.equalsIgnoreCase("all")) {
+                  int count = 0;
+                  for (SubAccount acc : bank.subAccounts.values()) {
+                     double prev = acc.balance;
+                     acc.balance = 0.0;
+                     acc.addHistory(this.historyLine("&c-" + this.formatMoney(prev) + " &7(Admin-Reset durch &e" + sender.getName() + "&7)"), this.maxHistory());
+                     count++;
+                  }
+                  this.markPlayerBankDirtyAndSync(targetId, bank);
+                  this.send(sender, "&aAlle &e" + count + " &aBank-Konten von &e" + targetName + " &awurden auf &e" + this.formatMoney(0.0) + " &azurückgesetzt.");
+                  return true;
+               }
+               Integer slot = this.parseAdminSlot(sender, slotArg, 1, maxSlot);
+               if (slot == null) {
+                  return true;
+               }
+               SubAccount acc = bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               double prev = acc.balance;
+               acc.balance = 0.0;
+               acc.addHistory(this.historyLine("&c-" + this.formatMoney(prev) + " &7(Admin-Reset durch &e" + sender.getName() + "&7)"), this.maxHistory());
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&aKonto &f#" + slot + " (" + acc.name + ") &avon &e" + targetName + " &awurde auf &e" + this.formatMoney(0.0) + " &azurückgesetzt.");
+            }
+            return true;
+         }
+         case "unlock" -> {
+            if (args.length < 3) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " unlock <Slot 2-" + maxSlot + ">");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 2, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            synchronized (this) {
+               this.ensurePrimaryAccount(targetId);
+               PlayerBank bank = this.playerBanks.get(targetId);
+               if (bank.subAccounts.containsKey(slot)) {
+                  this.send(sender, "&e" + targetName + " &chat Konto #" + slot + " bereits freigeschaltet.");
+                  return true;
+               }
+               UnlockPrice price = this.getUnlockPrice(slot);
+               SubAccount created = new SubAccount(slot, price.defaultName(), price.defaultIcon(), 0.0);
+               created.addHistory(this.historyLine("&aFreigeschaltet durch Admin &e" + sender.getName()), this.maxHistory());
+               bank.subAccounts.put(slot, created);
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&aKonto &f#" + slot + " (" + created.name + ") &awurde für &e" + targetName + " &akostenlos freigeschaltet.");
+            }
+            return true;
+         }
+         case "lock" -> {
+            if (args.length < 3) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " lock <Slot 2-" + maxSlot + "> [force]");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 2, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            boolean force = args.length >= 4 && args[3].equalsIgnoreCase("force");
+            synchronized (this) {
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               if (acc.balance > 0.0 && !force) {
+                  this.send(sender, "&cAuf Konto #" + slot + " liegen noch &e" + this.formatMoney(acc.balance)
+                     + "&c! Nutze &f/bankadmin " + targetName + " lock " + slot + " force &czum endgültigen Sperren.");
+                  return true;
+               }
+               bank.subAccounts.remove(slot);
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&cKonto &f#" + slot + " (" + acc.name + ") &cvon &e" + targetName + " &cwurde gesperrt/entfernt.");
+            }
+            return true;
+         }
+         case "rename" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " rename <Slot 1-" + maxSlot + "> <NeuerName>");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 1, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            String rawNewName = String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length));
+            String clean = validateAccountName(rawNewName);
+            if (clean == null) {
+               this.send(sender, "&cDer Kontoname muss zwischen 1 und 24 Zeichen lang sein.");
+               return true;
+            }
+            synchronized (this) {
+               if (slot == 1) {
+                  this.ensurePrimaryAccount(targetId);
+               }
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               acc.name = clean;
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&aKonto #" + slot + " von &e" + targetName + " &awurde in &f" + clean + " &aumbenannt.");
+            }
+            return true;
+         }
+         case "icon" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " icon <Slot 1-" + maxSlot + "> <Material>");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 1, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            Material mat = safeMatchIconMaterial(args[3].toUpperCase(Locale.ROOT), null);
+            if (mat == null) {
+               this.send(sender, "&cUngültiges Item-Material: &e" + args[3]);
+               return true;
+            }
+            synchronized (this) {
+               if (slot == 1) {
+                  this.ensurePrimaryAccount(targetId);
+               }
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               acc.icon = mat;
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&aIcon von Konto #" + slot + " (&e" + targetName + "&a) auf &f" + mat.name() + " &agesetzt.");
+            }
+            return true;
+         }
+         case "members" -> {
+            if (args.length < 3) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " members <Slot 1-" + maxSlot + ">");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 1, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            synchronized (this) {
+               if (slot == 1) {
+                  this.ensurePrimaryAccount(targetId);
+               }
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               if (acc.members.isEmpty()) {
+                  this.send(sender, "&7Konto &f#" + slot + " (" + acc.name + ") &7von &e" + targetName + " &7hat keine hinzugefügten Mitglieder.");
+               } else {
+                  this.send(sender, "&bMitglieder von &f#" + slot + " (" + acc.name + ") &7(&e" + targetName + "&7, " + acc.members.size() + "): &f"
+                     + String.join(", ", acc.members.values()));
+               }
+            }
+            return true;
+         }
+         case "addmember" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " addmember <Slot 1-" + maxSlot + "> <Mitglied>");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 1, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            OfflinePlayer member = this.resolveAdminOfflinePlayer(args[3]);
+            if (member == null || member.getUniqueId() == null) {
+               this.send(sender, "&cSpieler &e" + args[3] + " &cwurde nicht gefunden.");
+               return true;
+            }
+            if (member.getUniqueId().equals(targetId)) {
+               this.send(sender, "&cDer Kontoinhaber kann nicht zusätzlich als Mitglied hinzugefügt werden.");
+               return true;
+            }
+            String mName = member.getName() != null ? member.getName() : member.getUniqueId().toString().substring(0, 8);
+            synchronized (this) {
+               if (slot == 1) {
+                  this.ensurePrimaryAccount(targetId);
+               }
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               if (acc.members.containsKey(member.getUniqueId())) {
+                  this.send(sender, "&e" + mName + " &chat bereits Zugriff auf Konto #" + slot + " von &e" + targetName + "&c.");
+                  return true;
+               }
+               acc.members.put(member.getUniqueId(), mName);
+               acc.addHistory(this.historyLine("&b+Mitglied: &f" + mName + " &7(Admin: &e" + sender.getName() + "&7)"), this.maxHistory());
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&aSpieler &e" + mName + " &awurde zu Konto #" + slot + " (&f" + acc.name + "&a) von &e" + targetName + " &ahinzugefügt.");
+            }
+            return true;
+         }
+         case "removemember" -> {
+            if (args.length < 4) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " removemember <Slot 1-" + maxSlot + "> <Mitglied>");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 1, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            synchronized (this) {
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               UUID foundId = null;
+               String foundName = null;
+               for (Map.Entry<UUID, String> e : acc.members.entrySet()) {
+                  if (e.getValue().equalsIgnoreCase(args[3]) || e.getKey().toString().equalsIgnoreCase(args[3])) {
+                     foundId = e.getKey();
+                     foundName = e.getValue();
+                     break;
+                  }
+               }
+               if (foundId == null) {
+                  this.send(sender, "&cSpieler &e" + args[3] + " &cist kein Mitglied von Konto #" + slot + " (&e" + targetName + "&c).");
+                  return true;
+               }
+               acc.members.remove(foundId);
+               acc.addHistory(this.historyLine("&c-Mitglied: &f" + foundName + " &7(Admin: &e" + sender.getName() + "&7)"), this.maxHistory());
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&cSpieler &e" + foundName + " &cwurde aus Konto #" + slot + " (&f" + acc.name + "&c) von &e" + targetName + " &centfernt.");
+            }
+            return true;
+         }
+         case "history", "verlauf" -> {
+            int slot = 1;
+            if (args.length >= 3) {
+               Integer parsed = this.parseAdminSlot(sender, args[2], 1, maxSlot);
+               if (parsed == null) {
+                  return true;
+               }
+               slot = parsed;
+            }
+            synchronized (this) {
+               if (slot == 1) {
+                  this.ensurePrimaryAccount(targetId);
+               }
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               if (sender instanceof Player adminPlayer) {
+                  this.openHistoryGui(adminPlayer, targetName + " #" + slot + " (" + acc.name + ")", acc.history, 0,
+                     () -> this.openAdminPlayerBankGui(adminPlayer, targetId, targetName));
+               } else {
+                  this.send(sender, "&6&lVerlauf von &e" + targetName + " &f#" + slot + " (" + acc.name + ") &8(" + acc.history.size() + "):");
+                  int start = Math.max(0, acc.history.size() - 15);
+                  for (int i = acc.history.size() - 1; i >= start; i--) {
+                     sender.sendMessage(this.colorize(" &8• " + acc.history.get(i)));
+                  }
+               }
+            }
+            return true;
+         }
+         case "clearhistory" -> {
+            if (args.length < 3) {
+               this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " clearhistory <Slot 1-" + maxSlot + ">");
+               return true;
+            }
+            Integer slot = this.parseAdminSlot(sender, args[2], 1, maxSlot);
+            if (slot == null) {
+               return true;
+            }
+            synchronized (this) {
+               if (slot == 1) {
+                  this.ensurePrimaryAccount(targetId);
+               }
+               PlayerBank bank = this.playerBanks.get(targetId);
+               SubAccount acc = bank == null ? null : bank.subAccounts.get(slot);
+               if (acc == null) {
+                  this.send(sender, "&c" + targetName + " hat Konto #" + slot + " nicht freigeschaltet.");
+                  return true;
+               }
+               int count = acc.history.size();
+               acc.history.clear();
+               this.markPlayerBankDirtyAndSync(targetId, bank);
+               this.send(sender, "&aVerlauf von Konto #" + slot + " (&e" + targetName + "&a) geleert &8(" + count + " Einträge entfernt)&a.");
+            }
+            return true;
+         }
+         default -> {
+            this.send(sender, "&7Verwendung: &f/bankadmin " + targetName + " <info|gui|set|give|take|reset|unlock|lock|rename|icon|members|addmember|removemember|history|clearhistory>");
+            return true;
+         }
+      }
+   }
+
+   private Integer parseAdminSlot(CommandSender sender, String raw, int minSlot, int maxSlot) {
+      try {
+         int slot = Integer.parseInt(raw);
+         if (slot < minSlot || slot > maxSlot) {
+            this.send(sender, "&cUngültige Konto-Nummer. Erlaubt: &e" + minSlot + " &cbis &e" + maxSlot + "&c.");
+            return null;
+         }
+         return slot;
+      } catch (NumberFormatException ex) {
+         this.send(sender, "&cUngültige Konto-Nummer. Erlaubt: &e" + minSlot + " &cbis &e" + maxSlot + "&c.");
+         return null;
+      }
+   }
+
+   private void openAdminPlayerBankGui(Player admin, UUID targetId, String targetName) {
+      this.refreshSinglePlayerBankFromMpb(targetId);
+      OfflinePlayer offlineTarget = Bukkit.getOfflinePlayer(targetId);
+      EconomyService eco = this.plugin.getEconomyService();
+      double walletBal = eco == null ? 0.0 : round2(eco.balance(offlineTarget));
+      SubAccount primary = this.ensurePrimaryAccount(targetId);
+      double bankTotal = this.getSubAccountsTotal(targetId);
+      int maxExtra = this.getMaxExtraAccounts();
+
+      MenuHolder holder = this.createFramedMenu(45, "&8&l🛡 &6&lBANK-ADMIN: &e" + targetName);
+      this.put(holder, 4, this.offlinePlayerHead(targetId, "&6&l" + targetName + " &8(Admin-Ansicht)", List.of(
+         "&8&m----------------------------",
+         "&7Bargeld (Economy & Tab): &e&l" + this.formatMoney(walletBal),
+         "&7Bank-Konten Gesamt: &a&l" + this.formatMoney(bankTotal),
+         "&7Gesamtvermögen: &6&l" + this.formatMoney(round2(walletBal + bankTotal)),
+         "&8&m----------------------------",
+         "&7Klicke auf ein Konto für den Verlauf."
+      )), null);
+
+      int[] guiSlots = {19, 21, 23, 25};
+      PlayerBank bank = this.playerBanks.get(targetId);
+      for (int i = 0; i < guiSlots.length; i++) {
+         int accNum = i + 1;
+         if (accNum > 1 + maxExtra) {
+            continue;
+         }
+         SubAccount sub = accNum == 1 ? primary : (bank == null ? null : bank.subAccounts.get(accNum));
+         if (sub != null) {
+            List<String> lore = new ArrayList<>();
+            lore.add("&8&m------------------------");
+            lore.add("&7Guthaben: &a&l" + this.formatMoney(sub.balance));
+            lore.add("&7Mitglieder: &b" + sub.members.size()
+               + (sub.members.isEmpty() ? "" : " &8(" + String.join(", ", sub.members.values()) + ")"));
+            lore.add("&7Verlaufseinträge: &f" + sub.history.size());
+            if (!sub.history.isEmpty()) {
+               lore.add("&7Letzte Buchung:");
+               lore.add("&8• " + sub.history.get(sub.history.size() - 1));
+            }
+            lore.add("&8&m------------------------");
+            lore.add("&a▸ Klick: &fVerlauf öffnen");
+            int finalAccNum = accNum;
+            this.put(holder, guiSlots[i], this.makeItem(sub.icon, "&a&l" + sub.name + " &8(#" + accNum + ")", lore, accNum == 1), (p, click) -> {
+               p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
+               this.openHistoryGui(p, targetName + " #" + finalAccNum + " (" + sub.name + ")", sub.history, 0,
+                  () -> this.openAdminPlayerBankGui(p, targetId, targetName));
+            });
+         } else {
+            this.put(holder, guiSlots[i], this.makeItem(Material.GRAY_DYE, "&7Konto #" + accNum + " &8(Gesperrt)", List.of(
+               "&7Noch nicht freigeschaltet.",
+               "&7Freischalten: &f/bankadmin " + targetName + " unlock " + accNum
+            ), false), null);
+         }
+      }
+
+      this.put(holder, 40, this.makeItem(Material.BARRIER, "&c&lSchließen", List.of(), false), (p, click) -> p.closeInventory());
+      admin.openInventory(holder.inventory);
+   }
+
    @Override
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
       if (!this.isEnabled()) {
          return List.of();
       }
       boolean isAdmin = PermissionUtil.hasSystemPermission(this.plugin, sender, ADMIN_PERMISSION);
+      if (command != null && command.getName().equalsIgnoreCase("bankadmin")) {
+         if (!isAdmin) {
+            return List.of();
+         }
+         return this.completeBankAdminLive(args);
+      }
       List<String> unlockedSlots = new ArrayList<>();
       if (sender instanceof Player player) {
          this.ensurePrimaryAccount(player.getUniqueId());
@@ -1997,6 +2705,182 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          }
       }
       return completeKontoArgs(args, isAdmin, unlockedSlots);
+   }
+
+   private List<String> completeBankAdminLive(String[] args) {
+      boolean clanAvail = this.isClanBankAdminAvailable();
+      ClanFeature cf = this.plugin.getClanFeature();
+
+      java.util.LinkedHashSet<String> playerNames = new java.util.LinkedHashSet<>();
+      for (Player online : Bukkit.getOnlinePlayers()) {
+         playerNames.add(online.getName());
+      }
+      for (UUID uid : this.playerBanks.keySet()) {
+         OfflinePlayer op = Bukkit.getOfflinePlayer(uid);
+         if (op.getName() != null && !op.getName().isBlank()) {
+            playerNames.add(op.getName());
+         }
+      }
+      int offlineAdded = 0;
+      for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+         if (op != null && op.getName() != null && !op.getName().isBlank()) {
+            playerNames.add(op.getName());
+            if (++offlineAdded >= 200) {
+               break;
+            }
+         }
+      }
+      List<String> clanNames = (clanAvail && cf != null) ? cf.listAllClanNames() : List.of();
+
+      boolean targetIsClan = false;
+      List<String> unlockedSlots = new ArrayList<>();
+      List<String> lockedExtraSlots = new ArrayList<>();
+      List<String> slotMemberNames = new ArrayList<>();
+      int maxSlot = 1 + this.getMaxExtraAccounts();
+
+      if (args != null && args.length >= 2) {
+         String first = args[0];
+         if (first.regionMatches(true, 0, "clan:", 0, 5)) {
+            targetIsClan = clanAvail;
+         } else if (!first.regionMatches(true, 0, "player:", 0, 7)) {
+            OfflinePlayer pMatch = this.resolveAdminOfflinePlayer(first);
+            ClanFeature.ClanBankTarget cMatch = (clanAvail && cf != null) ? cf.findClanBankTarget(first) : null;
+            targetIsClan = cMatch != null && (pMatch == null || !pMatch.isOnline());
+            if (!targetIsClan && pMatch != null) {
+               this.ensurePrimaryAccount(pMatch.getUniqueId());
+               PlayerBank pb = this.playerBanks.get(pMatch.getUniqueId());
+               for (int s = 1; s <= maxSlot; s++) {
+                  if (pb != null && pb.subAccounts.containsKey(s)) {
+                     unlockedSlots.add(Integer.toString(s));
+                  } else if (s >= 2) {
+                     lockedExtraSlots.add(Integer.toString(s));
+                  }
+               }
+               if (args.length >= 4 && pb != null) {
+                  try {
+                     int slotNum = Integer.parseInt(args[2]);
+                     SubAccount sa = pb.subAccounts.get(slotNum);
+                     if (sa != null) {
+                        slotMemberNames.addAll(sa.members.values());
+                     }
+                  } catch (NumberFormatException ignored) {
+                  }
+               }
+            }
+         }
+      }
+
+      if (unlockedSlots.isEmpty()) {
+         unlockedSlots.add("1");
+      }
+      if (lockedExtraSlots.isEmpty()) {
+         for (int s = 2; s <= maxSlot; s++) {
+            lockedExtraSlots.add(Integer.toString(s));
+         }
+      }
+
+      List<String> iconNames = (args != null && args.length == 4 && args[1].equalsIgnoreCase("icon"))
+         ? allSelectableIcons().stream().map(Enum::name).toList()
+         : List.of();
+
+      return completeBankAdminArgs(
+         args,
+         new ArrayList<>(playerNames),
+         clanNames,
+         clanAvail,
+         targetIsClan,
+         unlockedSlots,
+         lockedExtraSlots,
+         slotMemberNames,
+         iconNames
+      );
+   }
+
+   /** Reine, testbare Tab-Complete-Logik für /bankadmin (/kontoadmin). */
+   static List<String> completeBankAdminArgs(
+      String[] args,
+      List<String> playerNames,
+      List<String> clanNames,
+      boolean clanEnabled,
+      boolean targetIsClan,
+      List<String> unlockedSlots,
+      List<String> lockedExtraSlots,
+      List<String> slotMemberNames,
+      List<String> iconMaterialNames
+   ) {
+      if (args == null || args.length == 0) {
+         return List.of("help", "reload", "sync");
+      }
+      if (args.length == 1) {
+         java.util.LinkedHashSet<String> opts = new java.util.LinkedHashSet<>();
+         if (playerNames != null) {
+            opts.addAll(playerNames);
+         }
+         if (clanEnabled && clanNames != null) {
+            opts.addAll(clanNames);
+         }
+         opts.add("reload");
+         opts.add("sync");
+         opts.add("help");
+         return filterPrefixKonto(new ArrayList<>(opts), args[0]);
+      }
+      String first = args[0].toLowerCase(Locale.ROOT);
+      if (first.equals("reload") || first.equals("sync") || first.equals("help")) {
+         return List.of();
+      }
+      if (args.length == 2) {
+         return filterPrefixKonto(targetIsClan ? BANKADMIN_CLAN_ACTIONS : BANKADMIN_PLAYER_ACTIONS, args[1]);
+      }
+      String act = args[1].toLowerCase(Locale.ROOT);
+      if (targetIsClan) {
+         if (args.length == 3 && (act.equals("set") || act.equals("give") || act.equals("add") || act.equals("take") || act.equals("remove"))) {
+            return filterPrefixKonto(List.of("100", "1000", "10000", "1k", "10k", "100k", "1m"), args[2]);
+         }
+         return List.of();
+      }
+      // Player target completions
+      if (args.length == 3) {
+         return switch (act) {
+            case "set", "give", "add", "take", "remove", "rename", "icon", "members", "addmember", "removemember", "history", "verlauf", "clearhistory" ->
+               filterPrefixKonto(unlockedSlots == null || unlockedSlots.isEmpty() ? List.of("1") : unlockedSlots, args[2]);
+            case "reset" -> {
+               List<String> opts = new ArrayList<>();
+               opts.add("all");
+               if (unlockedSlots != null) {
+                  opts.addAll(unlockedSlots);
+               }
+               yield filterPrefixKonto(opts, args[2]);
+            }
+            case "unlock" -> filterPrefixKonto(lockedExtraSlots == null ? List.of("2", "3", "4") : lockedExtraSlots, args[2]);
+            case "lock" -> {
+               List<String> extraUnlocked = new ArrayList<>();
+               if (unlockedSlots != null) {
+                  for (String s : unlockedSlots) {
+                     if (!s.equals("1")) {
+                        extraUnlocked.add(s);
+                     }
+                  }
+               }
+               yield filterPrefixKonto(extraUnlocked, args[2]);
+            }
+            default -> List.of();
+         };
+      }
+      if (args.length == 4) {
+         return switch (act) {
+            case "set", "give", "add", "take", "remove" ->
+               filterPrefixKonto(List.of("100", "1000", "10000", "1k", "10k", "100k", "1m"), args[3]);
+            case "lock" -> filterPrefixKonto(List.of("force"), args[3]);
+            case "addmember" -> filterPrefixKonto(playerNames == null ? List.of() : playerNames, args[3]);
+            case "removemember" -> filterPrefixKonto(slotMemberNames == null ? List.of() : slotMemberNames, args[3]);
+            case "icon" -> {
+               List<String> matches = filterPrefixKonto(iconMaterialNames == null ? List.of() : iconMaterialNames, args[3]);
+               yield matches.size() > 50 ? matches.subList(0, 50) : matches;
+            }
+            default -> List.of();
+         };
+      }
+      return List.of();
    }
 
    /** Reine, testbare Tab-Complete-Logik für /konto (/bank, /konten). */

@@ -252,6 +252,10 @@ commands:
     description: Öffnet dein Bank- und Konten-GUI (Hauptkonto + bis zu 3 weitere Konten & Clan-Konto).
     aliases: [bank, konten]
     usage: /konto [clan|info|einzahlen|auszahlen|reload]
+  bankadmin:
+    description: Verwaltet alle Spieler-Konten und (wenn aktiv) Clan-Konten als Admin.
+    aliases: [kontoadmin]
+    usage: /bankadmin <Spieler|Clan|reload|sync|help> [Aktion] ...
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
@@ -330,7 +334,7 @@ permissions:
     description: Allows opening and using the personal Bank / Konto GUI (/konto, /bank).
     default: true
   system.konto.admin:
-    description: Allows reloading and administering the Konto system (/konto reload).
+    description: Allows administering player and clan bank accounts (/bankadmin, /konto reload).
     default: op
     children:
       system.konto.use: true
