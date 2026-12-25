@@ -270,27 +270,26 @@ final class ClanTopRanking {
    }
 
    /**
-    * Edle, mehrfarbige RGB-Gradient-Anzeige für NPC-Podeste & Hologramme:
-    * z. B. "♛ #1 [WATER] TeamWater • ✦ 5 Upgrades"
+    * Saubere RGB-Gradient-Anzeige für NPC-Podeste & Hologramme ohne unlesbare Symbole im Titel:
+    * z. B. "1. [WATER] - ✦ 5 Upgrades" bzw. "5. Freier Platz - ✦ 0 Upgrades"
     */
    static String formatTopUpgradeShowcase(RankedClan entry, int rank1Based) {
-      String rankPrefix = formatRankPrefix(rank1Based);
-      if (entry == null) {
-         return rankPrefix + " §8• §7Freier Platz §8• " + hexGradient("✦ 0 Upgrades", false, "#94a3b8", "#64748b");
-      }
-      String tagPart = (entry.formattedTag() != null && !entry.formattedTag().isBlank()) ? entry.formattedTag() + " " : "";
-      String namePart = formatClanNameForRank(entry.name(), rank1Based);
-      String badge = formatUpgradeBadge(entry.upgradeLevel());
-      return rankPrefix + " " + tagPart + namePart + " §8• " + badge;
+      String titlePart = formatTopRankTitle(entry, rank1Based);
+      String badge = formatUpgradeBadge(entry == null ? 0 : entry.upgradeLevel());
+      return titlePart + " §8- " + badge;
    }
 
+   /**
+    * Reiner Rang-Titel ohne Symbole, ohne "#" und ohne Clan-Namen (nur Rang + Clan-Tag):
+    * z. B. "1. [WATER]" bzw. "5. Freier Platz"
+    */
    static String formatTopRankTitle(RankedClan entry, int rank1Based) {
       String rankPrefix = formatRankPrefix(rank1Based);
       if (entry == null) {
          return rankPrefix + " §7Freier Platz";
       }
-      String tagPart = (entry.formattedTag() != null && !entry.formattedTag().isBlank()) ? entry.formattedTag() + " " : "";
-      return rankPrefix + " " + tagPart + formatClanNameForRank(entry.name(), rank1Based);
+      String tagPart = (entry.formattedTag() != null && !entry.formattedTag().isBlank()) ? entry.formattedTag() : "§f[" + entry.tagPlain() + "]";
+      return rankPrefix + " " + tagPart;
    }
 
    static String formatUpgradeBadge(int level) {
@@ -309,33 +308,20 @@ final class ClanTopRanking {
    }
 
    private static String formatRankPrefix(int rank) {
+      String label = rank + ".";
       if (rank == 1) {
-         return hexGradient("♛ #1", true, "#ffe259", "#ffa751");
+         return hexGradient(label, true, "#ffe259", "#ffa751");
       }
       if (rank == 2) {
-         return hexGradient("★ #2", true, "#e0f7ff", "#7ad7ff");
+         return hexGradient(label, true, "#e0f7ff", "#7ad7ff");
       }
       if (rank == 3) {
-         return hexGradient("★ #3", true, "#ffbe76", "#e67e22");
+         return hexGradient(label, true, "#ffbe76", "#e67e22");
       }
       if (rank <= 5) {
-         return hexGradient("✦ #" + rank, true, "#a8ff78", "#46f2da");
+         return hexGradient(label, true, "#a8ff78", "#46f2da");
       }
-      return "§7#" + rank;
-   }
-
-   private static String formatClanNameForRank(String name, int rank) {
-      String safe = (name == null || name.isBlank()) ? "---" : name;
-      if (rank == 1) {
-         return hexGradient(safe, true, "#fff3b0", "#ffd166");
-      }
-      if (rank == 2) {
-         return hexGradient(safe, true, "#ffffff", "#bae6fd");
-      }
-      if (rank == 3) {
-         return hexGradient(safe, true, "#ffe8cc", "#ffbe76");
-      }
-      return "§f§l" + safe;
+      return "§7" + label;
    }
 
    static String hexGradient(String text, boolean bold, String... hexStops) {
