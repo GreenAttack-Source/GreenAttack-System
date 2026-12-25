@@ -286,4 +286,35 @@ class ClanSubgroupTest {
       assertFalse(MobTeleportUtil.isBoxClear(-2, 2, 64, 68, -2, 2, (x, y, z) -> x != 1));
       assertTrue(MobTeleportUtil.isBoxClear(-1, 0, 64, 65, -1, 0, (x, y, z) -> x != 1));
    }
+
+   @Test
+   void crossServerMobTransferTargetFilterAndSerializedMobValidationWork() {
+      assertTrue(MobTeleportUtil.isCrossServerMobTargetAllowed(true, java.util.List.of(), "survival"));
+      assertTrue(MobTeleportUtil.isCrossServerMobTargetAllowed(true, java.util.List.of("lobby"), "survival"));
+      assertFalse(MobTeleportUtil.isCrossServerMobTargetAllowed(true, java.util.List.of("Lobby"), "lobby"));
+      assertFalse(MobTeleportUtil.isCrossServerMobTargetAllowed(false, java.util.List.of(), "survival"));
+      assertFalse(MobTeleportUtil.isCrossServerMobTargetAllowed(true, java.util.List.of(), "  "));
+
+      assertTrue(MobTeleportUtil.isAquaticEntityTypeName("OAK_BOAT"));
+      assertTrue(MobTeleportUtil.isAquaticEntityTypeName("DOLPHIN"));
+      assertFalse(MobTeleportUtil.isAquaticEntityTypeName("HORSE"));
+
+      var veh = new MobTeleportUtil.SerializedMob(MobTeleportUtil.KIND_VEHICLE, "HAPPY_GHAST", 4.0, 4.0, "{id:\"minecraft:happy_ghast\"}", "survival");
+      assertTrue(veh.isValid());
+      assertTrue(veh.isVehicle());
+      assertFalse(veh.isLeashed());
+
+      var both = new MobTeleportUtil.SerializedMob(MobTeleportUtil.KIND_VEHICLE_LEASHED, "HORSE", 1.4, 1.6, "{id:\"minecraft:horse\"}", "survival");
+      assertTrue(both.isValid());
+      assertTrue(both.isVehicle());
+      assertTrue(both.isLeashed());
+
+      var leashed = new MobTeleportUtil.SerializedMob(MobTeleportUtil.KIND_LEASHED, "WOLF", 0.6, 0.85, "{id:\"minecraft:wolf\"}", "lobby");
+      assertTrue(leashed.isValid());
+      assertFalse(leashed.isVehicle());
+      assertTrue(leashed.isLeashed());
+
+      var invalid = new MobTeleportUtil.SerializedMob(MobTeleportUtil.KIND_LEASHED, "WOLF", 0.0, 0.85, "", "lobby");
+      assertFalse(invalid.isValid());
+   }
 }

@@ -30,6 +30,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -52,6 +53,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    private final Set<UUID> proxyPendingReceivers = ConcurrentHashMap.newKeySet();
    private final Map<UUID, Long> notifiedRequestCreatedAt = new ConcurrentHashMap<>();
    private final Map<String, Long> dispatchedTransferTokens = new ConcurrentHashMap<>();
+   private final Set<UUID> deliveringCrossServerMobs = ConcurrentHashMap.newKeySet();
    private final Map<String, TeleportFeature.NetworkPlayer> cachedDbPlayersByName = new ConcurrentHashMap<>();
    private final Map<UUID, TeleportFeature.NetworkPlayer> cachedDbPlayersById = new ConcurrentHashMap<>();
    private volatile boolean databaseRequested;
@@ -74,6 +76,12 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       plugin.getServer().getMessenger().registerIncomingPluginChannel(plugin, "greenattack:home_connect", this);
       this.proxyPlayerListTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> this.requestProxyPlayerList(), 20L, 100L);
       this.initializeDatabase();
+   }
+
+   public enum CrossServerMobStageResult {
+      NO_MOBS,
+      STAGED,
+      BLOCKED_OR_FAILED
    }
 
    public record CachedNetworkTarget(UUID uuid, String name, String serverId) {
@@ -112,6 +120,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       changed |= this.addDefault("permissions.teleport-here", "system.tp.here");
       changed |= this.addDefault("lookup.history-size", 100);
       changed |= this.addDefault("lookup.display-entries", 10);
+      changed |= this.addDefault("mob-teleport.cross-server-enabled", true);
+      changed |= this.addDefault("mob-teleport.blocked-servers", List.of());
+      changed |= this.addDefault("mob-teleport.transfer-expire-seconds", 120);
       changed |= this.addDefault("database.enabled", false);
       changed |= this.addDefault("database.jdbc-url", "");
       changed |= this.addDefault("database.host", "");
@@ -271,13 +282,229 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             "CREATE TABLE IF NOT EXISTS greenattack_teleport_history (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, event_time BIGINT NOT NULL, player_name VARCHAR(32) NOT NULL, by_name VARCHAR(32) NOT NULL, target_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, INDEX idx_ga_tp_history_time (event_time)) ENGINE=InnoDB"
          );
          statement.executeUpdate(
-            "CREATE TABLE IF NOT EXISTS greenattack_tp_transfers (token CHAR(36) NOT NULL PRIMARY KEY, mover_uuid CHAR(36) NOT NULL, destination_uuid CHAR(36) NOT NULL, destination_server VARCHAR(64) NOT NULL DEFAULT '', actor_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, expires_at BIGINT NOT NULL) ENGINE=InnoDB"
+            "CREATE TABLE IF NOT EXISTS greenattack_tp_transfers (token CHAR(36) NOT NULL PRIMARY KEY, mover_uuid CHAR(36) NOT NULL, destination_uuid CHAR(36) NOT NULL, destination_server VARCHAR(64) NOT NULL DEFAULT '', actor_name VARCHAR(32) NOT NULL, teleport_type VARCHAR(32) NOT NULL, include_mobs BOOLEAN NOT NULL DEFAULT FALSE, expires_at BIGINT NOT NULL) ENGINE=InnoDB"
          );
          try {
             statement.executeUpdate("ALTER TABLE greenattack_tp_transfers ADD COLUMN destination_server VARCHAR(64) NOT NULL DEFAULT ''");
          } catch (SQLException ignored) {
          }
+         try {
+            statement.executeUpdate("ALTER TABLE greenattack_tp_transfers ADD COLUMN include_mobs BOOLEAN NOT NULL DEFAULT FALSE");
+         } catch (SQLException ignored) {
+         }
+         statement.executeUpdate(
+            "CREATE TABLE IF NOT EXISTS greenattack_mob_transfers (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, player_uuid CHAR(36) NOT NULL, target_server VARCHAR(64) NOT NULL, source_server VARCHAR(64) NOT NULL, mob_kind VARCHAR(32) NOT NULL, entity_type VARCHAR(64) NOT NULL, entity_width DOUBLE NOT NULL, entity_height DOUBLE NOT NULL, snapshot_nbt MEDIUMTEXT NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, INDEX idx_ga_mob_transfer_player (player_uuid,target_server,expires_at)) ENGINE=InnoDB"
+         );
       }
+   }
+
+   /**
+    * Serialisiert Reittier & angeleinte Mobs eines Spielers in einer atomaren DB-Transaktion
+    * und entfernt sie erst NACH erfolgreichem Commit (dupe-sicher, ohne NMS).
+    * Kann von /tp, /tpa, /home und /clan home genutzt werden.
+    */
+   public CrossServerMobStageResult stageCrossServerMobs(Player player, String targetServer) {
+      if (player == null || !player.isOnline()) {
+         return CrossServerMobStageResult.NO_MOBS;
+      }
+      MobTeleportUtil.CapturedMobs captured = MobTeleportUtil.capturePlayerMobs(player);
+      if (captured.isEmpty()) {
+         return CrossServerMobStageResult.NO_MOBS;
+      }
+
+      boolean crossEnabled = this.config.getBoolean("mob-teleport.cross-server-enabled", true);
+      List<String> blockedServers = this.config.getStringList("mob-teleport.blocked-servers");
+      if (!MobTeleportUtil.isCrossServerMobTargetAllowed(crossEnabled, blockedServers, targetServer)) {
+         this.send(player, "&eHinweis: Serverübergreifender Mob-Teleport nach &6" + (targetServer == null ? "?" : targetServer) + " &eist deaktiviert — deine Mobs bleiben sicher zurück.");
+         return CrossServerMobStageResult.BLOCKED_OR_FAILED;
+      }
+      if (!this.mysqlEnabled) {
+         this.send(player, "&eHinweis: Die Teleport-Datenbank ist nicht verbunden — deine Mobs bleiben sicher auf diesem Server.");
+         return CrossServerMobStageResult.BLOCKED_OR_FAILED;
+      }
+
+      String sourceServer = this.serverId == null ? "" : this.serverId;
+      MobTeleportUtil.PreparedCrossServerMobs prepared = MobTeleportUtil.prepareForCrossServerTransfer(player, captured, sourceServer);
+      if (prepared.isEmpty()) {
+         MobTeleportUtil.restorePreparedMobsOnFailure(player, prepared);
+         this.send(player, "&cDeine Mobs konnten für den Serverwechsel nicht gespeichert werden und blieben sicher zurück.");
+         return CrossServerMobStageResult.BLOCKED_OR_FAILED;
+      }
+
+      long expireMillis = Math.max(30L, Math.min(600L, this.config.getLong("mob-teleport.transfer-expire-seconds", 120L))) * 1000L;
+      try (Connection connection = this.openDatabaseConnection()) {
+         connection.setAutoCommit(false);
+         try {
+            try (PreparedStatement cleanup = connection.prepareStatement(
+               "DELETE FROM greenattack_mob_transfers WHERE expires_at < (UNIX_TIMESTAMP() * 1000)"
+            )) {
+               cleanup.executeUpdate();
+            }
+            try (PreparedStatement insert = connection.prepareStatement(
+               "INSERT INTO greenattack_mob_transfers (player_uuid,target_server,source_server,mob_kind,entity_type,entity_width,entity_height,snapshot_nbt,created_at,expires_at) "
+                  + "VALUES (?,?,?,?,?,?,?,?,UNIX_TIMESTAMP()*1000,(UNIX_TIMESTAMP()*1000) + ?)"
+            )) {
+               for (MobTeleportUtil.SerializedMob mob : prepared.serializedMobs()) {
+                  insert.setString(1, player.getUniqueId().toString());
+                  insert.setString(2, targetServer.trim());
+                  insert.setString(3, sourceServer);
+                  insert.setString(4, mob.kind());
+                  insert.setString(5, mob.entityType());
+                  insert.setDouble(6, mob.width());
+                  insert.setDouble(7, mob.height());
+                  insert.setString(8, mob.snapshotNbt());
+                  insert.setLong(9, expireMillis);
+                  insert.addBatch();
+               }
+               insert.executeBatch();
+            }
+            connection.commit();
+         } catch (SQLException | RuntimeException exception) {
+            try {
+               connection.rollback();
+            } catch (SQLException ignored) {
+            }
+            MobTeleportUtil.restorePreparedMobsOnFailure(player, prepared);
+            this.plugin.getLogger().warning("Cross-Server-Mobs konnten nicht in die Datenbank geschrieben werden: " + exception.getMessage());
+            this.send(player, "&cFehler beim Speichern deiner Mobs in der Datenbank — sie blieben sicher zurück.");
+            return CrossServerMobStageResult.BLOCKED_OR_FAILED;
+         }
+      } catch (SQLException exception) {
+         MobTeleportUtil.restorePreparedMobsOnFailure(player, prepared);
+         this.plugin.getLogger().warning("Datenbankverbindung für Cross-Server-Mobs fehlgeschlagen: " + exception.getMessage());
+         this.send(player, "&cDie Teleport-Datenbank ist gerade nicht erreichbar — deine Mobs blieben sicher zurück.");
+         return CrossServerMobStageResult.BLOCKED_OR_FAILED;
+      }
+
+      // Erst NACH erfolgreichem DB-Commit auf dem Quell-Server entfernen (Anti-Dupe!)
+      MobTeleportUtil.removePreparedMobsAfterCommit(prepared);
+      this.send(player, "&a+ &e" + prepared.serializedMobs().size() + " &aMob(s) werden über die Datenbank nach &e" + targetServer.trim() + " &amitgenommen...");
+      return CrossServerMobStageResult.STAGED;
+   }
+
+   /**
+    * Holt soeben gestagte Mobs sofort aus der DB zurück und spawnt sie wieder beim Spieler,
+    * falls der Proxy-Serverwechsel unmittelbar fehlgeschlagen ist.
+    */
+   public void cancelStagedCrossServerMobs(Player player, String targetServer) {
+      if (player == null || !player.isOnline() || !this.mysqlEnabled || targetServer == null || targetServer.isBlank()) {
+         return;
+      }
+      UUID playerId = player.getUniqueId();
+      String localSource = this.serverId == null ? "" : this.serverId;
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+         List<MobTeleportUtil.SerializedMob> reclaimed = this.claimMobTransfersFromDb(playerId, targetServer.trim(), localSource);
+         if (reclaimed.isEmpty()) {
+            return;
+         }
+         Bukkit.getScheduler().runTask(this.plugin, () -> {
+            Player online = Bukkit.getPlayer(playerId);
+            if (online != null && online.isOnline()) {
+               MobTeleportUtil.spawnCrossServerMobs(this.plugin, online, online.getLocation(), reclaimed, msg -> this.send(online, msg));
+            }
+         });
+      });
+   }
+
+   /**
+    * Ruft wartende Cross-Server-Mobs für diesen Server atomar (SELECT ... FOR UPDATE + DELETE + COMMIT)
+    * aus der DB ab und spawnt sie am Zielort des Spielers.
+    */
+   public void deliverCrossServerMobsAsync(Player player, Location arrivalLocation) {
+      if (player == null || !this.isEnabled() || !this.mysqlEnabled || this.serverId == null || this.serverId.isBlank()) {
+         return;
+      }
+      UUID playerId = player.getUniqueId();
+      if (!this.deliveringCrossServerMobs.add(playerId)) {
+         return;
+      }
+      Location fixedArrival = arrivalLocation == null ? null : arrivalLocation.clone();
+      String localTargetServer = this.serverId;
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+         try {
+            List<MobTeleportUtil.SerializedMob> claimed = this.claimMobTransfersFromDb(playerId, localTargetServer, null);
+            if (claimed.isEmpty()) {
+               return;
+            }
+            Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+               Player online = Bukkit.getPlayer(playerId);
+               if (online == null || !online.isOnline()) {
+                  return;
+               }
+               Location spawnCenter = (fixedArrival != null && fixedArrival.getWorld() != null && fixedArrival.getWorld().equals(online.getWorld()))
+                  ? fixedArrival
+                  : online.getLocation();
+               MobTeleportUtil.spawnCrossServerMobs(this.plugin, online, spawnCenter, claimed, msg -> this.send(online, msg));
+            }, 2L);
+         } finally {
+            this.deliveringCrossServerMobs.remove(playerId);
+         }
+      });
+   }
+
+   private List<MobTeleportUtil.SerializedMob> claimMobTransfersFromDb(UUID playerId, String targetServer, String requiredSourceServer) {
+      if (!this.mysqlEnabled || targetServer == null || targetServer.isBlank()) {
+         return List.of();
+      }
+      List<MobTeleportUtil.SerializedMob> result = new ArrayList<>();
+      List<Long> claimedIds = new ArrayList<>();
+      try (Connection connection = this.openDatabaseConnection()) {
+         connection.setAutoCommit(false);
+         try {
+            String sql = requiredSourceServer == null
+               ? "SELECT id,source_server,mob_kind,entity_type,entity_width,entity_height,snapshot_nbt FROM greenattack_mob_transfers "
+                  + "WHERE player_uuid=? AND LOWER(target_server)=LOWER(?) AND expires_at >= (UNIX_TIMESTAMP()*1000) ORDER BY id ASC FOR UPDATE"
+               : "SELECT id,source_server,mob_kind,entity_type,entity_width,entity_height,snapshot_nbt FROM greenattack_mob_transfers "
+                  + "WHERE player_uuid=? AND LOWER(target_server)=LOWER(?) AND LOWER(source_server)=LOWER(?) AND expires_at >= (UNIX_TIMESTAMP()*1000) ORDER BY id ASC FOR UPDATE";
+            try (PreparedStatement select = connection.prepareStatement(sql)) {
+               select.setString(1, playerId.toString());
+               select.setString(2, targetServer);
+               if (requiredSourceServer != null) {
+                  select.setString(3, requiredSourceServer);
+               }
+               try (ResultSet rs = select.executeQuery()) {
+                  while (rs.next()) {
+                     claimedIds.add(rs.getLong("id"));
+                     result.add(new MobTeleportUtil.SerializedMob(
+                        rs.getString("mob_kind"),
+                        rs.getString("entity_type"),
+                        rs.getDouble("entity_width"),
+                        rs.getDouble("entity_height"),
+                        rs.getString("snapshot_nbt"),
+                        rs.getString("source_server")
+                     ));
+                  }
+               }
+            }
+            if (!claimedIds.isEmpty()) {
+               StringBuilder placeholders = new StringBuilder();
+               for (int i = 0; i < claimedIds.size(); i++) {
+                  if (i > 0) {
+                     placeholders.append(',');
+                  }
+                  placeholders.append('?');
+               }
+               try (PreparedStatement del = connection.prepareStatement("DELETE FROM greenattack_mob_transfers WHERE id IN (" + placeholders + ")")) {
+                  for (int i = 0; i < claimedIds.size(); i++) {
+                     del.setLong(i + 1, claimedIds.get(i));
+                  }
+                  del.executeUpdate();
+               }
+            }
+            connection.commit();
+         } catch (SQLException | RuntimeException exception) {
+            try {
+               connection.rollback();
+            } catch (SQLException ignored) {
+            }
+            this.plugin.getLogger().warning("Cross-Server-Mobs konnten nicht aus der Datenbank geladen werden: " + exception.getMessage());
+            return List.of();
+         }
+      } catch (SQLException exception) {
+         this.plugin.getLogger().warning("Datenbankverbindung beim Laden von Cross-Server-Mobs fehlgeschlagen: " + exception.getMessage());
+         return List.of();
+      }
+      return result;
    }
 
    private void ensureDatabaseAvailable() {
@@ -558,14 +785,11 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
             return true;
          } else {
-            if (includeMobs) {
-               this.send(requester, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
-            }
             UUID mover = here ? target.uuid() : requester.getUniqueId();
             UUID destination = here ? requester.getUniqueId() : target.uuid();
             String type = here ? "TPA-HERE (AUTO)" : "TPA (AUTO)";
             String destinationServer = here ? this.serverId : target.serverId();
-            if (!this.createNetworkTransfer(requester, mover, destination, requester.getName(), type, destinationServer)) {
+            if (!this.createNetworkTransfer(requester, mover, destination, requester.getName(), type, destinationServer, includeMobs)) {
                this.sendPath(requester, "messages.teleport-failed", "&cDer Serverwechsel für den Teleport ist fehlgeschlagen.");
             } else {
                this.sendPath(requester, "messages.teleported", "&aTeleport wird ausgeführt.");
@@ -601,8 +825,6 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          if (localTarget != null) {
             this.notifiedRequestCreatedAt.put(localTarget.getUniqueId(), now);
             this.showRequestToTarget(localTarget, requester.getName(), here, includeMobs);
-         } else if (includeMobs) {
-            this.send(requester, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
          }
 
          return true;
@@ -633,7 +855,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             this.sendPath(receiver, "messages.request-expired", "&cDiese Teleport-Anfrage ist abgelaufen.");
             return true;
          } else {
-            this.showRequestToTarget(receiver, request.requesterName(), request.here());
+            this.showRequestToTarget(receiver, request.requesterName(), request.here(), request.includeMobs());
             return true;
          }
       } else {
@@ -667,7 +889,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          UUID destinationId = request.here() ? requester.uuid() : receiver.getUniqueId();
          String destinationServer = request.here() ? requester.serverId() : this.serverId;
          String teleportType = request.here() ? "TPA-HERE" : "TPA";
-         if (!this.createNetworkTransfer(receiver, moverId, destinationId, receiver.getName(), teleportType, destinationServer)) {
+         if (!this.createNetworkTransfer(receiver, moverId, destinationId, receiver.getName(), teleportType, destinationServer, request.includeMobs())) {
             this.sendPath(receiver, "messages.teleport-failed", "&cDer Serverwechsel für den Teleport ist fehlgeschlagen.");
             return true;
          } else {
@@ -849,6 +1071,10 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
    }
 
    private boolean createNetworkTransfer(Player actor, UUID moverId, UUID destinationId, String actorName, String type, String destinationServer) {
+      return this.createNetworkTransfer(actor, moverId, destinationId, actorName, type, destinationServer, false);
+   }
+
+   private boolean createNetworkTransfer(Player actor, UUID moverId, UUID destinationId, String actorName, String type, String destinationServer, boolean includeMobs) {
       if (destinationServer == null || destinationServer.isBlank()) {
          return false;
       }
@@ -860,7 +1086,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             delPrev.executeUpdate();
          }
          try (PreparedStatement statement = connection.prepareStatement(
-            "INSERT INTO greenattack_tp_transfers (token,mover_uuid,destination_uuid,destination_server,actor_name,teleport_type,expires_at) VALUES (?,?,?,?,?,?,UNIX_TIMESTAMP()*1000 + 60000)"
+            "INSERT INTO greenattack_tp_transfers (token,mover_uuid,destination_uuid,destination_server,actor_name,teleport_type,include_mobs,expires_at) VALUES (?,?,?,?,?,?,?,UNIX_TIMESTAMP()*1000 + 60000)"
          )) {
             statement.setString(1, token.toString());
             statement.setString(2, moverId.toString());
@@ -868,6 +1094,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             statement.setString(4, destinationServer);
             statement.setString(5, actorName);
             statement.setString(6, type);
+            statement.setBoolean(7, includeMobs);
             statement.executeUpdate();
          }
       } catch (SQLException exception) {
@@ -879,14 +1106,18 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          if (destinationServer.equalsIgnoreCase(this.serverId)) {
             this.deleteNetworkTransfer(token);
             Player localDest = Bukkit.getPlayer(destinationId);
-            return localDest != null && this.performTeleport(localMover, localDest, actorName, type);
+            return localDest != null && this.performTeleport(localMover, localDest, actorName, type, includeMobs);
          }
+         boolean mobsStaged = includeMobs && this.stageCrossServerMobs(localMover, destinationServer) == CrossServerMobStageResult.STAGED;
          this.dispatchedTransferTokens.put(token.toString(), System.currentTimeMillis());
          this.send(localMover, "&aVerbinde zu &e" + destinationServer + " &afür den Teleport...");
          if (this.sendBungeeConnect(localMover, destinationServer)) {
             return true;
          }
          this.deleteNetworkTransfer(token);
+         if (mobsStaged) {
+            this.cancelStagedCrossServerMobs(localMover, destinationServer);
+         }
          return false;
       }
 
@@ -946,6 +1177,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          try (Statement cleanup = connection.createStatement()) {
             cleanup.executeUpdate("DELETE FROM greenattack_tp_transfers WHERE expires_at < (UNIX_TIMESTAMP()*1000)");
             cleanup.executeUpdate("DELETE FROM greenattack_tpa_requests WHERE expires_at > 0 AND expires_at < (UNIX_TIMESTAMP()*1000)");
+            cleanup.executeUpdate("DELETE FROM greenattack_mob_transfers WHERE expires_at < (UNIX_TIMESTAMP()*1000)");
          } catch (SQLException ignored) {
          }
 
@@ -955,7 +1187,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
          // 3. Ausstehende Transfers (sowohl Serverwechsel als auch Remote-ausgelöste lokale Teleports!)
          try (PreparedStatement transferStmt = connection.prepareStatement(
-            "SELECT token,mover_uuid,destination_uuid,destination_server,actor_name,teleport_type FROM greenattack_tp_transfers WHERE expires_at >= (UNIX_TIMESTAMP()*1000) AND destination_server <> ''"
+            "SELECT token,mover_uuid,destination_uuid,destination_server,actor_name,teleport_type,include_mobs FROM greenattack_tp_transfers WHERE expires_at >= (UNIX_TIMESTAMP()*1000) AND destination_server <> ''"
          ); ResultSet rs = transferStmt.executeQuery()) {
             while (rs.next()) {
                String token = rs.getString("token");
@@ -967,6 +1199,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                String destServer = rs.getString("destination_server");
                String actorName = rs.getString("actor_name");
                String tpType = rs.getString("teleport_type");
+               boolean includeMobs = rs.getBoolean("include_mobs");
 
                if (this.serverId != null && destServer.equalsIgnoreCase(this.serverId)) {
                   // Beide Spieler sind bereits auf diesem Server (z.B. /tp Alice Bob von anderem Backend ausgelöst)
@@ -979,7 +1212,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                         Player mover = Bukkit.getPlayer(moverUuid);
                         Player destination = Bukkit.getPlayer(destUuid);
                         if (mover != null && mover.isOnline() && destination != null && destination.isOnline()) {
-                           if (this.performTeleport(mover, destination, actorName, tpType)) {
+                           if (this.performTeleport(mover, destination, actorName, tpType, includeMobs)) {
                               this.sendPath(mover, "messages.teleported", "&aTeleportiert.");
                            }
                         }
@@ -989,8 +1222,11 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                   Bukkit.getScheduler().runTask(this.plugin, () -> {
                      Player mover = Bukkit.getPlayer(moverUuid);
                      if (mover != null && mover.isOnline()) {
+                        boolean mobsStaged = includeMobs && this.stageCrossServerMobs(mover, destServer) == CrossServerMobStageResult.STAGED;
                         this.send(mover, "&aVerbinde zu &e" + destServer + " &afür den Teleport...");
-                        this.sendBungeeConnect(mover, destServer);
+                        if (!this.sendBungeeConnect(mover, destServer) && mobsStaged) {
+                           this.cancelStagedCrossServerMobs(mover, destServer);
+                        }
                      }
                   });
                }
@@ -1081,6 +1317,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                this.sendPath(mover, "messages.teleport-failed", "&cDer Teleport ist fehlgeschlagen.");
             } else {
                this.sendPath(mover, "messages.teleported", "&aTeleportiert.");
+               this.deliverCrossServerMobsAsync(mover, destination.getLocation());
             }
          }, 10L);
       }
@@ -1162,6 +1399,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
                return true;
             } else {
                this.sendPath(mover, "messages.teleported", "&aTeleportiert.");
+               this.deliverCrossServerMobsAsync(mover, destination.getLocation());
                return true;
             }
          }
@@ -1234,10 +1472,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
                return true;
             } else {
-               if (includeMobs) {
-                  this.send(executor, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
-               }
-               if (!this.createNetworkTransfer(executor, executor.getUniqueId(), target.uuid(), executor.getName(), "TP", target.serverId())) {
+               if (!this.createNetworkTransfer(executor, executor.getUniqueId(), target.uuid(), executor.getName(), "TP", target.serverId(), includeMobs)) {
                   this.sendPath(executor, "messages.teleport-failed", "&cDer Serverwechsel für den Teleport ist fehlgeschlagen.");
                }
 
@@ -1269,12 +1504,9 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
 
                return true;
             } else {
-               if (includeMobs && sender instanceof Player p) {
-                  this.send(p, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
-               }
                Player actor = sender instanceof Player p ? p : null;
                String destinationServer = second.serverId();
-               if (!this.createNetworkTransfer(actor, first.uuid(), second.uuid(), sender.getName(), "TP", destinationServer)) {
+               if (!this.createNetworkTransfer(actor, first.uuid(), second.uuid(), sender.getName(), "TP", destinationServer, includeMobs)) {
                   this.sendPath(sender, "messages.teleport-failed", "&cDer Serverwechsel für den Teleport ist fehlgeschlagen.");
                } else {
                   this.send(
@@ -1992,6 +2224,12 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
             }
          });
          Bukkit.getScheduler().runTaskLaterAsynchronously(this.plugin, () -> this.checkPendingTransferOnJoin(playerId), 5L);
+         Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+            Player online = Bukkit.getPlayer(playerId);
+            if (online != null && online.isOnline()) {
+               this.deliverCrossServerMobsAsync(online, null);
+            }
+         }, 35L);
       }
 
       Bukkit.getScheduler().runTaskLater(this.plugin, () -> {

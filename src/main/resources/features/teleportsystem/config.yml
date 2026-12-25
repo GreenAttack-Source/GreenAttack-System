@@ -3,15 +3,24 @@ enabled: true
 
 permissions:
   request: "system.tpa"
+  request-mob: "system.tpa.mob"
   request-here: "system.tpa.here"
   auto: "system.tpa.auto"
   admin: "system.tpa.admin"
   teleport: "system.tp"
+  teleport-mob: "system.tp.mob"
   teleport-here: "system.tp.here"
 
 lookup:
   history-size: 100
   display-entries: 10
+
+# Serverübergreifende Mob-Mitnahme über die Teleport-Datenbank (MySQL/MariaDB, ohne NMS).
+# Über blocked-servers können Ziel-Server (z. B. "lobby") auf Wunsch ausgeschlossen werden.
+mob-teleport:
+  cross-server-enabled: true
+  blocked-servers: []
+  transfer-expire-seconds: 120
 
 # Die Live-Spielerliste und serverübergreifende Teleports laufen über GreenAttack-System Velocity.
 # Mit aktivierter Datenbank werden Anfragen, Auto-Annahme und Teleport-Verlauf backendübergreifend gespeichert.

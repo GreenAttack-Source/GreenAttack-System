@@ -320,6 +320,10 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
                   return;
                }
                this.teleportLocal(player, entry, pending.ownerName(), pending.homeName(), pending.admin());
+               TeleportFeature teleportFeature = this.plugin.getTeleportFeature();
+               if (teleportFeature != null) {
+                  teleportFeature.deliverCrossServerMobsAsync(player, this.toLocation(entry));
+               }
             }, 2L);
          } catch (Exception exception) {
             this.plugin.getLogger().warning("Ausstehender Home-Teleport konnte nicht ausgeführt werden: " + exception.getMessage());
@@ -621,9 +625,6 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
       }
 
       if (this.mysqlEnabled && !entry.serverId().equalsIgnoreCase(this.databaseServerId)) {
-         if (includeMobs) {
-            this.send(player, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
-         }
          try {
             this.savePendingTeleport(player.getUniqueId(), ownerId, ownerName, name, entry.serverId(), admin);
          } catch (SQLException exception) {
@@ -631,8 +632,20 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
             this.sendHomeText(player, "database-error", "&cDeine Homes sind gerade nicht verfügbar. Bitte versuche es später erneut.");
             return true;
          }
+         TeleportFeature teleportFeature = this.plugin.getTeleportFeature();
+         boolean mobsStaged = false;
+         if (includeMobs) {
+            if (teleportFeature != null) {
+               mobsStaged = teleportFeature.stageCrossServerMobs(player, entry.serverId()) == TeleportFeature.CrossServerMobStageResult.STAGED;
+            } else {
+               this.send(player, "&eHinweis: Das Teleportsystem ist deaktiviert — Mobs können nicht über Servergrenzen mitgenommen werden.");
+            }
+         }
          if (!this.dispatchServerSwitch(player, entry.serverId(), name)) {
             this.deletePendingTeleport(player.getUniqueId());
+            if (mobsStaged && teleportFeature != null) {
+               teleportFeature.cancelStagedCrossServerMobs(player, entry.serverId());
+            }
             this.sendHomeText(player, "velocity-failed", "&cDer Serverwechsel konnte nicht gestartet werden.");
             return true;
          } else {

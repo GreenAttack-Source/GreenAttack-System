@@ -496,6 +496,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                   return;
                }
                this.teleportToLocalHome(player, home);
+               TeleportFeature teleportFeature = this.plugin.getTeleportFeature();
+               if (teleportFeature != null) {
+                  teleportFeature.deliverCrossServerMobsAsync(player, player.getLocation());
+               }
             }, 2L);
          } catch (Exception exception) {
             if (ResilientJdbc.isTransientConnectionError(exception)) {
@@ -3428,17 +3432,27 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             case "NO_HOME":
                this.tell(player, "messages.home-unknown", "&cEs gibt kein Clan-Home &e%home%&c.", "home", name);
                return;
-            case "REMOTE":
+            case "REMOTE": {
+               TeleportFeature teleportFeature = this.plugin.getTeleportFeature();
+               boolean mobsStaged = false;
                if (includeMobs) {
-                  this.send(player, "&eHinweis: Mobs können nur innerhalb desselben Servers mitteleportiert werden.");
+                  if (teleportFeature != null) {
+                     mobsStaged = teleportFeature.stageCrossServerMobs(player, home.serverId) == TeleportFeature.CrossServerMobStageResult.STAGED;
+                  } else {
+                     this.send(player, "&eHinweis: Das Teleportsystem ist deaktiviert — Mobs können nicht über Servergrenzen mitgenommen werden.");
+                  }
                }
                if (this.dispatchServerSwitchCommand(player, home.serverId, home.name)) {
                   this.tell(player, "messages.home-remote", "&eVerbinde dich mit &6%server% &efür das Clan-Home &6%home%&e.", "server", home.serverId, "home", home.name);
                } else {
                   this.deletePendingTeleportAsync(id);
+                  if (mobsStaged && teleportFeature != null) {
+                     teleportFeature.cancelStagedCrossServerMobs(player, home.serverId);
+                  }
                   this.tell(player, "messages.home-remote-failed", "&cDer Serverwechsel konnte nicht gestartet werden.");
                }
                return;
+            }
             case "LOCAL":
                this.teleportToLocalHome(player, home, includeMobs);
                return;

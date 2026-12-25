@@ -17,6 +17,7 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Boat;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntitySnapshot;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.WaterMob;
@@ -212,20 +213,248 @@ final class MobTeleportUtil {
       return true;
    }
 
+   static final String KIND_VEHICLE = "VEHICLE";
+   static final String KIND_VEHICLE_LEASHED = "VEHICLE_LEASHED";
+   static final String KIND_LEASHED = "LEASHED";
+
+   record SerializedMob(String kind, String entityType, double width, double height, String snapshotNbt, String sourceServer) {
+      boolean isVehicle() {
+         return KIND_VEHICLE.equals(this.kind) || KIND_VEHICLE_LEASHED.equals(this.kind);
+      }
+
+      boolean isLeashed() {
+         return KIND_LEASHED.equals(this.kind) || KIND_VEHICLE_LEASHED.equals(this.kind);
+      }
+
+      boolean isValid() {
+         return this.kind != null && !this.kind.isBlank()
+            && this.entityType != null && !this.entityType.isBlank()
+            && this.snapshotNbt != null && !this.snapshotNbt.isBlank()
+            && Double.isFinite(this.width) && this.width > 0.0
+            && Double.isFinite(this.height) && this.height > 0.0;
+      }
+   }
+
+   record PreparedCrossServerMobs(boolean wasRiding, Entity vehicle, List<Entity> leashed, List<Entity> serializedEntities, List<SerializedMob> serializedMobs) {
+      boolean isEmpty() {
+         return this.serializedMobs.isEmpty();
+      }
+   }
+
+   /**
+    * Bereitet Reittier und angeleinte Mobs verlustfrei für den Cross-Server-Transfer vor:
+    * Steigt temporär ab und löst Spieler-Leinen, damit kein veraltetes Leash-/Passenger-NBT
+    * mitgenommen wird. Die Entities bleiben noch lebendig und werden erst NACH erfolgreichem
+    * DB-Commit per {@link #removePreparedMobsAfterCommit} entfernt (oder per {@link #restorePreparedMobsOnFailure}
+    * wiederhergestellt).
+    */
+   static PreparedCrossServerMobs prepareForCrossServerTransfer(Player player, CapturedMobs captured, String sourceServer) {
+      if (player == null || captured == null || captured.isEmpty()) {
+         return new PreparedCrossServerMobs(false, null, List.of(), List.of(), List.of());
+      }
+      boolean wasRiding = captured.vehicle() != null && player.isInsideVehicle();
+      if (wasRiding) {
+         player.leaveVehicle();
+      }
+      for (Entity entity : captured.leashed()) {
+         if (entity != null && entity.isValid()) {
+            setLeashHolderSafe(entity, null);
+         }
+      }
+
+      String safeSource = sourceServer == null ? "" : sourceServer;
+      List<Entity> serializedEntities = new ArrayList<>();
+      List<SerializedMob> serializedMobs = new ArrayList<>();
+      UUID vehicleId = captured.vehicle() == null ? null : captured.vehicle().getUniqueId();
+      boolean vehicleAlsoLeashed = false;
+      if (vehicleId != null) {
+         for (Entity e : captured.leashed()) {
+            if (e != null && vehicleId.equals(e.getUniqueId())) {
+               vehicleAlsoLeashed = true;
+               break;
+            }
+         }
+      }
+
+      if (captured.vehicle() != null && captured.vehicle().isValid() && !captured.vehicle().isDead()) {
+         SerializedMob sm = serializeEntity(
+            captured.vehicle(),
+            vehicleAlsoLeashed ? KIND_VEHICLE_LEASHED : KIND_VEHICLE,
+            safeSource
+         );
+         if (sm != null) {
+            serializedEntities.add(captured.vehicle());
+            serializedMobs.add(sm);
+         }
+      }
+
+      for (Entity entity : captured.leashed()) {
+         if (entity == null || !entity.isValid() || entity.isDead()) {
+            continue;
+         }
+         if (vehicleId != null && vehicleId.equals(entity.getUniqueId())) {
+            continue;
+         }
+         SerializedMob sm = serializeEntity(entity, KIND_LEASHED, safeSource);
+         if (sm != null) {
+            serializedEntities.add(entity);
+            serializedMobs.add(sm);
+         }
+      }
+
+      return new PreparedCrossServerMobs(wasRiding, captured.vehicle(), captured.leashed(), serializedEntities, serializedMobs);
+   }
+
+   private static SerializedMob serializeEntity(Entity entity, String kind, String sourceServer) {
+      try {
+         EntitySnapshot snapshot = entity.createSnapshot();
+         if (snapshot == null) {
+            return null;
+         }
+         String nbt = snapshot.getAsString();
+         if (nbt == null || nbt.isBlank()) {
+            return null;
+         }
+         double width = Math.max(0.5, entity.getWidth());
+         double height = Math.max(0.5, entity.getHeight());
+         return new SerializedMob(kind, entity.getType().name(), width, height, nbt, sourceServer);
+      } catch (RuntimeException ignored) {
+         return null;
+      }
+   }
+
+   /** Entfernt alle erfolgreich in der Datenbank gespeicherten Mobs auf dem Quell-Server (Anti-Dupe). */
+   static void removePreparedMobsAfterCommit(PreparedCrossServerMobs prepared) {
+      if (prepared == null) {
+         return;
+      }
+      for (Entity entity : prepared.serializedEntities()) {
+         if (entity != null && entity.isValid()) {
+            setLeashHolderSafe(entity, null);
+            entity.remove();
+         }
+      }
+   }
+
+   /** Stellt Reittier & Leinen wieder her, falls der DB-Transfer abgebrochen werden musste. */
+   static void restorePreparedMobsOnFailure(Player player, PreparedCrossServerMobs prepared) {
+      if (player == null || !player.isOnline() || prepared == null) {
+         return;
+      }
+      if (prepared.wasRiding() && prepared.vehicle() != null && prepared.vehicle().isValid() && !prepared.vehicle().isDead()) {
+         prepared.vehicle().addPassenger(player);
+      }
+      for (Entity entity : prepared.leashed()) {
+         if (entity != null && entity.isValid() && !entity.isDead()) {
+            setLeashHolderSafe(entity, player);
+         }
+      }
+   }
+
+   /**
+    * Spawnt aus der Datenbank abgerufene Cross-Server-Mobs hitboxesicher am Zielort,
+    * setzt den Spieler wieder aufs Reittier und leint alle angeleinten Mobs erneut an.
+    */
+   static int spawnCrossServerMobs(Plugin plugin, Player player, Location destination, List<SerializedMob> mobs, Consumer<String> feedbackSender) {
+      if (player == null || !player.isOnline() || destination == null || destination.getWorld() == null || mobs == null || mobs.isEmpty()) {
+         return 0;
+      }
+      Location targetCopy = destination.clone();
+      targetCopy.getChunk().load();
+      Set<Long> reservedCenters = new HashSet<>();
+      List<SerializedMob> ordered = new ArrayList<>(mobs);
+      ordered.sort(Comparator.comparingInt(m -> m.isVehicle() ? 0 : 1));
+
+      int spawnedCount = 0;
+      int failedCount = 0;
+      String sourceServer = "";
+
+      for (SerializedMob mob : ordered) {
+         if (mob == null || !mob.isValid()) {
+            failedCount++;
+            continue;
+         }
+         if (sourceServer.isEmpty() && mob.sourceServer() != null && !mob.sourceServer().isBlank()) {
+            sourceServer = mob.sourceServer();
+         }
+         boolean flying = isFlyingEntityTypeName(mob.entityType());
+         boolean aquatic = isAquaticEntityTypeName(mob.entityType());
+         Location safeLoc = findNearestSafeMobSpot(targetCopy, mob.width(), mob.height(), flying, aquatic, reservedCenters);
+         if (safeLoc == null) {
+            // Beim Cross-Server-Transfer ist der Mob auf dem Quell-Server bereits entfernt -> Fallback am Spieler, damit kein Mob verloren geht
+            safeLoc = targetCopy.clone();
+            safeLoc.setYaw(player.getLocation().getYaw());
+            safeLoc.setPitch(0.0f);
+         } else {
+            safeLoc.setYaw(player.getLocation().getYaw());
+            safeLoc.setPitch(0.0f);
+         }
+
+         try {
+            EntitySnapshot snapshot = Bukkit.getEntityFactory().createEntitySnapshot(mob.snapshotNbt());
+            Entity spawned = snapshot.createEntity(safeLoc);
+            if (spawned == null || !spawned.isValid()) {
+               failedCount++;
+               continue;
+            }
+            spawnedCount++;
+            reservedCenters.add(packBlockPos(safeLoc.getBlockX(), safeLoc.getBlockY(), safeLoc.getBlockZ()));
+
+            if (mob.isVehicle()) {
+               if (player.isOnline() && player.getWorld().equals(safeLoc.getWorld())
+                  && player.getLocation().distanceSquared(safeLoc) <= 64.0) {
+                  player.teleport(safeLoc);
+                  spawned.addPassenger(player);
+               }
+            }
+            if (mob.isLeashed() && player.isOnline() && spawned.getWorld().equals(player.getWorld())) {
+               setLeashHolderSafe(spawned, player);
+            }
+         } catch (RuntimeException exception) {
+            failedCount++;
+            if (plugin != null) {
+               plugin.getLogger().warning("Cross-Server-Mob (" + mob.entityType() + ") konnte nicht gespawnt werden: " + exception.getMessage());
+            }
+         }
+      }
+
+      if (feedbackSender != null) {
+         String fromSuffix = sourceServer.isEmpty() ? "" : " &avon &e" + sourceServer;
+         if (spawnedCount > 0 && failedCount == 0) {
+            feedbackSender.accept("&a+ &e" + spawnedCount + " &aMob(s) wurden sicher" + fromSuffix + " &amitgebracht.");
+         } else if (spawnedCount > 0) {
+            feedbackSender.accept("&a+ &e" + spawnedCount + " &aMob(s)" + fromSuffix + " &amitgebracht &8(&e" + failedCount + " &ckonnten nicht geladen werden&8).");
+         } else if (failedCount > 0) {
+            feedbackSender.accept("&cDeine serverübergreifenden Mobs (&e" + failedCount + "&c) konnten auf diesem Server nicht geladen werden.");
+         }
+      }
+      return spawnedCount;
+   }
+
    /** Sucht im kleinstmöglichen Radius rund um center eine freie Position, in die die volle Hitbox des Mobs passt. */
    static Location findNearestSafeMobSpot(Location center, Entity entity, Set<Long> reservedCenters) {
       if (center == null || center.getWorld() == null || entity == null) {
          return null;
       }
-      World world = center.getWorld();
       double width = Math.max(0.5, entity.getWidth());
       double height = Math.max(0.5, entity.getHeight());
       boolean flying = isFlyingMob(entity);
-      boolean aquatic = (entity instanceof WaterMob) || (entity instanceof Boat);
+      boolean aquatic = (entity instanceof WaterMob) || (entity instanceof Boat) || isAquaticEntityTypeName(entity.getType().name());
+      return findNearestSafeMobSpot(center, width, height, flying, aquatic, reservedCenters);
+   }
 
-      double halfW = computeClearanceHalfWidth(width);
-      double fullH = computeClearanceHeight(height);
-      int maxRadius = width >= 2.0 ? LARGE_MOB_MAX_RADIUS : DEFAULT_MAX_RADIUS;
+   /** Hitbox-sichere Positionssuche anhand von Breite, Höhe und Mob-Typ (auch vor dem Spawn aus DB-Daten nutzbar). */
+   static Location findNearestSafeMobSpot(Location center, double width, double height, boolean flying, boolean aquatic, Set<Long> reservedCenters) {
+      if (center == null || center.getWorld() == null) {
+         return null;
+      }
+      World world = center.getWorld();
+      double safeWidth = Math.max(0.5, width);
+      double safeHeight = Math.max(0.5, height);
+
+      double halfW = computeClearanceHalfWidth(safeWidth);
+      double fullH = computeClearanceHeight(safeHeight);
+      int maxRadius = safeWidth >= 2.0 ? LARGE_MOB_MAX_RADIUS : DEFAULT_MAX_RADIUS;
       int[] yOffsets = flying
          ? new int[]{1, 2, 0, 3, 4, -1, 5, 6, -2}
          : new int[]{0, 1, -1, 2, -2, 3, -3, 4, -4};
@@ -332,6 +561,42 @@ final class MobTeleportUtil {
          || upper.equals("BREEZE")
          || upper.equals("WITHER")
          || upper.equals("ENDER_DRAGON");
+   }
+
+   static boolean isAquaticEntityTypeName(String typeName) {
+      if (typeName == null || typeName.isBlank()) {
+         return false;
+      }
+      String upper = typeName.toUpperCase(Locale.ROOT);
+      return upper.contains("BOAT")
+         || upper.contains("RAFT")
+         || upper.contains("SQUID")
+         || upper.contains("GUARDIAN")
+         || upper.equals("DOLPHIN")
+         || upper.equals("TURTLE")
+         || upper.equals("AXOLOTL")
+         || upper.equals("COD")
+         || upper.equals("SALMON")
+         || upper.equals("PUFFERFISH")
+         || upper.equals("TROPICAL_FISH")
+         || upper.equals("TADPOLE")
+         || upper.contains("NAUTILUS");
+   }
+
+   static boolean isCrossServerMobTargetAllowed(boolean enabled, List<String> blockedServers, String targetServer) {
+      if (!enabled || targetServer == null || targetServer.isBlank()) {
+         return false;
+      }
+      if (blockedServers == null || blockedServers.isEmpty()) {
+         return true;
+      }
+      String trimmedTarget = targetServer.trim();
+      for (String blocked : blockedServers) {
+         if (blocked != null && blocked.trim().equalsIgnoreCase(trimmedTarget)) {
+            return false;
+         }
+      }
+      return true;
    }
 
    private static boolean isPassableBlock(Block block, boolean allowWater) {
