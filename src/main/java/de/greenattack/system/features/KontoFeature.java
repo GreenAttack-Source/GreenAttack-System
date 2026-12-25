@@ -9,6 +9,11 @@ import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -20,6 +25,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
@@ -29,6 +37,7 @@ import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
@@ -46,6 +55,7 @@ import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.scheduler.BukkitTask;
 
 /**
  * Konto & Clan-Konto Bank-System:
@@ -85,22 +95,58 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    private final Map<UUID, PlayerBank> playerBanks = new ConcurrentHashMap<>();
    private final Map<String, ClanBank> clanBanks = new ConcurrentHashMap<>();
    private final Map<UUID, ChatPrompt> activePrompts = new ConcurrentHashMap<>();
+   private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor(task -> {
+      Thread t = new Thread(task, "GreenAttack-Konto-DB");
+      t.setDaemon(true);
+      return t;
+   });
+   private volatile ClanStorage.DbSettings clanDbSettings;
+   private volatile long lastMpbSyncMs = 0L;
+   private volatile long lastClanSyncMs = 0L;
+   private BukkitTask periodicSyncTask;
 
    public KontoFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "konto");
       ConfigDefaults.merge(plugin, this.config, "features/konto/config.yml");
       this.loadData();
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
+      this.bindExternalDatabases();
+      this.periodicSyncTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, this::pollRemoteDatabases, 160L, 160L);
    }
 
    public void reloadFeature() {
       this.reload();
       ConfigDefaults.merge(this.plugin, this.config, "features/konto/config.yml");
+      this.bindExternalDatabases();
    }
 
    public void shutdown() {
       this.activePrompts.clear();
+      if (this.periodicSyncTask != null) {
+         this.periodicSyncTask.cancel();
+         this.periodicSyncTask = null;
+      }
+      this.dbExecutor.shutdown();
+      try {
+         if (!this.dbExecutor.awaitTermination(5L, TimeUnit.SECONDS)) {
+            this.dbExecutor.shutdownNow();
+         }
+      } catch (InterruptedException ex) {
+         Thread.currentThread().interrupt();
+         this.dbExecutor.shutdownNow();
+      }
       this.saveDataNow();
+   }
+
+   private void bindExternalDatabases() {
+      ClanFeature cf = this.plugin.getClanFeature();
+      if (cf != null) {
+         this.configureClanDatabase(cf.getDatabaseSettings());
+      }
+      MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+      if (mpb != null && mpb.isKontoSyncActive()) {
+         this.onMpbDatabaseReady();
+      }
    }
 
    // -------------------------------------------------------------------------
@@ -209,13 +255,15 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       if (clanKey == null || clanKey.isBlank() || !Double.isFinite(rawAmount) || rawAmount < 0.0) {
          return -1.0;
       }
-      ClanBank bank = this.clanBanks.computeIfAbsent(clanKey.toLowerCase(Locale.ROOT), k -> new ClanBank());
+      String key = clanKey.toLowerCase(Locale.ROOT);
+      this.refreshSingleClanBankFromDb(key);
+      ClanBank bank = this.clanBanks.computeIfAbsent(key, k -> new ClanBank());
       double prev = bank.balance;
       double next = round2(Math.max(0.0, rawAmount));
       bank.balance = next;
       String sign = next >= prev ? "&a+" + this.formatMoney(next - prev) : "&c-" + this.formatMoney(prev - next);
       bank.addHistory(this.historyLine(sign + " &7(Admin-Set: &f" + this.formatMoney(next) + " &7durch &e" + actorName + "&7)"), this.maxClanHistory());
-      this.saveDataNow();
+      this.markClanBankDirtyAndSync(key, bank);
       return next;
    }
 
@@ -223,13 +271,15 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       if (clanKey == null || clanKey.isBlank() || !Double.isFinite(rawDelta) || rawDelta == 0.0) {
          return -1.0;
       }
-      ClanBank bank = this.clanBanks.computeIfAbsent(clanKey.toLowerCase(Locale.ROOT), k -> new ClanBank());
+      String key = clanKey.toLowerCase(Locale.ROOT);
+      this.refreshSingleClanBankFromDb(key);
+      ClanBank bank = this.clanBanks.computeIfAbsent(key, k -> new ClanBank());
       double next = round2(Math.max(0.0, bank.balance + rawDelta));
       double actualDelta = round2(next - bank.balance);
       bank.balance = next;
       String sign = actualDelta >= 0.0 ? "&a+" + this.formatMoney(actualDelta) : "&c-" + this.formatMoney(Math.abs(actualDelta));
       bank.addHistory(this.historyLine(sign + " &7(Admin durch &e" + actorName + "&7)"), this.maxClanHistory());
-      this.saveDataNow();
+      this.markClanBankDirtyAndSync(key, bank);
       return next;
    }
 
@@ -237,7 +287,9 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       if (admin == null || clanKey == null || clanKey.isBlank()) {
          return;
       }
-      ClanBank bank = this.clanBanks.computeIfAbsent(clanKey.toLowerCase(Locale.ROOT), k -> new ClanBank());
+      String key = clanKey.toLowerCase(Locale.ROOT);
+      this.refreshSingleClanBankFromDb(key);
+      ClanBank bank = this.clanBanks.computeIfAbsent(key, k -> new ClanBank());
       this.openHistoryGui(admin, clanLabel == null || clanLabel.isBlank() ? clanKey : clanLabel, bank.history, 0, admin::closeInventory);
    }
 
@@ -304,6 +356,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       if (slotNumber < 2 || slotNumber > 1 + this.getMaxExtraAccounts()) {
          return false;
       }
+      this.refreshSinglePlayerBankFromMpb(player.getUniqueId());
       PlayerBank bank = this.playerBanks.computeIfAbsent(player.getUniqueId(), k -> new PlayerBank());
       if (bank.subAccounts.containsKey(slotNumber)) {
          return false;
@@ -329,7 +382,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       SubAccount created = new SubAccount(slotNumber, price.defaultName, price.defaultIcon, 0.0);
       created.addHistory(this.historyLine("Freigeschaltet für " + this.formatMoney(price.moneyCost)), this.maxHistory());
       bank.subAccounts.put(slotNumber, created);
-      this.saveDataNow();
+      this.markPlayerBankDirtyAndSync(player.getUniqueId(), bank);
 
       player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.85f, 1.15f);
       this.send(player, this.formattedText("messages.unlocked-money",
@@ -343,6 +396,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       if (slotNumber < 2 || slotNumber > 1 + this.getMaxExtraAccounts()) {
          return false;
       }
+      this.refreshSinglePlayerBankFromMpb(player.getUniqueId());
       PlayerBank bank = this.playerBanks.computeIfAbsent(player.getUniqueId(), k -> new PlayerBank());
       if (bank.subAccounts.containsKey(slotNumber)) {
          return false;
@@ -378,7 +432,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       SubAccount created = new SubAccount(slotNumber, price.defaultName, price.defaultIcon, 0.0);
       created.addHistory(this.historyLine("Freigeschaltet für " + price.kristallCost + " Kristalle"), this.maxHistory());
       bank.subAccounts.put(slotNumber, created);
-      this.saveDataNow();
+      this.markPlayerBankDirtyAndSync(player.getUniqueId(), bank);
 
       player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.85f, 1.25f);
       this.send(player, this.formattedText("messages.unlocked-kristalle",
@@ -399,6 +453,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          this.sendPath(actor, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an.");
          return false;
       }
+      this.refreshSinglePlayerBankFromMpb(ownerId);
       if (slotNumber == 1) {
          this.ensurePrimaryAccount(ownerId);
       }
@@ -430,7 +485,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       acc.balance = round2(acc.balance + amount);
       boolean isOwner = ownerId.equals(actor.getUniqueId());
       acc.addHistory(this.historyLine("&a+" + this.formatMoney(amount) + (isOwner ? " &7(Einzahlung)" : " &7(Einzahlung von &f" + actor.getName() + "&7)")), this.maxHistory());
-      this.saveDataNow();
+      this.markPlayerBankDirtyAndSync(ownerId, bank);
 
       actor.playSound(actor.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
       this.send(actor, this.formattedText("messages.deposited",
@@ -452,6 +507,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          this.sendPath(actor, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an.");
          return false;
       }
+      this.refreshSinglePlayerBankFromMpb(ownerId);
       if (slotNumber == 1) {
          this.ensurePrimaryAccount(ownerId);
       }
@@ -481,7 +537,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
       boolean isOwner = ownerId.equals(actor.getUniqueId());
       acc.addHistory(this.historyLine("&c-" + this.formatMoney(amount) + (isOwner ? " &7(Auszahlung)" : " &7(Auszahlung durch &f" + actor.getName() + "&7)")), this.maxHistory());
-      this.saveDataNow();
+      this.markPlayerBankDirtyAndSync(ownerId, bank);
 
       actor.playSound(actor.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 0.95f);
       this.send(actor, this.formattedText("messages.withdrawn",
@@ -521,7 +577,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       }
       acc.members.put(targetId, targetName);
       acc.addHistory(this.historyLine("&b+Mitglied: &f" + targetName), this.maxHistory());
-      this.saveDataNow();
+      this.markPlayerBankDirtyAndSync(owner.getUniqueId(), bank);
       owner.playSound(owner.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.35f);
       this.send(owner, this.formattedText("messages.member-added",
          "&aSpieler &e%player% &awurde zu &f%account% &ahinzugefügt.",
@@ -542,7 +598,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       }
       String removedName = acc.members.remove(targetId);
       acc.addHistory(this.historyLine("&c-Mitglied: &f" + removedName), this.maxHistory());
-      this.saveDataNow();
+      this.markPlayerBankDirtyAndSync(owner.getUniqueId(), bank);
       owner.playSound(owner.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 0.85f);
       this.send(owner, this.formattedText("messages.member-removed",
          "&cSpieler &e%player% &cwurde aus &f%account% &centfernt.",
@@ -583,6 +639,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          this.sendPath(player, "messages.invalid-amount", "&cBitte gib einen gültigen Betrag größer als 0 an.");
          return false;
       }
+      this.refreshSinglePlayerBankFromMpb(player.getUniqueId());
       PlayerBank bank = this.playerBanks.get(player.getUniqueId());
       if (bank == null) {
          return false;
@@ -610,7 +667,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       to.balance = round2(to.balance + amount);
       from.addHistory(this.historyLine("&e-" + this.formatMoney(amount) + " &7→ " + to.name), this.maxHistory());
       to.addHistory(this.historyLine("&a+" + this.formatMoney(amount) + " &7← " + from.name), this.maxHistory());
-      this.saveDataNow();
+      this.markPlayerBankDirtyAndSync(player.getUniqueId(), bank);
 
       player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
       this.send(player, this.formattedText("messages.transferred",
@@ -643,6 +700,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          return false;
       }
 
+      this.refreshSingleClanBankFromDb(ctx.clanKey);
       ClanBank bank = this.clanBanks.computeIfAbsent(ctx.clanKey, k -> new ClanBank());
       double limit = this.config.getDouble("clan-konto.max-balance", 1000000000000.0);
       if (limit > 0.0 && bank.balance + amount > limit) {
@@ -665,7 +723,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
       bank.balance = round2(bank.balance + amount);
       bank.addHistory(this.historyLine("&a+" + this.formatMoney(amount) + " &7von &f" + player.getName()), this.maxClanHistory());
-      this.saveDataNow();
+      this.markClanBankDirtyAndSync(ctx.clanKey, bank);
 
       player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.85f, 1.3f);
       this.send(player, this.formattedText("messages.clan-deposited",
@@ -699,6 +757,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          return false;
       }
 
+      this.refreshSingleClanBankFromDb(ctx.clanKey);
       ClanBank bank = this.clanBanks.computeIfAbsent(ctx.clanKey, k -> new ClanBank());
       if (bank.balance + 0.0001 < amount) {
          this.send(player, this.formattedText("messages.not-enough-account-money",
@@ -719,7 +778,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       }
 
       bank.addHistory(this.historyLine("&c-" + this.formatMoney(amount) + " &7durch &f" + player.getName()), this.maxClanHistory());
-      this.saveDataNow();
+      this.markClanBankDirtyAndSync(ctx.clanKey, bank);
 
       player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.85f, 0.95f);
       this.send(player, this.formattedText("messages.clan-withdrawn",
@@ -744,6 +803,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          return;
       }
 
+      this.refreshSinglePlayerBankFromMpb(player.getUniqueId());
       MenuHolder holder = this.createFramedMenu(45, "&8&l🏦 &6&lDEINE KONTEN &8&l🏦");
       EconomyService eco = this.plugin.getEconomyService();
       double walletBal = eco == null ? 0.0 : round2(eco.balance(player));
@@ -934,6 +994,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    }
 
    private void openSubAccountGui(Player viewer, UUID ownerId, int slotNumber) {
+      this.refreshSinglePlayerBankFromMpb(ownerId);
       if (slotNumber == 1) {
          this.ensurePrimaryAccount(ownerId);
       }
@@ -1426,7 +1487,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          SubAccount a = b == null ? null : b.subAccounts.get(slotNumber);
          if (a != null) {
             a.icon = mat;
-            this.saveDataNow();
+            this.markPlayerBankDirtyAndSync(player.getUniqueId(), b);
             player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.3f);
             this.sendPath(player, "messages.icon-changed", "&aKonto-Icon wurde aktualisiert.");
          }
@@ -1450,6 +1511,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
       EconomyService eco = this.plugin.getEconomyService();
       double mainBal = eco == null ? 0.0 : eco.balance(player);
+      this.refreshSingleClanBankFromDb(ctx.clanKey);
       ClanBank bank = this.clanBanks.computeIfAbsent(ctx.clanKey, k -> new ClanBank());
       MenuHolder holder = this.createFramedMenu(45, "&8&l🏰 &6&lCLAN-KONTO: &r" + ctx.clanTag);
 
@@ -1731,7 +1793,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
                SubAccount a = b == null ? null : b.subAccounts.get(prompt.slotA);
                if (a != null) {
                   a.name = clean;
-                  this.saveDataNow();
+                  this.markPlayerBankDirtyAndSync(player.getUniqueId(), b);
                   this.send(player, this.formattedText("messages.renamed", "&aKonto wurde in &f%name% &aumbenannt.", "%name%", clean));
                }
             }
@@ -2065,6 +2127,11 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
                   } catch (NumberFormatException ignored) {
                   }
                }
+               long loadedUpdatedAt = pSec.getLong(uuidStr + ".updatedAt", 0L);
+               if (loadedUpdatedAt <= 0L && hasMeaningfulPlayerBankData(bank)) {
+                  loadedUpdatedAt = System.currentTimeMillis();
+               }
+               bank.updatedAt = loadedUpdatedAt;
                this.playerBanks.put(uuid, bank);
             } catch (IllegalArgumentException ignored) {
             }
@@ -2081,6 +2148,11 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
             ClanBank cb = new ClanBank();
             cb.balance = round2(Math.max(0.0, item.getDouble("balance", 0.0)));
             cb.history.addAll(item.getStringList("history"));
+            long loadedUpdatedAt = item.getLong("updatedAt", 0L);
+            if (loadedUpdatedAt <= 0L && hasMeaningfulClanBankData(cb)) {
+               loadedUpdatedAt = System.currentTimeMillis();
+            }
+            cb.updatedAt = loadedUpdatedAt;
             this.clanBanks.put(clanKey.toLowerCase(Locale.ROOT), cb);
          }
       }
@@ -2089,6 +2161,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    private synchronized void saveDataNow() {
       YamlConfiguration yaml = new YamlConfiguration();
       for (Map.Entry<UUID, PlayerBank> entry : this.playerBanks.entrySet()) {
+         yaml.set("players." + entry.getKey() + ".updatedAt", entry.getValue().updatedAt);
          String base = "players." + entry.getKey() + ".accounts";
          for (SubAccount sub : entry.getValue().subAccounts.values()) {
             String p = base + "." + sub.slotNumber;
@@ -2107,6 +2180,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          String p = "clans." + entry.getKey();
          yaml.set(p + ".balance", round2(entry.getValue().balance));
          yaml.set(p + ".history", new ArrayList<>(entry.getValue().history));
+         yaml.set(p + ".updatedAt", entry.getValue().updatedAt);
       }
       try {
          File parent = this.dataFile.getParentFile();
@@ -2116,6 +2190,621 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
          yaml.save(this.dataFile);
       } catch (IOException ex) {
          this.plugin.getLogger().severe("[Konto] Daten konnten nicht gespeichert werden: " + ex.getMessage());
+      }
+   }
+
+   // -------------------------------------------------------------------------
+   // Cross-Server MySQL/MariaDB Sync
+   // - /konto via MySqlPlayerBridge (<tableBase>_konto)
+   // - /clan konto via ClanFeature (<prefix>clan_konto)
+   // -------------------------------------------------------------------------
+
+   static boolean hasMeaningfulPlayerBankData(PlayerBank bank) {
+      if (bank == null || bank.subAccounts.isEmpty()) {
+         return false;
+      }
+      for (SubAccount acc : bank.subAccounts.values()) {
+         if (acc == null) {
+            continue;
+         }
+         if (acc.slotNumber >= 2 || acc.balance > 0.0 || !acc.members.isEmpty() || !acc.history.isEmpty()) {
+            return true;
+         }
+         if (acc.name != null && !acc.name.equals("Haupt-Konto") && !acc.name.equals("Konto #1")) {
+            return true;
+         }
+         if (acc.icon != null && acc.icon != Material.GOLD_INGOT) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   static boolean hasMeaningfulClanBankData(ClanBank bank) {
+      return bank != null && (bank.balance > 0.0 || !bank.history.isEmpty());
+   }
+
+   static boolean shouldApplyIncomingPlayerBank(PlayerBank existing, PlayerBank incoming) {
+      if (incoming == null) {
+         return false;
+      }
+      if (existing == null) {
+         return true;
+      }
+      if (incoming.updatedAt > existing.updatedAt) {
+         return true;
+      }
+      if (incoming.updatedAt == existing.updatedAt && !hasMeaningfulPlayerBankData(existing) && hasMeaningfulPlayerBankData(incoming)) {
+         return true;
+      }
+      return !hasMeaningfulPlayerBankData(existing) && incoming.updatedAt > 0L;
+   }
+
+   static boolean shouldApplyIncomingClanBank(ClanBank existing, ClanBank incoming) {
+      if (incoming == null) {
+         return false;
+      }
+      if (existing == null) {
+         return true;
+      }
+      if (incoming.updatedAt > existing.updatedAt) {
+         return true;
+      }
+      return incoming.updatedAt == existing.updatedAt && !hasMeaningfulClanBankData(existing) && hasMeaningfulClanBankData(incoming);
+   }
+
+   private static Material safeMatchIconMaterial(String name, Material fallback) {
+      Material mat = name == null ? null : Material.matchMaterial(name);
+      if (mat == null || mat == Material.AIR || mat == Material.CAVE_AIR || mat == Material.VOID_AIR || mat.isLegacy()) {
+         return fallback;
+      }
+      if (Bukkit.getServer() == null) {
+         return mat;
+      }
+      return (!mat.isAir() && mat.isItem()) ? mat : fallback;
+   }
+
+   static String serializePlayerBankYaml(PlayerBank bank) {
+      YamlConfiguration yaml = new YamlConfiguration();
+      if (bank != null) {
+         for (SubAccount sub : bank.subAccounts.values()) {
+            String p = "accounts." + sub.slotNumber;
+            yaml.set(p + ".name", sub.name);
+            yaml.set(p + ".icon", sub.icon == null ? Material.GOLD_INGOT.name() : sub.icon.name());
+            yaml.set(p + ".balance", round2(sub.balance));
+            yaml.set(p + ".history", new ArrayList<>(sub.history));
+            if (!sub.members.isEmpty()) {
+               for (Map.Entry<UUID, String> m : sub.members.entrySet()) {
+                  yaml.set(p + ".members." + m.getKey(), m.getValue());
+               }
+            }
+         }
+      }
+      return yaml.saveToString();
+   }
+
+   static PlayerBank deserializePlayerBankYaml(String rawYaml, long updatedAt) {
+      PlayerBank bank = new PlayerBank();
+      bank.updatedAt = Math.max(0L, updatedAt);
+      if (rawYaml == null || rawYaml.isBlank()) {
+         return bank;
+      }
+      YamlConfiguration yaml = new YamlConfiguration();
+      try {
+         yaml.loadFromString(rawYaml);
+      } catch (InvalidConfigurationException ignored) {
+         return bank;
+      }
+      ConfigurationSection accSec = yaml.getConfigurationSection("accounts");
+      if (accSec == null) {
+         return bank;
+      }
+      for (String slotKey : accSec.getKeys(false)) {
+         try {
+            int slotNum = Integer.parseInt(slotKey);
+            ConfigurationSection item = accSec.getConfigurationSection(slotKey);
+            if (item == null) {
+               continue;
+            }
+            String name = item.getString("name", "Konto #" + slotNum);
+            Material icon = safeMatchIconMaterial(item.getString("icon", "GOLD_INGOT"), Material.GOLD_INGOT);
+            double bal = round2(Math.max(0.0, item.getDouble("balance", 0.0)));
+            SubAccount sub = new SubAccount(slotNum, name, icon, bal);
+            sub.history.addAll(item.getStringList("history"));
+            ConfigurationSection memSec = item.getConfigurationSection("members");
+            if (memSec != null) {
+               for (String mUuidStr : memSec.getKeys(false)) {
+                  try {
+                     UUID mId = UUID.fromString(mUuidStr);
+                     String mName = memSec.getString(mUuidStr, mUuidStr.substring(0, 8));
+                     sub.members.put(mId, mName);
+                  } catch (IllegalArgumentException ignored) {
+                  }
+               }
+            }
+            bank.subAccounts.put(slotNum, sub);
+         } catch (NumberFormatException ignored) {
+         }
+      }
+      return bank;
+   }
+
+   static String serializeClanHistoryYaml(List<String> history) {
+      YamlConfiguration yaml = new YamlConfiguration();
+      yaml.set("history", history == null ? List.of() : new ArrayList<>(history));
+      return yaml.saveToString();
+   }
+
+   static List<String> deserializeClanHistoryYaml(String rawYaml) {
+      if (rawYaml == null || rawYaml.isBlank()) {
+         return new ArrayList<>();
+      }
+      YamlConfiguration yaml = new YamlConfiguration();
+      try {
+         yaml.loadFromString(rawYaml);
+         return new ArrayList<>(yaml.getStringList("history"));
+      } catch (InvalidConfigurationException ignored) {
+         return new ArrayList<>();
+      }
+   }
+
+   public synchronized Map<String, Object> captureSyncedPlayerBank(UUID playerId) {
+      if (playerId == null) {
+         return Map.of();
+      }
+      PlayerBank bank = this.playerBanks.get(playerId);
+      if (bank == null || (!hasMeaningfulPlayerBankData(bank) && bank.updatedAt <= 0L)) {
+         return Map.of();
+      }
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("accounts_yaml", serializePlayerBankYaml(bank));
+      row.put("updated_at", bank.updatedAt);
+      return row;
+   }
+
+   public synchronized void applySyncedPlayerBank(UUID playerId, String accountsYaml, long updatedAt) {
+      if (playerId == null || accountsYaml == null || accountsYaml.isBlank()) {
+         return;
+      }
+      PlayerBank incoming = deserializePlayerBankYaml(accountsYaml, updatedAt);
+      if (incoming.subAccounts.isEmpty()) {
+         return;
+      }
+      PlayerBank existing = this.playerBanks.get(playerId);
+      if (shouldApplyIncomingPlayerBank(existing, incoming)) {
+         this.playerBanks.put(playerId, incoming);
+         this.saveDataNow();
+      }
+   }
+
+   public void onMpbDatabaseReady() {
+      this.lastMpbSyncMs = 0L;
+      if (this.dbExecutor.isShutdown()) {
+         return;
+      }
+      this.dbExecutor.execute(this::initializeAndSyncMpbKonto);
+   }
+
+   private void initializeAndSyncMpbKonto() {
+      MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+      if (mpb == null || !mpb.isKontoSyncActive()) {
+         return;
+      }
+      String table = mpb.getKontoTableName();
+      try {
+         ResilientJdbc.executeWithRetry(() -> {
+            try (Connection conn = mpb.openKontoConnection()) {
+               try (Statement st = conn.createStatement()) {
+                  st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + table + "` (`uuid` VARCHAR(36) NOT NULL PRIMARY KEY, `accounts_yaml` MEDIUMTEXT, `updated_at` BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                  try {
+                     st.executeUpdate("ALTER TABLE `" + table + "` ADD COLUMN `updated_at` BIGINT NOT NULL DEFAULT 0");
+                  } catch (SQLException ignored) {
+                  }
+               }
+
+               // Bestehende lokale /konto-Daten verlustfrei migrieren (ohne neuere DB-Einträge zu überschreiben)
+               Map<UUID, String> localYaml = new LinkedHashMap<>();
+               Map<UUID, Long> localTs = new LinkedHashMap<>();
+               synchronized (this) {
+                  for (Map.Entry<UUID, PlayerBank> entry : this.playerBanks.entrySet()) {
+                     if (hasMeaningfulPlayerBankData(entry.getValue())) {
+                        long ts = entry.getValue().updatedAt > 0L ? entry.getValue().updatedAt : System.currentTimeMillis();
+                        entry.getValue().updatedAt = ts;
+                        localYaml.put(entry.getKey(), serializePlayerBankYaml(entry.getValue()));
+                        localTs.put(entry.getKey(), ts);
+                     }
+                  }
+               }
+               if (!localYaml.isEmpty()) {
+                  String upsertSql = "INSERT INTO `" + table + "` (`uuid`,`accounts_yaml`,`updated_at`) VALUES (?,?,?) "
+                     + "ON DUPLICATE KEY UPDATE "
+                     + "`accounts_yaml`=IF(VALUES(`updated_at`) > `updated_at`, VALUES(`accounts_yaml`), `accounts_yaml`), "
+                     + "`updated_at`=GREATEST(`updated_at`, VALUES(`updated_at`))";
+                  try (PreparedStatement ps = conn.prepareStatement(upsertSql)) {
+                     for (Map.Entry<UUID, String> e : localYaml.entrySet()) {
+                        ps.setString(1, e.getKey().toString());
+                        ps.setString(2, e.getValue());
+                        ps.setLong(3, localTs.get(e.getKey()));
+                        ps.addBatch();
+                     }
+                     ps.executeBatch();
+                  }
+               }
+
+               // Alle Konten aus MPB-DB laden (inkl. Geteilte Konten anderer Spieler)
+               long maxTs = 0L;
+               boolean changed = false;
+               try (PreparedStatement sel = conn.prepareStatement("SELECT `uuid`,`accounts_yaml`,`updated_at` FROM `" + table + "`");
+                    ResultSet rs = sel.executeQuery()) {
+                  synchronized (this) {
+                     while (rs.next()) {
+                        try {
+                           UUID uid = UUID.fromString(rs.getString(1));
+                           String yaml = rs.getString(2);
+                           long ts = rs.getLong(3);
+                           if (ts > maxTs) {
+                              maxTs = ts;
+                           }
+                           if (yaml == null || yaml.isBlank()) {
+                              continue;
+                           }
+                           PlayerBank incoming = deserializePlayerBankYaml(yaml, ts);
+                           if (!incoming.subAccounts.isEmpty() && shouldApplyIncomingPlayerBank(this.playerBanks.get(uid), incoming)) {
+                              this.playerBanks.put(uid, incoming);
+                              changed = true;
+                           }
+                        } catch (IllegalArgumentException ignored) {
+                        }
+                     }
+                     if (changed) {
+                        this.saveDataNow();
+                     }
+                  }
+               }
+               this.lastMpbSyncMs = maxTs;
+            }
+            return null;
+         });
+         this.plugin.getLogger().info("[Konto] /konto MySQL-Sync via MySqlPlayerBridge (`" + table + "`) aktiv.");
+      } catch (Exception ex) {
+         this.plugin.getLogger().warning("[Konto] /konto MySQL-Sync konnte nicht initialisiert werden: " + ResilientJdbc.describeCompact(ex));
+      }
+   }
+
+   private void markPlayerBankDirtyAndSync(UUID ownerId, PlayerBank bank) {
+      if (ownerId == null || bank == null) {
+         return;
+      }
+      long nextTs = Math.max(bank.updatedAt + 1L, System.currentTimeMillis());
+      bank.updatedAt = nextTs;
+      this.saveDataNow();
+      String yaml = serializePlayerBankYaml(bank);
+      MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+      if (mpb == null || !mpb.isKontoSyncActive()) {
+         return;
+      }
+      // Sofort direkt in MPB-DB schreiben, damit Serverwechsel unmittelbar danach den neuen Stand sieht
+      if (!this.pushPlayerBankToMpbDirect(mpb, ownerId, yaml, nextTs) && !this.dbExecutor.isShutdown()) {
+         this.dbExecutor.execute(() -> this.pushPlayerBankToMpbDirect(mpb, ownerId, yaml, nextTs));
+      }
+   }
+
+   private boolean pushPlayerBankToMpbDirect(MySqlPlayerBridgeFeature mpb, UUID ownerId, String yaml, long updatedAt) {
+      String table = mpb.getKontoTableName();
+      String sql = "INSERT INTO `" + table + "` (`uuid`,`accounts_yaml`,`updated_at`) VALUES (?,?,?) "
+         + "ON DUPLICATE KEY UPDATE "
+         + "`accounts_yaml`=IF(VALUES(`updated_at`) >= `updated_at`, VALUES(`accounts_yaml`), `accounts_yaml`), "
+         + "`updated_at`=GREATEST(`updated_at`, VALUES(`updated_at`))";
+      try (Connection conn = mpb.openKontoConnection();
+           PreparedStatement ps = conn.prepareStatement(sql)) {
+         ps.setString(1, ownerId.toString());
+         ps.setString(2, yaml);
+         ps.setLong(3, updatedAt);
+         ps.executeUpdate();
+         if (updatedAt > this.lastMpbSyncMs) {
+            this.lastMpbSyncMs = updatedAt;
+         }
+         return true;
+      } catch (SQLException ex) {
+         this.plugin.getLogger().warning("[Konto] /konto-Änderung konnte nicht direkt synchronisiert werden: " + ResilientJdbc.describeCompact(ex));
+         return false;
+      }
+   }
+
+   private void refreshSinglePlayerBankFromMpb(UUID ownerId) {
+      if (ownerId == null) {
+         return;
+      }
+      MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+      if (mpb == null || !mpb.isKontoSyncActive()) {
+         return;
+      }
+      String table = mpb.getKontoTableName();
+      try (Connection conn = mpb.openKontoConnection();
+           PreparedStatement ps = conn.prepareStatement("SELECT `accounts_yaml`,`updated_at` FROM `" + table + "` WHERE `uuid`=? LIMIT 1")) {
+         ps.setString(1, ownerId.toString());
+         try (ResultSet rs = ps.executeQuery()) {
+            if (rs.next()) {
+               String yaml = rs.getString(1);
+               long ts = rs.getLong(2);
+               if (yaml != null && !yaml.isBlank()) {
+                  PlayerBank incoming = deserializePlayerBankYaml(yaml, ts);
+                  synchronized (this) {
+                     if (!incoming.subAccounts.isEmpty() && shouldApplyIncomingPlayerBank(this.playerBanks.get(ownerId), incoming)) {
+                        this.playerBanks.put(ownerId, incoming);
+                        this.saveDataNow();
+                     }
+                  }
+               }
+            }
+         }
+      } catch (SQLException ignored) {
+      }
+   }
+
+   public void configureClanDatabase(ClanStorage.DbSettings settings) {
+      this.clanDbSettings = settings;
+      this.lastClanSyncMs = 0L;
+      if (settings == null || this.dbExecutor.isShutdown()) {
+         return;
+      }
+      this.dbExecutor.execute(() -> this.initializeAndSyncClanKonto(settings));
+   }
+
+   private String clanKontoTableName(ClanStorage.DbSettings settings) {
+      return settings.prefix + "clan_konto";
+   }
+
+   private Connection openClanDbConnection(ClanStorage.DbSettings settings) throws SQLException {
+      try {
+         Class.forName(settings.driverClass);
+      } catch (ClassNotFoundException ex) {
+         throw new SQLException("JDBC-Treiber nicht gefunden: " + settings.driverClass, ex);
+      }
+      return ResilientJdbc.getConnection(settings.url, settings.user, settings.password);
+   }
+
+   private void initializeAndSyncClanKonto(ClanStorage.DbSettings settings) {
+      String table = this.clanKontoTableName(settings);
+      try {
+         ResilientJdbc.executeWithRetry(() -> {
+            try (Connection conn = this.openClanDbConnection(settings)) {
+               try (Statement st = conn.createStatement()) {
+                  st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + table + "` ("
+                     + "`clan_key` VARCHAR(64) NOT NULL PRIMARY KEY, "
+                     + "`balance` DOUBLE NOT NULL DEFAULT 0.0, "
+                     + "`history_yaml` MEDIUMTEXT NOT NULL, "
+                     + "`updated_at` BIGINT NOT NULL DEFAULT 0"
+                     + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+               }
+
+               // Bestehende lokale Clan-Konten verlustfrei migrieren
+               Map<String, ClanBank> localCopy = new LinkedHashMap<>();
+               synchronized (this) {
+                  for (Map.Entry<String, ClanBank> entry : this.clanBanks.entrySet()) {
+                     if (hasMeaningfulClanBankData(entry.getValue())) {
+                        long ts = entry.getValue().updatedAt > 0L ? entry.getValue().updatedAt : System.currentTimeMillis();
+                        entry.getValue().updatedAt = ts;
+                        ClanBank snap = new ClanBank();
+                        snap.balance = entry.getValue().balance;
+                        snap.history.addAll(entry.getValue().history);
+                        snap.updatedAt = ts;
+                        localCopy.put(entry.getKey(), snap);
+                     }
+                  }
+               }
+               if (!localCopy.isEmpty()) {
+                  String insertSql = "INSERT INTO `" + table + "` (`clan_key`,`balance`,`history_yaml`,`updated_at`) VALUES (?,?,?,?) "
+                     + "ON DUPLICATE KEY UPDATE "
+                     + "`balance`=IF(VALUES(`updated_at`) > `updated_at`, VALUES(`balance`), `balance`), "
+                     + "`history_yaml`=IF(VALUES(`updated_at`) > `updated_at`, VALUES(`history_yaml`), `history_yaml`), "
+                     + "`updated_at`=GREATEST(`updated_at`, VALUES(`updated_at`))";
+                  try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
+                     for (Map.Entry<String, ClanBank> e : localCopy.entrySet()) {
+                        ps.setString(1, e.getKey());
+                        ps.setDouble(2, round2(e.getValue().balance));
+                        ps.setString(3, serializeClanHistoryYaml(e.getValue().history));
+                        ps.setLong(4, e.getValue().updatedAt);
+                        ps.addBatch();
+                     }
+                     ps.executeBatch();
+                  }
+               }
+
+               long maxTs = 0L;
+               boolean changed = false;
+               try (PreparedStatement sel = conn.prepareStatement("SELECT `clan_key`,`balance`,`history_yaml`,`updated_at` FROM `" + table + "`");
+                    ResultSet rs = sel.executeQuery()) {
+                  synchronized (this) {
+                     while (rs.next()) {
+                        String cKey = rs.getString(1);
+                        if (cKey == null || cKey.isBlank()) {
+                           continue;
+                        }
+                        String normKey = cKey.toLowerCase(Locale.ROOT);
+                        long ts = rs.getLong(4);
+                        if (ts > maxTs) {
+                           maxTs = ts;
+                        }
+                        ClanBank incoming = new ClanBank();
+                        incoming.balance = round2(Math.max(0.0, rs.getDouble(2)));
+                        incoming.history.addAll(deserializeClanHistoryYaml(rs.getString(3)));
+                        incoming.updatedAt = ts;
+                        if (shouldApplyIncomingClanBank(this.clanBanks.get(normKey), incoming)) {
+                           this.clanBanks.put(normKey, incoming);
+                           changed = true;
+                        }
+                     }
+                     if (changed) {
+                        this.saveDataNow();
+                     }
+                  }
+               }
+               this.lastClanSyncMs = maxTs;
+            }
+            return null;
+         });
+         this.plugin.getLogger().info("[Konto] Clan-Konto MySQL-Sync via Clan-Datenbank (`" + table + "`) aktiv.");
+      } catch (Exception ex) {
+         this.plugin.getLogger().warning("[Konto] Clan-Konto MySQL-Sync konnte nicht initialisiert werden: " + ResilientJdbc.describeCompact(ex));
+      }
+   }
+
+   private void markClanBankDirtyAndSync(String clanKey, ClanBank bank) {
+      if (clanKey == null || clanKey.isBlank() || bank == null) {
+         return;
+      }
+      String normKey = clanKey.toLowerCase(Locale.ROOT);
+      long nextTs = Math.max(bank.updatedAt + 1L, System.currentTimeMillis());
+      bank.updatedAt = nextTs;
+      this.saveDataNow();
+      ClanStorage.DbSettings settings = this.clanDbSettings;
+      if (settings == null) {
+         return;
+      }
+      double bal = round2(bank.balance);
+      String histYaml = serializeClanHistoryYaml(bank.history);
+      if (!this.pushClanBankToDbDirect(settings, normKey, bal, histYaml, nextTs) && !this.dbExecutor.isShutdown()) {
+         this.dbExecutor.execute(() -> this.pushClanBankToDbDirect(settings, normKey, bal, histYaml, nextTs));
+      }
+   }
+
+   private boolean pushClanBankToDbDirect(ClanStorage.DbSettings settings, String clanKey, double balance, String historyYaml, long updatedAt) {
+      String table = this.clanKontoTableName(settings);
+      String sql = "INSERT INTO `" + table + "` (`clan_key`,`balance`,`history_yaml`,`updated_at`) VALUES (?,?,?,?) "
+         + "ON DUPLICATE KEY UPDATE "
+         + "`balance`=IF(VALUES(`updated_at`) >= `updated_at`, VALUES(`balance`), `balance`), "
+         + "`history_yaml`=IF(VALUES(`updated_at`) >= `updated_at`, VALUES(`history_yaml`), `history_yaml`), "
+         + "`updated_at`=GREATEST(`updated_at`, VALUES(`updated_at`))";
+      try (Connection conn = this.openClanDbConnection(settings);
+           PreparedStatement ps = conn.prepareStatement(sql)) {
+         ps.setString(1, clanKey);
+         ps.setDouble(2, balance);
+         ps.setString(3, historyYaml);
+         ps.setLong(4, updatedAt);
+         ps.executeUpdate();
+         if (updatedAt > this.lastClanSyncMs) {
+            this.lastClanSyncMs = updatedAt;
+         }
+         return true;
+      } catch (SQLException ex) {
+         this.plugin.getLogger().warning("[Konto] Clan-Konto-Änderung konnte nicht direkt synchronisiert werden: " + ResilientJdbc.describeCompact(ex));
+         return false;
+      }
+   }
+
+   private void refreshSingleClanBankFromDb(String clanKey) {
+      ClanStorage.DbSettings settings = this.clanDbSettings;
+      if (settings == null || clanKey == null || clanKey.isBlank()) {
+         return;
+      }
+      String normKey = clanKey.toLowerCase(Locale.ROOT);
+      String table = this.clanKontoTableName(settings);
+      try (Connection conn = this.openClanDbConnection(settings);
+           PreparedStatement ps = conn.prepareStatement("SELECT `balance`,`history_yaml`,`updated_at` FROM `" + table + "` WHERE `clan_key`=? LIMIT 1")) {
+         ps.setString(1, normKey);
+         try (ResultSet rs = ps.executeQuery()) {
+            if (rs.next()) {
+               ClanBank incoming = new ClanBank();
+               incoming.balance = round2(Math.max(0.0, rs.getDouble(1)));
+               incoming.history.addAll(deserializeClanHistoryYaml(rs.getString(2)));
+               incoming.updatedAt = rs.getLong(3);
+               synchronized (this) {
+                  if (shouldApplyIncomingClanBank(this.clanBanks.get(normKey), incoming)) {
+                     this.clanBanks.put(normKey, incoming);
+                     this.saveDataNow();
+                  }
+               }
+            }
+         }
+      } catch (SQLException ignored) {
+      }
+   }
+
+   private void pollRemoteDatabases() {
+      if (!this.isEnabled()) {
+         return;
+      }
+      // 1) Inkrementelles Polling für /konto (z. B. Geteilte Konten & parallele Änderungen)
+      MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+      if (mpb != null && mpb.isKontoSyncActive()) {
+         String table = mpb.getKontoTableName();
+         long since = this.lastMpbSyncMs;
+         try (Connection conn = mpb.openKontoConnection();
+              PreparedStatement ps = conn.prepareStatement("SELECT `uuid`,`accounts_yaml`,`updated_at` FROM `" + table + "` WHERE `updated_at` > ?")) {
+            ps.setLong(1, since);
+            try (ResultSet rs = ps.executeQuery()) {
+               long maxTs = since;
+               boolean changed = false;
+               synchronized (this) {
+                  while (rs.next()) {
+                     try {
+                        UUID uid = UUID.fromString(rs.getString(1));
+                        String yaml = rs.getString(2);
+                        long ts = rs.getLong(3);
+                        if (ts > maxTs) {
+                           maxTs = ts;
+                        }
+                        if (yaml == null || yaml.isBlank()) {
+                           continue;
+                        }
+                        PlayerBank incoming = deserializePlayerBankYaml(yaml, ts);
+                        if (!incoming.subAccounts.isEmpty() && shouldApplyIncomingPlayerBank(this.playerBanks.get(uid), incoming)) {
+                           this.playerBanks.put(uid, incoming);
+                           changed = true;
+                        }
+                     } catch (IllegalArgumentException ignored) {
+                     }
+                  }
+                  if (changed) {
+                     this.saveDataNow();
+                  }
+               }
+               this.lastMpbSyncMs = maxTs;
+            }
+         } catch (SQLException ignored) {
+         }
+      }
+
+      // 2) Inkrementelles Polling für /clan konto (hält /clan GUI-Anzeige live aktuell)
+      ClanStorage.DbSettings settings = this.clanDbSettings;
+      if (settings != null) {
+         String table = this.clanKontoTableName(settings);
+         long since = this.lastClanSyncMs;
+         try (Connection conn = this.openClanDbConnection(settings);
+              PreparedStatement ps = conn.prepareStatement("SELECT `clan_key`,`balance`,`history_yaml`,`updated_at` FROM `" + table + "` WHERE `updated_at` > ?")) {
+            ps.setLong(1, since);
+            try (ResultSet rs = ps.executeQuery()) {
+               long maxTs = since;
+               boolean changed = false;
+               synchronized (this) {
+                  while (rs.next()) {
+                     String cKey = rs.getString(1);
+                     if (cKey == null || cKey.isBlank()) {
+                        continue;
+                     }
+                     String normKey = cKey.toLowerCase(Locale.ROOT);
+                     long ts = rs.getLong(4);
+                     if (ts > maxTs) {
+                        maxTs = ts;
+                     }
+                     ClanBank incoming = new ClanBank();
+                     incoming.balance = round2(Math.max(0.0, rs.getDouble(2)));
+                     incoming.history.addAll(deserializeClanHistoryYaml(rs.getString(3)));
+                     incoming.updatedAt = ts;
+                     if (shouldApplyIncomingClanBank(this.clanBanks.get(normKey), incoming)) {
+                        this.clanBanks.put(normKey, incoming);
+                        changed = true;
+                     }
+                  }
+                  if (changed) {
+                     this.saveDataNow();
+                  }
+               }
+               this.lastClanSyncMs = maxTs;
+            }
+         } catch (SQLException ignored) {
+         }
       }
    }
 
@@ -2432,6 +3121,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
 
    static final class PlayerBank {
       final Map<Integer, SubAccount> subAccounts = new LinkedHashMap<>();
+      long updatedAt;
    }
 
    static final class SubAccount {
@@ -2460,6 +3150,7 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    static final class ClanBank {
       double balance;
       final List<String> history = new ArrayList<>();
+      long updatedAt;
 
       void addHistory(String line, int maxEntries) {
          this.history.add(line);

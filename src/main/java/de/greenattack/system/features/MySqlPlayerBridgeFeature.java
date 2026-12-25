@@ -132,8 +132,13 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          this.config.set("migrations.crystals-v1-applied", true);
          changed = true;
       }
+      if (!this.config.getBoolean("migrations.konto-v1-applied", false)) {
+         if (!this.config.contains("sync.konto")) this.config.set("sync.konto", true);
+         this.config.set("migrations.konto-v1-applied", true);
+         changed = true;
+      }
       if (changed && this.save()) {
-         this.plugin.getLogger().info("MySqlPlayerBridge: Netzwerk-Sync für Inventar, Rüstung, Nebenhand, Geld und Kristalle ist konfiguriert.");
+         this.plugin.getLogger().info("MySqlPlayerBridge: Netzwerk-Sync für Inventar, Rüstung, Nebenhand, Geld, Kristalle und Konto ist konfiguriert.");
       }
    }
 
@@ -215,6 +220,12 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                   if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.MONEY)) {
                      this.refreshNetworkMoneyCacheAsync(null);
                   }
+                  if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.KONTO)) {
+                     KontoFeature konto = this.plugin.getKontoFeature();
+                     if (konto != null) {
+                        konto.onMpbDatabaseReady();
+                     }
+                  }
                } catch (Exception exception) {
                   this.logBridgeError("Datenbankverbindung oder Tabellenerstellung fehlgeschlagen.", exception);
                   if (ResilientJdbc.isTransientConnectionError(exception) && !this.stopping && this.plugin.isEnabled()) {
@@ -254,6 +265,19 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       } else {
          return ResilientJdbc.getConnection(url, this.config.getString("database.user", ""), this.config.getString("database.password", ""));
       }
+   }
+
+   public boolean isKontoSyncActive() {
+      return this.isEnabled() && this.databaseReady && this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.KONTO);
+   }
+
+   public String getKontoTableName() {
+      String base = this.tableBase == null || this.tableBase.isBlank() ? "player_data" : this.tableBase;
+      return base + MySqlPlayerBridgeFeature.Module.KONTO.suffix;
+   }
+
+   public Connection openKontoConnection() throws SQLException {
+      return this.openConnection();
    }
 
    private void createTables(Connection connection) throws SQLException {
@@ -361,6 +385,22 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
    private void upsert(Connection connection, MySqlPlayerBridgeFeature.Module module, UUID uuid, Map<String, Object> values) throws SQLException {
       if (!values.isEmpty()) {
+         if (module == MySqlPlayerBridgeFeature.Module.KONTO) {
+            String yaml = String.valueOf(values.getOrDefault("accounts_yaml", ""));
+            long updatedAt = this.number(values.get("updated_at")).longValue();
+            try (PreparedStatement statement = connection.prepareStatement(
+               "INSERT INTO `" + this.tableName(module) + "` (`uuid`,`accounts_yaml`,`updated_at`) VALUES (?,?,?) "
+                  + "ON DUPLICATE KEY UPDATE "
+                  + "`accounts_yaml`=IF(VALUES(`updated_at`) >= `updated_at`, VALUES(`accounts_yaml`), `accounts_yaml`), "
+                  + "`updated_at`=GREATEST(`updated_at`, VALUES(`updated_at`))"
+            )) {
+               statement.setString(1, uuid.toString());
+               statement.setString(2, yaml);
+               statement.setLong(3, updatedAt);
+               statement.executeUpdate();
+            }
+            return;
+         }
          List<String> columns = new ArrayList<>(values.keySet());
          StringBuilder sql = new StringBuilder("INSERT INTO `").append(this.tableName(module)).append("` (`uuid`");
 
@@ -691,12 +731,21 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                case STATISTICS -> Map.of("stats", this.serializeStatistics(player));
                case MONEY -> this.captureMoney(player);
                case KRISTALL -> this.captureKristall(player);
+               case KONTO -> this.captureKonto(player);
             };
             data.put(module, row);
          }
       }
 
       return new MySqlPlayerBridgeFeature.PlayerSnapshot(player.getUniqueId(), player.getName(), data);
+   }
+
+   private Map<String, Object> captureKonto(Player player) {
+      KontoFeature konto = this.plugin.getKontoFeature();
+      if (konto == null) {
+         return Map.of();
+      }
+      return konto.captureSyncedPlayerBank(player.getUniqueId());
    }
 
    private Map<String, Object> captureKristall(Player player) {
@@ -827,6 +876,16 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                   if (kristall != null && row.containsKey("crystals")) {
                      kristall.applySyncedBalance(
                         player.getUniqueId(), Math.max(0L, this.number(row.get("crystals")).longValue())
+                     );
+                  }
+                  break;
+               case KONTO:
+                  KontoFeature konto = this.plugin.getKontoFeature();
+                  if (konto != null && row.containsKey("accounts_yaml")) {
+                     konto.applySyncedPlayerBank(
+                        player.getUniqueId(),
+                        this.string(row, "accounts_yaml"),
+                        this.number(row.get("updated_at")).longValue()
                      );
                   }
                   break;
@@ -1935,7 +1994,8 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       ADVANCEMENTS("advancements", "_advancements", "advancements LONGTEXT", new String[]{"advancements"}, "Erfolge"),
       STATISTICS("statistics", "_stats", "stats LONGTEXT", new String[]{"stats"}, "Statistiken"),
       MONEY("vaultEconomy", "_money", "money DOUBLE", new String[]{"money"}, "Vault-Geld"),
-      KRISTALL("kristall", "_kristall", "crystals BIGINT", new String[]{"crystals"}, "Kristalle");
+      KRISTALL("kristall", "_kristall", "crystals BIGINT", new String[]{"crystals"}, "Kristalle"),
+      KONTO("konto", "_konto", "accounts_yaml MEDIUMTEXT, updated_at BIGINT NOT NULL DEFAULT 0", new String[]{"accounts_yaml", "updated_at"}, "Konto-Bank");
 
       private final String configPath;
       private final String suffix;

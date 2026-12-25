@@ -113,7 +113,7 @@
   - **`Explosion`** steuert, ob TNT-, Creeper- und sonstige Explosionen in den Clan-Chunks erlaubt oder blockiert sind.
 - **Tag-Farben & Farbverläufe**: Unterstützt Standardfarben, Hex-Farben (`#RRGGBB`) und mehrstufige Verläufe (`#ff0000:#ff8800:#ffff00`) — wahlweise kostenlos, für Kristalle oder für Economy-Geld.
 - **Clan-Tresor (`/clan tresor [Seite]`)**: Mehrseitiges gemeinsames Clan-Lager mit MySQL-Lease-Schutz gegen Duplizierung bei mehreren Servern.
-- **Lokal oder MySQL/MariaDB**: Speichert standardmäßig lokal in `features/clans/clans.yml` oder bei aktivierter Datenbank serverübergreifend über das gesamte Netzwerk.
+- **Lokal oder MySQL/MariaDB**: Speichert standardmäßig lokal in `features/clans/clans.yml` oder bei aktivierter Datenbank serverübergreifend über das gesamte Netzwerk (inkl. **Clan-Konto** in `<prefix>clan_konto` mit automatischer Migration & Live-Sync).
 
 ### 6. Economy, 8-Kategorien-SMP-Markt, Verkaufsmenü, Auktionshaus & Orders, Kristalle & Ränge
 - **GreenAttack-Economy (`features/economy/`)**:
@@ -154,7 +154,7 @@
 - **Eigene Befehle (`features/create-cmds/`)**: `/customcmd <list|reload|create|delete>` registriert komplett eigene Spielbefehle mit Aliasen, Berechtigungen und Aktionen direkt aus `features/create-cmds/config.yml`.
 
 ### 10. MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)
-- **MySQL Player Bridge (`features/mysqlplayerbridge/`)**: Synchronisiert Spielerdaten (Inventar, Endertruhe, Rüstung, Erfahrung, Leben, Trankeffekte, Economy-Guthaben u. a.) nahtlos über mehrere Paper-Server hinweg — inkl. Lock-Schutz (`LOCK_PREFIX`) und konfigurierbarem `kickPlayerOnSyncFail` (bei Neuinstallationen standardmäßig `enabled: false`, bis eine Datenbank eingetragen wird).
+- **MySQL Player Bridge (`features/mysqlplayerbridge/`)**: Synchronisiert Spielerdaten (Inventar, Endertruhe, Rüstung, Erfahrung, Leben, Trankeffekte, Economy-Guthaben, Kristalle sowie **`/konto`-Bankkonten** über `<tableBase>_konto` mit Zeitstempel-Konfliktschutz) nahtlos über mehrere Paper-Server hinweg — inkl. Lock-Schutz (`LOCK_PREFIX`) und konfigurierbarem `kickPlayerOnSyncFail` (bei Neuinstallationen standardmäßig `enabled: false`, bis eine Datenbank eingetragen wird).
 - **`ResilientJdbc` für alle 9 MySQL-/MariaDB-Module** (`Clans`, `Codes`, `Duel`, `GeldMeta`, `Home`, `Msg`, `MySqlPlayerBridge`, `Playtime`, `Teleport`):
   - Speichert automatisch die zuletzt aufgelöste IP jedes Datenbank-Hosts und schaltet bei kurzzeitigen DNS-Störungen (z. B. `Temporary failure in name resolution`) verzögerungsfrei auf die zwischengespeicherte IP um.
   - Wiederholt transiente Verbindungsfehler automatisch und stellt die Verbindung nach einem Serverstart während einer DB-Störung selbstständig im Hintergrund wieder her.

@@ -242,6 +242,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          if (this.subgroupManager != null) {
             this.subgroupManager.configureDatabase(null);
          }
+         KontoFeature kontoDisabled = this.plugin.getKontoFeature();
+         if (kontoDisabled != null) {
+            kontoDisabled.configureClanDatabase(null);
+         }
          this.unregisterPlaceholderExpansion();
       } else if (this.placeholderExpansion == null) {
          this.registerPlaceholderExpansion();
@@ -250,6 +254,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    // ------------------------------------------------------------------ Start / Konfiguration
+
+   public DbSettings getDatabaseSettings() {
+      return this.isEnabled() ? this.dbSettings : null;
+   }
 
    private void applyConfig() {
       this.dbSettings = DbSettings.fromConfig(this.config.getBoolean("database.enabled", false),
@@ -264,6 +272,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       this.bracketColor = color(this.config.getString("bracket-color", "&7"));
       if (this.subgroupManager != null) {
          this.subgroupManager.configureDatabase(this.dbSettings);
+      }
+      KontoFeature konto = this.plugin.getKontoFeature();
+      if (konto != null) {
+         konto.configureClanDatabase(this.isEnabled() ? this.dbSettings : null);
       }
 
       int ownerWeight = Math.max(10, this.config.getInt("owner-weight", 1000));

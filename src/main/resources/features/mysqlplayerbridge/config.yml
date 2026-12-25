@@ -23,7 +23,7 @@ database:
   password: ""
   main-table-name: "player_data"
 
-# Inventory, armor, offhand, GreenAttack/Vault balance and crystals are synced across backends.
+# Inventory, armor, offhand, GreenAttack/Vault balance, crystals and Konto bank accounts are synced across backends.
 # All other data types remain disabled until enabled here.
 sync:
   inventory: true
@@ -41,6 +41,7 @@ sync:
   statistics: false
   vaultEconomy: true
   kristall: true
+  konto: true
 
 syncTask:
   delay: 90

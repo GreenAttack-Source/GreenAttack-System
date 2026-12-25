@@ -147,4 +147,60 @@ class CookieClickerAndKontoTest {
       assertEquals(java.util.List.of(org.bukkit.Material.NETHERITE_SWORD), KontoFeature.filterIconMaterials(sample, "sword"));
       assertEquals(java.util.List.of(org.bukkit.Material.EMERALD_BLOCK), KontoFeature.filterIconMaterials(sample, "emerald block"));
    }
+
+   @Test
+   void kontoAndClanKontoMySqlYamlSerializationAndConflictResolutionWork() {
+      var friendId = java.util.UUID.randomUUID();
+      var bank = new KontoFeature.PlayerBank();
+      bank.updatedAt = 2000L;
+      var slot1 = new KontoFeature.SubAccount(1, "Mein Tresor", org.bukkit.Material.DIAMOND, 12345.67);
+      slot1.members.put(friendId, "Cediber");
+      slot1.history.add("&8[25.12.2026 | 13:30] &a+12.345,67 $ &7(Einzahlung)");
+      bank.subAccounts.put(1, slot1);
+
+      var slot2 = new KontoFeature.SubAccount(2, "Sparkonto", org.bukkit.Material.EMERALD, 500.0);
+      bank.subAccounts.put(2, slot2);
+
+      String yaml = KontoFeature.serializePlayerBankYaml(bank);
+      var restored = KontoFeature.deserializePlayerBankYaml(yaml, 2000L);
+      assertEquals(2, restored.subAccounts.size());
+      assertEquals("Mein Tresor", restored.subAccounts.get(1).name);
+      assertEquals(org.bukkit.Material.DIAMOND, restored.subAccounts.get(1).icon);
+      assertEquals(12345.67, restored.subAccounts.get(1).balance, 0.001);
+      assertEquals("Cediber", restored.subAccounts.get(1).members.get(friendId));
+      assertEquals(1, restored.subAccounts.get(1).history.size());
+      assertEquals(500.0, restored.subAccounts.get(2).balance, 0.001);
+
+      // Newer incoming timestamp wins; older stale incoming cannot overwrite newer data
+      var older = new KontoFeature.PlayerBank();
+      older.updatedAt = 1000L;
+      older.subAccounts.put(1, new KontoFeature.SubAccount(1, "Alt", org.bukkit.Material.GOLD_INGOT, 10.0));
+      assertFalse(KontoFeature.shouldApplyIncomingPlayerBank(restored, older));
+      assertTrue(KontoFeature.shouldApplyIncomingPlayerBank(older, restored));
+
+      // Empty default bank on a fresh server must never beat meaningful bank data
+      var emptyDefault = new KontoFeature.PlayerBank();
+      emptyDefault.updatedAt = 0L;
+      emptyDefault.subAccounts.put(1, new KontoFeature.SubAccount(1, "Haupt-Konto", org.bukkit.Material.GOLD_INGOT, 0.0));
+      assertFalse(KontoFeature.hasMeaningfulPlayerBankData(emptyDefault));
+      assertTrue(KontoFeature.hasMeaningfulPlayerBankData(restored));
+      assertTrue(KontoFeature.shouldApplyIncomingPlayerBank(emptyDefault, restored));
+
+      // Clan-Konto history YAML round-trip & conflict resolution
+      var clanHist = java.util.List.of(
+         "&8[25.12.2026 | 13:20] &a+5.000,00 $ &7von &fTobia",
+         "&8[25.12.2026 | 13:25] &c-1.000,00 $ &7durch &fTobia"
+      );
+      String clanYaml = KontoFeature.serializeClanHistoryYaml(clanHist);
+      assertEquals(clanHist, KontoFeature.deserializeClanHistoryYaml(clanYaml));
+
+      var cbOld = new KontoFeature.ClanBank();
+      cbOld.balance = 100.0;
+      cbOld.updatedAt = 1000L;
+      var cbNew = new KontoFeature.ClanBank();
+      cbNew.balance = 4000.0;
+      cbNew.updatedAt = 2000L;
+      assertTrue(KontoFeature.shouldApplyIncomingClanBank(cbOld, cbNew));
+      assertFalse(KontoFeature.shouldApplyIncomingClanBank(cbNew, cbOld));
+   }
 }
