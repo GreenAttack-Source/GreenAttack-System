@@ -304,8 +304,9 @@ class ClanSubgroupTest {
          prevDistSq = distSq;
       }
 
-      // Large mob (e.g. Happy Ghast width=4.0, height=4.0) needs > 2 blocks half-width clearance
-      assertTrue(MobTeleportUtil.computeClearanceHalfWidth(4.0) >= 2.15);
+      // Large mob (e.g. Happy Ghast width=4.0, height=4.0) uses exact 4x4x4 hitbox clearance (not inflated 5x5x5)
+      assertEquals(2.0, MobTeleportUtil.computeClearanceHalfWidth(4.0), 0.001);
+      assertEquals(4.0, MobTeleportUtil.computeClearanceHeight(4.0), 0.001);
       assertTrue(MobTeleportUtil.isFlyingEntityTypeName("HAPPY_GHAST"));
       assertTrue(MobTeleportUtil.isFlyingEntityTypeName("GHAST"));
       assertFalse(MobTeleportUtil.isFlyingEntityTypeName("HORSE"));
@@ -314,6 +315,11 @@ class ClanSubgroupTest {
       // Room blocked at x=1 -> fails clearance for box [-2..2], passes for small box [-1..0]
       assertFalse(MobTeleportUtil.isBoxClear(-2, 2, 64, 68, -2, 2, (x, y, z) -> x != 1));
       assertTrue(MobTeleportUtil.isBoxClear(-1, 0, 64, 65, -1, 0, (x, y, z) -> x != 1));
+
+      // Zero-loss return server resolution when spawn fails on target server
+      assertEquals("Survival", TeleportFeature.resolveReturnServer("Survival", "Lobby"));
+      assertEquals("Lobby", TeleportFeature.resolveReturnServer("", "Lobby"));
+      assertEquals("Lobby", TeleportFeature.resolveReturnServer("Lobby", "Lobby"));
    }
 
    @Test

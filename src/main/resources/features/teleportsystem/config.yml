@@ -20,7 +20,7 @@ lookup:
 mob-teleport:
   cross-server-enabled: true
   blocked-servers: []
-  transfer-expire-seconds: 120
+  transfer-expire-seconds: 86400
 
 # Die Live-Spielerliste und serverübergreifende Teleports laufen über GreenAttack-System Velocity.
 # Mit aktivierter Datenbank werden Anfragen, Auto-Annahme und Teleport-Verlauf backendübergreifend gespeichert.

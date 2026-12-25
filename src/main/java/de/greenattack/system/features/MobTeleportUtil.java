@@ -32,9 +32,14 @@ final class MobTeleportUtil {
 
    private static final double LEASH_CAPTURE_RADIUS = 16.0;
    private static final int DEFAULT_MAX_RADIUS = 10;
-   private static final int LARGE_MOB_MAX_RADIUS = 14;
+   private static final int LARGE_MOB_MAX_RADIUS = 16;
+   private static final ThreadLocal<Boolean> ALLOWING_RESTORE_SPAWN = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
    private MobTeleportUtil() {
+   }
+
+   static boolean isRestoringCrossServerMob() {
+      return Boolean.TRUE.equals(ALLOWING_RESTORE_SPAWN.get());
    }
 
    @FunctionalInterface
@@ -351,27 +356,40 @@ final class MobTeleportUtil {
       }
    }
 
+   record SpawnCrossServerResult(int spawnedCount, List<SerializedMob> failedMobs) {
+      boolean hasFailures() {
+         return this.failedMobs != null && !this.failedMobs.isEmpty();
+      }
+   }
+
    /**
     * Spawnt aus der Datenbank abgerufene Cross-Server-Mobs hitboxesicher am Zielort,
     * setzt den Spieler wieder aufs Reittier und leint alle angeleinten Mobs erneut an.
+    * Gibt alle fehlgeschlagenen Mobs zurück, damit sie verlustfrei an den Quell-Server
+    * zurückgelegt werden können.
     */
-   static int spawnCrossServerMobs(Plugin plugin, Player player, Location destination, List<SerializedMob> mobs, Consumer<String> feedbackSender) {
-      if (player == null || !player.isOnline() || destination == null || destination.getWorld() == null || mobs == null || mobs.isEmpty()) {
-         return 0;
+   static SpawnCrossServerResult spawnCrossServerMobs(Plugin plugin, Player player, Location destination, List<SerializedMob> mobs, Consumer<String> feedbackSender) {
+      if (mobs == null || mobs.isEmpty()) {
+         return new SpawnCrossServerResult(0, List.of());
+      }
+      if (player == null || !player.isOnline() || destination == null || destination.getWorld() == null) {
+         return new SpawnCrossServerResult(0, new ArrayList<>(mobs));
       }
       Location targetCopy = destination.clone();
-      targetCopy.getChunk().load();
+      loadSurroundingChunks(targetCopy, 1);
       Set<Long> reservedCenters = new HashSet<>();
       List<SerializedMob> ordered = new ArrayList<>(mobs);
       ordered.sort(Comparator.comparingInt(m -> m.isVehicle() ? 0 : 1));
 
       int spawnedCount = 0;
-      int failedCount = 0;
+      List<SerializedMob> failedMobs = new ArrayList<>();
       String sourceServer = "";
 
       for (SerializedMob mob : ordered) {
          if (mob == null || !mob.isValid()) {
-            failedCount++;
+            if (mob != null) {
+               failedMobs.add(mob);
+            }
             continue;
          }
          if (sourceServer.isEmpty() && mob.sourceServer() != null && !mob.sourceServer().isBlank()) {
@@ -381,8 +399,11 @@ final class MobTeleportUtil {
          boolean aquatic = isAquaticEntityTypeName(mob.entityType());
          Location safeLoc = findNearestSafeMobSpot(targetCopy, mob.width(), mob.height(), flying, aquatic, reservedCenters);
          if (safeLoc == null) {
-            // Beim Cross-Server-Transfer ist der Mob auf dem Quell-Server bereits entfernt -> Fallback am Spieler, damit kein Mob verloren geht
+            // Beim Cross-Server-Transfer Fallback am Spieler (bei fliegenden Mobs +1 Block höher), damit kein Mob verloren geht
             safeLoc = targetCopy.clone();
+            if (flying) {
+               safeLoc.add(0.0, 1.0, 0.0);
+            }
             safeLoc.setYaw(player.getLocation().getYaw());
             safeLoc.setPitch(0.0f);
          } else {
@@ -390,11 +411,24 @@ final class MobTeleportUtil {
             safeLoc.setPitch(0.0f);
          }
 
+         loadSurroundingChunks(safeLoc, mob.width() >= 2.0 ? 1 : 0);
+
          try {
-            EntitySnapshot snapshot = Bukkit.getEntityFactory().createEntitySnapshot(mob.snapshotNbt());
-            Entity spawned = snapshot.createEntity(safeLoc);
+            Entity spawned;
+            ALLOWING_RESTORE_SPAWN.set(Boolean.TRUE);
+            try {
+               EntitySnapshot snapshot = Bukkit.getEntityFactory().createEntitySnapshot(mob.snapshotNbt());
+               spawned = snapshot.createEntity(safeLoc);
+            } finally {
+               ALLOWING_RESTORE_SPAWN.set(Boolean.FALSE);
+            }
             if (spawned == null || !spawned.isValid()) {
-               failedCount++;
+               failedMobs.add(mob);
+               if (plugin != null) {
+                  plugin.getLogger().warning("[Mob-Teleport] Cross-Server-Mob (" + mob.entityType() + ") war nach createEntity ungültig bei "
+                     + safeLoc.getWorld().getName() + " " + safeLoc.getBlockX() + "," + safeLoc.getBlockY() + "," + safeLoc.getBlockZ()
+                     + " (spawned=" + (spawned != null) + ", chunkLoaded=" + safeLoc.getChunk().isLoaded() + ").");
+               }
                continue;
             }
             spawnedCount++;
@@ -402,7 +436,7 @@ final class MobTeleportUtil {
 
             if (mob.isVehicle()) {
                if (player.isOnline() && player.getWorld().equals(safeLoc.getWorld())
-                  && player.getLocation().distanceSquared(safeLoc) <= 64.0) {
+                  && player.getLocation().distanceSquared(safeLoc) <= 100.0) {
                   player.teleport(safeLoc);
                   spawned.addPassenger(player);
                }
@@ -411,24 +445,39 @@ final class MobTeleportUtil {
                setLeashHolderSafe(spawned, player);
             }
          } catch (RuntimeException exception) {
-            failedCount++;
+            failedMobs.add(mob);
             if (plugin != null) {
-               plugin.getLogger().warning("Cross-Server-Mob (" + mob.entityType() + ") konnte nicht gespawnt werden: " + exception.getMessage());
+               plugin.getLogger().warning("[Mob-Teleport] Cross-Server-Mob (" + mob.entityType() + ") konnte nicht gespawnt werden: " + exception.getMessage());
             }
          }
       }
 
       if (feedbackSender != null) {
          String fromSuffix = sourceServer.isEmpty() ? "" : " &avon &e" + sourceServer;
-         if (spawnedCount > 0 && failedCount == 0) {
+         if (spawnedCount > 0 && failedMobs.isEmpty()) {
             feedbackSender.accept("&a+ &e" + spawnedCount + " &aMob(s) wurden sicher" + fromSuffix + " &amitgebracht.");
          } else if (spawnedCount > 0) {
-            feedbackSender.accept("&a+ &e" + spawnedCount + " &aMob(s)" + fromSuffix + " &amitgebracht &8(&e" + failedCount + " &ckonnten nicht geladen werden&8).");
-         } else if (failedCount > 0) {
-            feedbackSender.accept("&cDeine serverübergreifenden Mobs (&e" + failedCount + "&c) konnten auf diesem Server nicht geladen werden.");
+            feedbackSender.accept("&a+ &e" + spawnedCount + " &aMob(s)" + fromSuffix + " &amitgebracht &8(&e" + failedMobs.size() + " &ckonnten hier nicht spawnen — wurden sicher für die Rückkehr gespeichert&8).");
+         } else if (!failedMobs.isEmpty()) {
+            String returnHint = sourceServer.isEmpty() ? "deinem Quell-Server" : "&e" + sourceServer;
+            feedbackSender.accept("&cDein(e) Mob(s) (&e" + failedMobs.size() + "&c) konnten auf diesem Server nicht gespawnt werden — sie wurden sicher für deine Rückkehr auf " + returnHint + " &cgespeichert!");
          }
       }
-      return spawnedCount;
+      return new SpawnCrossServerResult(spawnedCount, failedMobs);
+   }
+
+   private static void loadSurroundingChunks(Location center, int chunkRadius) {
+      if (center == null || center.getWorld() == null) {
+         return;
+      }
+      World world = center.getWorld();
+      int cx = center.getBlockX() >> 4;
+      int cz = center.getBlockZ() >> 4;
+      for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
+         for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+            world.getChunkAt(cx + dx, cz + dz).load(true);
+         }
+      }
    }
 
    /** Sucht im kleinstmöglichen Radius rund um center eine freie Position, in die die volle Hitbox des Mobs passt. */
@@ -456,7 +505,7 @@ final class MobTeleportUtil {
       double fullH = computeClearanceHeight(safeHeight);
       int maxRadius = safeWidth >= 2.0 ? LARGE_MOB_MAX_RADIUS : DEFAULT_MAX_RADIUS;
       int[] yOffsets = flying
-         ? new int[]{1, 2, 0, 3, 4, -1, 5, 6, -2}
+         ? new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8, -1, -2}
          : new int[]{0, 1, -1, 2, -2, 3, -3, 4, -4};
 
       int baseX = center.getBlockX();
@@ -464,13 +513,14 @@ final class MobTeleportUtil {
       int baseZ = center.getBlockZ();
       int minWorldY = world.getMinHeight() + 1;
       int maxWorldY = world.getMaxHeight() - (int) Math.ceil(fullH) - 1;
+      boolean evenLarge = safeWidth >= 2.0 && Math.abs(safeWidth - Math.rint(safeWidth)) < 0.05 && (((int) Math.rint(safeWidth)) % 2 == 0);
 
       List<int[]> spiral = generateSortedSpiralOffsets(maxRadius);
       for (int[] xz : spiral) {
          int cxBlock = baseX + xz[0];
          int czBlock = baseZ + xz[1];
-         double cx = cxBlock + 0.5;
-         double cz = czBlock + 0.5;
+         double cx = evenLarge ? cxBlock : (cxBlock + 0.5);
+         double cz = evenLarge ? czBlock : (czBlock + 0.5);
 
          for (int dy : yOffsets) {
             int cyBlock = baseY + dy;
@@ -481,10 +531,10 @@ final class MobTeleportUtil {
                continue;
             }
 
-            int minX = (int) Math.floor(cx - halfW);
-            int maxX = (int) Math.floor(cx + halfW);
-            int minZ = (int) Math.floor(cz - halfW);
-            int maxZ = (int) Math.floor(cz + halfW);
+            int minX = (int) Math.floor(cx - halfW + 0.01);
+            int maxX = (int) Math.floor(cx + halfW - 0.01);
+            int minZ = (int) Math.floor(cz - halfW + 0.01);
+            int maxZ = (int) Math.floor(cz + halfW - 0.01);
             int maxY = cyBlock + Math.max(0, (int) Math.ceil(fullH) - 1);
 
             if (!isBoxClear(minX, maxX, cyBlock, maxY, minZ, maxZ, (bx, by, bz) -> isPassableBlock(world.getBlockAt(bx, by, bz), aquatic))) {
@@ -502,11 +552,18 @@ final class MobTeleportUtil {
    }
 
    static double computeClearanceHalfWidth(double entityWidth) {
-      return Math.max(0.35, entityWidth / 2.0) + 0.15;
+      if (entityWidth >= 2.0) {
+         // Große Mobs (z. B. Happy Ghast 4x4) exakt nach ihrer echten Hitbox prüfen (4x4 statt aufgeblasener 5x5)
+         return entityWidth / 2.0;
+      }
+      return Math.max(0.35, entityWidth / 2.0) + 0.1;
    }
 
    static double computeClearanceHeight(double entityHeight) {
-      return Math.max(0.6, entityHeight) + 0.1;
+      if (entityHeight >= 2.0) {
+         return entityHeight;
+      }
+      return Math.max(0.6, entityHeight) + 0.05;
    }
 
    static boolean isBoxClear(int minX, int maxX, int minY, int maxY, int minZ, int maxZ, BlockPassablePredicate predicate) {

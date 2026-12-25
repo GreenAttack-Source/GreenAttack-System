@@ -37,7 +37,9 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.messaging.PluginMessageListener;
@@ -122,7 +124,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       changed |= this.addDefault("lookup.display-entries", 10);
       changed |= this.addDefault("mob-teleport.cross-server-enabled", true);
       changed |= this.addDefault("mob-teleport.blocked-servers", List.of());
-      changed |= this.addDefault("mob-teleport.transfer-expire-seconds", 120);
+      changed |= this.addDefault("mob-teleport.transfer-expire-seconds", 86400);
       changed |= this.addDefault("database.enabled", false);
       changed |= this.addDefault("database.jdbc-url", "");
       changed |= this.addDefault("database.host", "");
@@ -332,7 +334,7 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          return CrossServerMobStageResult.BLOCKED_OR_FAILED;
       }
 
-      long expireMillis = Math.max(30L, Math.min(600L, this.config.getLong("mob-teleport.transfer-expire-seconds", 120L))) * 1000L;
+      long expireMillis = Math.max(300L, Math.min(604800L, this.config.getLong("mob-teleport.transfer-expire-seconds", 86400L))) * 1000L;
       try (Connection connection = this.openDatabaseConnection()) {
          connection.setAutoCommit(false);
          try {
@@ -427,24 +429,169 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
          try {
             List<MobTeleportUtil.SerializedMob> claimed = this.claimMobTransfersFromDb(playerId, localTargetServer, null);
             if (claimed.isEmpty()) {
+               // Falls ein früherer Serverwechsel von DIESEM Server fehlgeschlagen/abgebrochen ist (> 10s her)
+               // und der Spieler zurück auf dem Quell-Server ist, Mobs automatisch hier wiederherstellen!
+               List<MobTeleportUtil.SerializedMob> abandoned = this.claimAbandonedSourceMobsFromDb(playerId, localTargetServer);
+               if (abandoned.isEmpty()) {
+                  return;
+               }
+               Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+                  Player online = Bukkit.getPlayer(playerId);
+                  if (online == null || !online.isOnline()) {
+                     this.requeueFailedMobsAsync(playerId, abandoned, localTargetServer);
+                     return;
+                  }
+                  MobTeleportUtil.SpawnCrossServerResult res = MobTeleportUtil.spawnCrossServerMobs(
+                     this.plugin, online, online.getLocation(), abandoned, msg -> this.send(online, msg)
+                  );
+                  if (res.spawnedCount() > 0) {
+                     this.send(online, "&eDein vorheriger Serverwechsel wurde abgebrochen — &a" + res.spawnedCount() + " &eMob(s) wurden sicher auf &6" + localTargetServer + " &ewiederhergestellt!");
+                  }
+                  if (res.hasFailures()) {
+                     this.requeueFailedMobsAsync(playerId, res.failedMobs(), localTargetServer);
+                  }
+               }, 2L);
                return;
             }
             Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
                Player online = Bukkit.getPlayer(playerId);
                if (online == null || !online.isOnline()) {
+                  // Spieler während der 2 Ticks offline -> verlustfrei zurück in DB für Rückkehr/erneuten Join!
+                  this.requeueFailedMobsAsync(playerId, claimed, localTargetServer);
                   return;
                }
                Location spawnCenter = (fixedArrival != null && fixedArrival.getWorld() != null && fixedArrival.getWorld().equals(online.getWorld()))
                   ? fixedArrival
                   : online.getLocation();
-               int spawned = MobTeleportUtil.spawnCrossServerMobs(this.plugin, online, spawnCenter, claimed, msg -> this.send(online, msg));
-               this.plugin.getLogger().info("[Mob-Teleport] " + online.getName() + ": " + spawned + "/" + claimed.size()
+               MobTeleportUtil.SpawnCrossServerResult res = MobTeleportUtil.spawnCrossServerMobs(
+                  this.plugin, online, spawnCenter, claimed, msg -> this.send(online, msg)
+               );
+               this.plugin.getLogger().info("[Mob-Teleport] " + online.getName() + ": " + res.spawnedCount() + "/" + claimed.size()
                   + " Mob(s) aus Datenbank auf '" + localTargetServer + "' gespawnt.");
+               if (res.hasFailures()) {
+                  this.requeueFailedMobsAsync(playerId, res.failedMobs(), localTargetServer);
+               }
             }, 2L);
          } finally {
             this.deliveringCrossServerMobs.remove(playerId);
          }
       });
+   }
+
+   static String resolveReturnServer(String originalSourceServer, String failedTargetServer) {
+      if (originalSourceServer != null && !originalSourceServer.isBlank()
+         && !originalSourceServer.equalsIgnoreCase(failedTargetServer == null ? "" : failedTargetServer)) {
+         return originalSourceServer.trim();
+      }
+      return failedTargetServer == null ? "" : failedTargetServer.trim();
+   }
+
+   private void requeueFailedMobsAsync(UUID playerId, List<MobTeleportUtil.SerializedMob> failedMobs, String failedTargetServer) {
+      if (playerId == null || failedMobs == null || failedMobs.isEmpty() || !this.mysqlEnabled) {
+         return;
+      }
+      long sevenDaysMs = 7L * 24L * 3600L * 1000L;
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+         try (Connection connection = this.openDatabaseConnection()) {
+            connection.setAutoCommit(false);
+            try (PreparedStatement insert = connection.prepareStatement(
+               "INSERT INTO greenattack_mob_transfers (player_uuid,target_server,source_server,mob_kind,entity_type,entity_width,entity_height,snapshot_nbt,created_at,expires_at) "
+                  + "VALUES (?,?,?,?,?,?,?,?,UNIX_TIMESTAMP()*1000,(UNIX_TIMESTAMP()*1000) + ?)"
+            )) {
+               for (MobTeleportUtil.SerializedMob mob : failedMobs) {
+                  String returnTarget = resolveReturnServer(mob.sourceServer(), failedTargetServer);
+                  insert.setString(1, playerId.toString());
+                  insert.setString(2, returnTarget);
+                  insert.setString(3, failedTargetServer == null ? "" : failedTargetServer);
+                  insert.setString(4, mob.kind());
+                  insert.setString(5, mob.entityType());
+                  insert.setDouble(6, mob.width());
+                  insert.setDouble(7, mob.height());
+                  insert.setString(8, mob.snapshotNbt());
+                  insert.setLong(9, sevenDaysMs);
+                  insert.addBatch();
+               }
+               insert.executeBatch();
+               connection.commit();
+               this.plugin.getLogger().warning("[Mob-Teleport] " + failedMobs.size() + " fehlgeschlagene(s) Mob(s) von " + playerId
+                  + " wurden verlustfrei für Rückkehr zurück in greenattack_mob_transfers gespeichert.");
+            } catch (SQLException | RuntimeException exception) {
+               try {
+                  connection.rollback();
+               } catch (SQLException ignored) {
+               }
+               this.plugin.getLogger().severe("[Mob-Teleport] Rücksicherung fehlgeschlagener Mobs fehlgeschlagen: " + exception.getMessage());
+            }
+         } catch (SQLException exception) {
+            this.plugin.getLogger().severe("[Mob-Teleport] DB-Verbindung für Rücksicherung fehlgeschlagen: " + exception.getMessage());
+         }
+      });
+   }
+
+   private List<MobTeleportUtil.SerializedMob> claimAbandonedSourceMobsFromDb(UUID playerId, String localSourceServer) {
+      if (!this.mysqlEnabled || localSourceServer == null || localSourceServer.isBlank()) {
+         return List.of();
+      }
+      List<MobTeleportUtil.SerializedMob> result = new ArrayList<>();
+      List<Long> claimedIds = new ArrayList<>();
+      try (Connection connection = this.openDatabaseConnection()) {
+         connection.setAutoCommit(false);
+         try {
+            String sql = "SELECT id,source_server,mob_kind,entity_type,entity_width,entity_height,snapshot_nbt FROM greenattack_mob_transfers "
+               + "WHERE player_uuid=? AND LOWER(source_server)=LOWER(?) AND LOWER(target_server)<>LOWER(?) "
+               + "AND created_at <= (UNIX_TIMESTAMP()*1000 - 10000) AND expires_at >= (UNIX_TIMESTAMP()*1000) ORDER BY id ASC FOR UPDATE";
+            try (PreparedStatement select = connection.prepareStatement(sql)) {
+               select.setString(1, playerId.toString());
+               select.setString(2, localSourceServer);
+               select.setString(3, localSourceServer);
+               try (ResultSet rs = select.executeQuery()) {
+                  while (rs.next()) {
+                     claimedIds.add(rs.getLong("id"));
+                     result.add(new MobTeleportUtil.SerializedMob(
+                        rs.getString("mob_kind"),
+                        rs.getString("entity_type"),
+                        rs.getDouble("entity_width"),
+                        rs.getDouble("entity_height"),
+                        rs.getString("snapshot_nbt"),
+                        rs.getString("source_server")
+                     ));
+                  }
+               }
+            }
+            if (!claimedIds.isEmpty()) {
+               StringBuilder placeholders = new StringBuilder();
+               for (int i = 0; i < claimedIds.size(); i++) {
+                  if (i > 0) {
+                     placeholders.append(',');
+                  }
+                  placeholders.append('?');
+               }
+               try (PreparedStatement del = connection.prepareStatement("DELETE FROM greenattack_mob_transfers WHERE id IN (" + placeholders + ")")) {
+                  for (int i = 0; i < claimedIds.size(); i++) {
+                     del.setLong(i + 1, claimedIds.get(i));
+                  }
+                  del.executeUpdate();
+               }
+            }
+            connection.commit();
+         } catch (SQLException | RuntimeException exception) {
+            try {
+               connection.rollback();
+            } catch (SQLException ignored) {
+            }
+            return List.of();
+         }
+      } catch (SQLException exception) {
+         return List.of();
+      }
+      return result;
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST)
+   public void onCrossServerMobRestoreSpawn(CreatureSpawnEvent event) {
+      if (MobTeleportUtil.isRestoringCrossServerMob() && event.isCancelled()) {
+         event.setCancelled(false);
+      }
    }
 
    private List<MobTeleportUtil.SerializedMob> claimMobTransfersFromDb(UUID playerId, String targetServer, String requiredSourceServer) {
