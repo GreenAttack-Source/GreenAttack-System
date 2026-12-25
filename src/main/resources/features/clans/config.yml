@@ -68,6 +68,12 @@ color-currency: crystals     # crystals oder economy; gilt fuer beide Tag-Farbpr
 color-cost-normal: free      # Preis fuer eine Standardfarbe; Zahl oder free
 color-cost-hex: free         # Preis fuer Hex-Farbe/Farbverlauf; Zahl oder free
 
+# Clan-Upgrades (Start: 0 Upgrades, unendlich ausbaubar; Preis verdoppelt sich pro Stufe)
+upgrades:
+  enabled: true
+  base-cost: 250000          # Preis fuer Upgrade #1 (Standard: 250.000)
+  multiplier: 2.0            # Preisfaktor pro weiterer Stufe (2.0 = Verdopplung: 250k -> 500k -> 1M -> 2M ...)
+
 # ---------------------------------------------------------------------------
 # Aussehen: der Tag erscheint immer in GROSSBUCHSTABEN als [TAG].
 # ---------------------------------------------------------------------------

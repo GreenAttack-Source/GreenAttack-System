@@ -172,8 +172,13 @@ final class ClanModel {
       final String tagStyle;
       final long createdAt;
       final JoinMode joinMode;
+      final int upgradeLevel;
 
       ClanData(String key, String name, String tag, String color, String tagStyle, long createdAt, JoinMode joinMode) {
+         this(key, name, tag, color, tagStyle, createdAt, joinMode, 0);
+      }
+
+      ClanData(String key, String name, String tag, String color, String tagStyle, long createdAt, JoinMode joinMode, int upgradeLevel) {
          this.key = key;
          this.name = name;
          this.tag = tag;
@@ -181,6 +186,7 @@ final class ClanModel {
          this.tagStyle = "bold".equalsIgnoreCase(tagStyle) ? "bold" : "normal";
          this.createdAt = createdAt;
          this.joinMode = joinMode == null ? JoinMode.INVITE : joinMode;
+         this.upgradeLevel = Math.max(0, upgradeLevel);
       }
    }
 

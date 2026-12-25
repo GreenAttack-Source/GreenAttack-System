@@ -9,14 +9,17 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Sortier-, Punkte- und Placeholder-Logik für die Top-Clan-Rangliste (/clan top GUI & %clan_top_*%).
- * Vollständig unabhängig von Bukkit-Laufzeitklassen, damit alle Sortierungen und Platzhalter
- * direkt per JUnit-5 getestet werden können.
+ * Sortier-, Upgrade-Preis- und Placeholder-Logik für die Top-Clan-Rangliste (/clan top GUI,
+ * /clan upgrades & %clan_top_*%). Vollständig unabhängig von Bukkit-Laufzeitklassen für JUnit-5.
  */
 final class ClanTopRanking {
 
+   static final double DEFAULT_UPGRADE_BASE_COST = 250_000.0;
+   static final double DEFAULT_UPGRADE_MULTIPLIER = 2.0;
+   static final double MAX_SAFE_UPGRADE_COST = 1.0e15;
+
    enum TopSortMode {
-      SCORE("score", "Macht-Score", "Gesamtwertung aus Mitgliedern, Chunks, Untergruppen & Clan-Konto"),
+      UPGRADES("upgrades", "Upgrades", "Sortiert nach der höchsten Clan-Upgrade-Stufe"),
       BALANCE("konto", "Clan-Konto", "Sortiert nach dem höchsten Guthaben im Clan-Konto"),
       MEMBERS("mitglieder", "Mitglieder", "Sortiert nach den meisten Clan-Mitgliedern"),
       CHUNKS("chunks", "Clan-Chunks", "Sortiert nach den meisten gesicherten Clan-Chunks");
@@ -33,7 +36,7 @@ final class ClanTopRanking {
 
       static TopSortMode parse(String raw) {
          if (raw == null || raw.isBlank()) {
-            return SCORE;
+            return UPGRADES;
          }
          switch (raw.trim().toLowerCase(Locale.ROOT)) {
             case "konto":
@@ -53,13 +56,15 @@ final class ClanTopRanking {
             case "land":
             case "gebiet":
                return CHUNKS;
+            case "upgrades":
+            case "upgrade":
+            case "level":
+            case "stufe":
             case "score":
             case "macht":
-            case "power":
-            case "gesamt":
             case "top":
             default:
-               return SCORE;
+               return UPGRADES;
          }
       }
    }
@@ -80,7 +85,7 @@ final class ClanTopRanking {
       int homes,
       double balance,
       String balanceLabel,
-      long score,
+      int upgradeLevel,
       long createdAt,
       JoinMode joinMode
    ) {
@@ -89,7 +94,7 @@ final class ClanTopRanking {
             newRank, this.clanKey, this.name, this.tagPlain, this.formattedTag,
             this.ownerUuid, this.ownerName, this.ownerOnline, this.members, this.onlineMembers,
             this.chunks, this.subgroups, this.homes, this.balance, this.balanceLabel,
-            this.score, this.createdAt, this.joinMode
+            this.upgradeLevel, this.createdAt, this.joinMode
          );
       }
    }
@@ -101,22 +106,43 @@ final class ClanTopRanking {
    }
 
    /**
-    * Transparenter Clan-Macht-Score:
-    * 100 Pkt. pro Mitglied + 25 Pkt. pro Chunk + 50 Pkt. pro Untergruppe + 1 Pkt. pro 1.000$ im Clan-Konto.
+    * Preis für das nächste Upgrade (currentLevel -> currentLevel + 1).
+    * Standard: Upgrade #1 (Level 0->1) = 250.000 $, jede weitere Stufe verdoppelt sich (2x) bis ins Unendliche.
+    * Gibt -1.0 zurück, falls der Preis das sichere Zahlenlimit (1e15) überschreitet.
     */
-   static long computePowerScore(int members, int chunks, int subgroups, double balance) {
-      long memberPts = Math.max(0, members) * 100L;
-      long chunkPts = Math.max(0, chunks) * 25L;
-      long subPts = Math.max(0, subgroups) * 50L;
-      long moneyPts = (balance > 0.0 && Double.isFinite(balance)) ? (long) Math.floor(balance / 1000.0) : 0L;
-      return memberPts + chunkPts + subPts + moneyPts;
+   static double computeNextUpgradeCost(int currentLevel, double baseCost, double multiplier) {
+      int safeLevel = Math.max(0, currentLevel);
+      double safeBase = (Double.isFinite(baseCost) && baseCost > 0.0) ? baseCost : DEFAULT_UPGRADE_BASE_COST;
+      double safeMult = (Double.isFinite(multiplier) && multiplier >= 1.0) ? multiplier : DEFAULT_UPGRADE_MULTIPLIER;
+      double raw = safeBase * Math.pow(safeMult, safeLevel);
+      if (!Double.isFinite(raw) || raw > MAX_SAFE_UPGRADE_COST) {
+         return -1.0;
+      }
+      return Math.rint(raw * 100.0) / 100.0;
+   }
+
+   /** Summe aller bisher für 0..currentLevel investierten Upgrade-Kosten. */
+   static double computeTotalUpgradeInvestment(int currentLevel, double baseCost, double multiplier) {
+      int safeLevel = Math.max(0, currentLevel);
+      if (safeLevel == 0) {
+         return 0.0;
+      }
+      double sum = 0.0;
+      for (int i = 0; i < safeLevel; i++) {
+         double step = computeNextUpgradeCost(i, baseCost, multiplier);
+         if (step < 0.0 || !Double.isFinite(sum + step) || (sum + step) > MAX_SAFE_UPGRADE_COST * 10.0) {
+            return MAX_SAFE_UPGRADE_COST * 10.0;
+         }
+         sum += step;
+      }
+      return Math.rint(sum * 100.0) / 100.0;
    }
 
    static List<RankedClan> sortAndRank(List<RankedClan> input, TopSortMode mode) {
       if (input == null || input.isEmpty()) {
          return List.of();
       }
-      TopSortMode safeMode = mode == null ? TopSortMode.SCORE : mode;
+      TopSortMode safeMode = mode == null ? TopSortMode.UPGRADES : mode;
       List<RankedClan> copy = new ArrayList<>(input);
       Comparator<RankedClan> primary;
       switch (safeMode) {
@@ -130,14 +156,16 @@ final class ClanTopRanking {
          case CHUNKS:
             primary = Comparator.comparingInt(RankedClan::chunks).reversed();
             break;
-         case SCORE:
+         case UPGRADES:
          default:
-            primary = Comparator.comparingLong(RankedClan::score).reversed();
+            primary = Comparator.comparingInt(RankedClan::upgradeLevel).reversed();
             break;
       }
       copy.sort(primary
-         .thenComparing(Comparator.comparingLong(RankedClan::score).reversed())
+         .thenComparing(Comparator.comparingInt(RankedClan::upgradeLevel).reversed())
+         .thenComparing(Comparator.comparingDouble(RankedClan::balance).reversed())
          .thenComparing(Comparator.comparingInt(RankedClan::members).reversed())
+         .thenComparing(Comparator.comparingInt(RankedClan::chunks).reversed())
          .thenComparing(c -> c.name() == null ? "" : c.name().toLowerCase(Locale.ROOT)));
 
       List<RankedClan> ranked = new ArrayList<>(copy.size());
@@ -147,14 +175,14 @@ final class ClanTopRanking {
       return ranked;
    }
 
-   static String formatScore(long score) {
-      return NumberFormat.getIntegerInstance(Locale.GERMANY).format(Math.max(0L, score));
+   static String formatInt(long value) {
+      return NumberFormat.getIntegerInstance(Locale.GERMANY).format(Math.max(0L, value));
    }
 
    /**
     * Parst Placeholder-Parameter wie:
-    * - "top_1_name", "top_1_tag", "top_1_tag_plain", "top_1_owner", "top_1_balance", "top_1_members", "top_1_chunks", "top_1_score"
-    * - "top_konto_1_owner", "top_members_2_tag", "top_chunks_3_chunks", "top_score_1_score"
+    * - "top_1_name", "top_1_tag", "top_1_tag_plain", "top_1_owner", "top_1_upgrades", "top_1_balance", "top_1_members", "top_1_chunks"
+    * - "top_upgrades_1_owner", "top_konto_2_balance", "top_members_3_tag", "top_chunks_1_chunks"
     */
    static TopPlaceholderQuery parseTopPlaceholder(String parameter) {
       if (parameter == null) {
@@ -177,29 +205,19 @@ final class ClanTopRanking {
       Integer directRank = tryParseRank(parts[0]);
       if (directRank != null) {
          String field = parts.length == 2 ? parts[1] : parts[1] + "_" + parts[2];
-         return new TopPlaceholderQuery(TopSortMode.SCORE, directRank, field);
+         return new TopPlaceholderQuery(TopSortMode.UPGRADES, directRank, field);
       }
 
       // Form B: top_<category>_<rank>_<field>
       if (parts.length < 3) {
          return null;
       }
-      int secondUnderscore = parts[2].indexOf('_');
-      String rankToken;
-      String field;
-      if (secondUnderscore > 0) {
-         rankToken = parts[1];
-         field = parts[2];
-      } else {
-         rankToken = parts[1];
-         field = parts[2];
-      }
-      Integer catRank = tryParseRank(rankToken);
+      Integer catRank = tryParseRank(parts[1]);
       if (catRank == null) {
          return null;
       }
       TopSortMode mode = TopSortMode.parse(parts[0]);
-      return new TopPlaceholderQuery(mode, catRank, field);
+      return new TopPlaceholderQuery(mode, catRank, parts[2]);
    }
 
    static String resolveTopField(List<RankedClan> ranked, int rank1Based, String field) {
@@ -231,9 +249,12 @@ final class ClanTopRanking {
          case "subgroups":
          case "untergruppen":
             return entry == null ? "0" : Integer.toString(entry.subgroups());
+         case "upgrades":
+         case "upgrade":
+         case "level":
          case "score":
          case "macht":
-            return entry == null ? "0" : formatScore(entry.score());
+            return entry == null ? "0" : formatInt(entry.upgradeLevel());
          default:
             return null;
       }

@@ -283,6 +283,40 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
       return next;
    }
 
+   /** Bucht einen festen Betrag atomar vom Clan-Konto ab (z. B. fuer Clan-Upgrades). */
+   public synchronized boolean spendFromClanKonto(String clanKey, double rawAmount, String actorName, String reason) {
+      if (!this.isClanKontoEnabled() || clanKey == null || clanKey.isBlank() || !Double.isFinite(rawAmount) || rawAmount <= 0.0) {
+         return false;
+      }
+      String key = clanKey.toLowerCase(Locale.ROOT);
+      this.refreshSingleClanBankFromDb(key);
+      ClanBank bank = this.clanBanks.computeIfAbsent(key, k -> new ClanBank());
+      double cost = round2(rawAmount);
+      if (bank.balance + 0.0001 < cost) {
+         return false;
+      }
+      bank.balance = round2(Math.max(0.0, bank.balance - cost));
+      String note = (reason == null || reason.isBlank()) ? "Ausgabe" : reason;
+      bank.addHistory(this.historyLine("&c-" + this.formatMoney(cost) + " &7(" + note + " durch &e" + actorName + "&7)"), this.maxClanHistory());
+      this.markClanBankDirtyAndSync(key, bank);
+      return true;
+   }
+
+   /** Erstattet einen zuvor abgebuchten Betrag bei einem Speicherfehler verlustfrei aufs Clan-Konto zurueck. */
+   public synchronized void refundToClanKonto(String clanKey, double rawAmount, String actorName, String reason) {
+      if (!this.isClanKontoEnabled() || clanKey == null || clanKey.isBlank() || !Double.isFinite(rawAmount) || rawAmount <= 0.0) {
+         return;
+      }
+      String key = clanKey.toLowerCase(Locale.ROOT);
+      this.refreshSingleClanBankFromDb(key);
+      ClanBank bank = this.clanBanks.computeIfAbsent(key, k -> new ClanBank());
+      double amount = round2(rawAmount);
+      bank.balance = round2(bank.balance + amount);
+      String note = (reason == null || reason.isBlank()) ? "Rückerstattung" : reason;
+      bank.addHistory(this.historyLine("&a+" + this.formatMoney(amount) + " &7(" + note + " für &e" + actorName + "&7)"), this.maxClanHistory());
+      this.markClanBankDirtyAndSync(key, bank);
+   }
+
    public void openAdminClanHistoryGui(Player admin, String clanKey, String clanLabel) {
       if (admin == null || clanKey == null || clanKey.isBlank()) {
          return;

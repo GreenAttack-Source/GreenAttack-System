@@ -63,6 +63,12 @@ interface ClanStorage {
 
    void setJoinMode(String clanKey, JoinMode mode) throws Exception;
 
+   /** Erhoeht das Upgrade-Level atomar von expectedLevel auf expectedLevel + 1; gibt neues Level oder -1 bei Konflikt zurueck. */
+   int incrementUpgradeLevel(String clanKey, int expectedLevel) throws Exception;
+
+   /** Setzt das Upgrade-Level eines Clans direkt (z. B. per Admin-Befehl). */
+   void setUpgradeLevel(String clanKey, int level) throws Exception;
+
    RoleResult createRole(String clanKey, RoleData role, int maxCustomRoles) throws Exception;
 
    void updateRole(String clanKey, String roleKey, int weight, Set<String> permissions) throws Exception;
@@ -198,7 +204,7 @@ interface ClanStorage {
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + this.clans + " ("
                + "clan_key VARCHAR(24) NOT NULL, clan_name VARCHAR(24) NOT NULL, tag VARCHAR(8) NOT NULL, tag_key VARCHAR(8) NOT NULL, "
                + "color VARCHAR(128) NOT NULL, tag_style VARCHAR(16) NOT NULL DEFAULT 'normal', created_at BIGINT NOT NULL, "
-               + "join_mode VARCHAR(8) NOT NULL DEFAULT 'invite', "
+               + "join_mode VARCHAR(8) NOT NULL DEFAULT 'invite', upgrade_level INT NOT NULL DEFAULT 0, "
                + "PRIMARY KEY (clan_key), UNIQUE KEY uk_tag_key (tag_key)) DEFAULT CHARSET=utf8mb4");
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + this.members + " ("
                + "player_uuid CHAR(36) NOT NULL, player_name VARCHAR(32) NOT NULL, clan_key VARCHAR(24) NOT NULL, "
@@ -232,6 +238,13 @@ interface ClanStorage {
             }
             try {
                statement.executeUpdate("ALTER TABLE " + this.clans + " ADD COLUMN tag_style VARCHAR(16) NOT NULL DEFAULT 'normal'");
+            } catch (SQLException exception) {
+               if (exception.getErrorCode() != 1060 && !"42S21".equals(exception.getSQLState())) {
+                  throw exception;
+               }
+            }
+            try {
+               statement.executeUpdate("ALTER TABLE " + this.clans + " ADD COLUMN upgrade_level INT NOT NULL DEFAULT 0");
             } catch (SQLException exception) {
                if (exception.getErrorCode() != 1060 && !"42S21".equals(exception.getSQLState())) {
                   throw exception;
@@ -350,11 +363,11 @@ interface ClanStorage {
       public Snapshot loadSnapshot() throws SQLException {
          return this.read(connection -> {
             Map<String, ClanData> clanMap = new LinkedHashMap<>();
-            try (PreparedStatement statement = connection.prepareStatement("SELECT clan_key, clan_name, tag, color, tag_style, created_at, join_mode FROM " + this.clans);
+            try (PreparedStatement statement = connection.prepareStatement("SELECT clan_key, clan_name, tag, color, tag_style, created_at, join_mode, upgrade_level FROM " + this.clans);
                ResultSet rows = statement.executeQuery()) {
                while (rows.next()) {
                   clanMap.put(rows.getString(1), new ClanData(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4),
-                     rows.getString(5), rows.getLong(6), JoinMode.parse(rows.getString(7))));
+                     rows.getString(5), rows.getLong(6), JoinMode.parse(rows.getString(7)), rows.getInt(8)));
                }
             }
             List<String> roleClans = new ArrayList<>();
@@ -409,8 +422,8 @@ interface ClanStorage {
                if (exists(connection, "SELECT 1 FROM " + this.clans + " WHERE tag_key = ?", tagKey)) {
                   return CreateResult.TAG_TAKEN;
                }
-               execute(connection, "INSERT INTO " + this.clans + " (clan_key, clan_name, tag, tag_key, color, created_at, join_mode) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                  clan.key, clan.name, clan.tag, tagKey, clan.color, clan.createdAt, clan.joinMode.key());
+               execute(connection, "INSERT INTO " + this.clans + " (clan_key, clan_name, tag, tag_key, color, created_at, join_mode, upgrade_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  clan.key, clan.name, clan.tag, tagKey, clan.color, clan.createdAt, clan.joinMode.key(), clan.upgradeLevel);
                for (RoleData role : new RoleData[] {this.defaults.ownerRole(), this.defaults.memberRole()}) {
                   execute(connection, "INSERT INTO " + this.roles + " (clan_key, role_key, role_name, weight, perms, system_role) VALUES (?, ?, ?, ?, ?, 1)",
                      clan.key, role.key, role.name, role.weight, ClanModel.joinPermissions(role.permissions));
@@ -593,6 +606,23 @@ interface ClanStorage {
       @Override
       public void setJoinMode(String clanKey, JoinMode mode) throws SQLException {
          this.read(connection -> execute(connection, "UPDATE " + this.clans + " SET join_mode = ? WHERE clan_key = ?", mode.key(), clanKey));
+      }
+
+      @Override
+      public int incrementUpgradeLevel(String clanKey, int expectedLevel) throws SQLException {
+         int safeExpected = Math.max(0, expectedLevel);
+         return this.read(connection -> {
+            int updated = execute(connection,
+               "UPDATE " + this.clans + " SET upgrade_level = upgrade_level + 1 WHERE clan_key = ? AND upgrade_level = ?",
+               clanKey, safeExpected);
+            return updated > 0 ? safeExpected + 1 : -1;
+         });
+      }
+
+      @Override
+      public void setUpgradeLevel(String clanKey, int level) throws SQLException {
+         int safe = Math.max(0, level);
+         this.read(connection -> execute(connection, "UPDATE " + this.clans + " SET upgrade_level = ? WHERE clan_key = ?", safe, clanKey));
       }
 
       @Override
@@ -817,7 +847,8 @@ interface ClanStorage {
                   section.getString("color", "pink"),
                   section.getString("tag-style", "normal"),
                   section.getLong("created-at", 0L),
-                  JoinMode.parse(section.getString("join-mode", "invite"))));
+                  JoinMode.parse(section.getString("join-mode", "invite")),
+                  section.getInt("upgrade-level", 0)));
 
                ConfigurationSection rolesSection = section.getConfigurationSection("roles");
                if (rolesSection != null) {
@@ -913,6 +944,7 @@ interface ClanStorage {
          yaml.set(base + ".tag-style", clan.tagStyle);
          yaml.set(base + ".created-at", clan.createdAt);
          yaml.set(base + ".join-mode", clan.joinMode.key());
+         yaml.set(base + ".upgrade-level", clan.upgradeLevel);
          for (RoleData role : new RoleData[] {this.defaults.ownerRole(), this.defaults.memberRole()}) {
             String roleBase = base + ".roles." + role.key;
             yaml.set(roleBase + ".name", role.name);
@@ -1128,6 +1160,33 @@ interface ClanStorage {
          YamlConfiguration yaml = this.load();
          if (yaml.isConfigurationSection(clanPath(clanKey))) {
             yaml.set(clanPath(clanKey) + ".join-mode", mode.key());
+            this.save(yaml);
+         }
+      }
+
+      @Override
+      public synchronized int incrementUpgradeLevel(String clanKey, int expectedLevel) throws IOException {
+         YamlConfiguration yaml = this.load();
+         String path = clanPath(clanKey);
+         if (!yaml.isConfigurationSection(path)) {
+            return -1;
+         }
+         int current = Math.max(0, yaml.getInt(path + ".upgrade-level", 0));
+         if (current != Math.max(0, expectedLevel)) {
+            return -1;
+         }
+         int next = current + 1;
+         yaml.set(path + ".upgrade-level", next);
+         this.save(yaml);
+         return next;
+      }
+
+      @Override
+      public synchronized void setUpgradeLevel(String clanKey, int level) throws IOException {
+         YamlConfiguration yaml = this.load();
+         String path = clanPath(clanKey);
+         if (yaml.isConfigurationSection(path)) {
+            yaml.set(path + ".upgrade-level", Math.max(0, level));
             this.save(yaml);
          }
       }

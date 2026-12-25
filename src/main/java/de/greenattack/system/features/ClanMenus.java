@@ -224,25 +224,35 @@ public final class ClanMenus {
                "&aKlick zum Öffnen &7(oder &f/clan untergruppe&7)")),
             (p, right) -> this.openSubgroups(p));
       }
-      List<RankedClan> topPreview = this.feature.rankedClans(TopSortMode.SCORE);
+      if (this.feature.isUpgradesEnabled()) {
+         double nextCost = this.feature.nextUpgradeCost(clan.upgradeLevel);
+         this.put(holder, 23, this.withGlint(this.item("EXPERIENCE_BOTTLE", "&d&lUpgrades", lines(
+               "&7Aktuelle Stufe: &d&lLevel " + clan.upgradeLevel + " &8(" + clan.upgradeLevel + " Upgrades)",
+               "&7Nächstes Upgrade (#" + (clan.upgradeLevel + 1) + "): &e&l" + (nextCost < 0.0 ? "MAX" : this.feature.formatMoney(nextCost)),
+               "&7Kaufbar mit &aEigenem Geld &7oder &6Clan-Konto&7.",
+               "&aKlick zum Öffnen &7(oder &f/clan upgrades&7)"))),
+            (p, right) -> {
+               this.playUiSound(p, "minecraft:ui.button.click", 1.2F);
+               this.openUpgrades(p);
+            });
+      }
+      List<RankedClan> topPreview = this.feature.rankedClans(TopSortMode.UPGRADES);
       int ownRank = 0;
-      long ownScore = 0L;
       for (RankedClan rc : topPreview) {
          if (rc.clanKey().equals(me.clanKey)) {
             ownRank = rc.rank();
-            ownScore = rc.score();
             break;
          }
       }
-      this.put(holder, 23, this.withGlint(this.item("NETHER_STAR", "&6&l✦ Top Clans", lines(
+      this.put(holder, 24, this.withGlint(this.item("NETHER_STAR", "&6&l✦ Top Clans", lines(
             "&7Podium & Rangliste aller Clans.",
-            ownRank > 0 ? "&7Dein Platz: &e#" + ownRank + " &8von &f" + topPreview.size() + " &8(&d" + ClanTopRanking.formatScore(ownScore) + " Pkt.&8)"
+            ownRank > 0 ? "&7Dein Platz: &e#" + ownRank + " &8von &f" + topPreview.size() + " &8(&dLevel " + clan.upgradeLevel + "&8)"
                : "&7Clans gesamt: &f" + topPreview.size(),
-            "&7Sortierbar nach Macht, Konto, Mitgliedern & Chunks.",
+            "&7Sortierbar nach Upgrades, Konto, Mitgliedern & Chunks.",
             "&aKlick zum Öffnen &7(oder &f/clan top&7)"))),
          (p, right) -> {
             this.playUiSound(p, "minecraft:ui.button.click", 1.2F);
-            this.openTop(p, TopSortMode.SCORE, 1);
+            this.openTop(p, TopSortMode.UPGRADES, 1);
          });
       if (ClanModel.OWNER.equals(me.roleKey)) {
          this.put(holder, 27, this.item("TNT", "&cClan löschen", lines("&7Klick: &f/clan delete", "&7Die Löschung muss bestätigt werden.")), (p, right) -> {
@@ -319,7 +329,7 @@ public final class ClanMenus {
             "&aKlick zum Öffnen &7(oder &f/clan top&7)"))),
          (p, right) -> {
             this.playUiSound(p, "minecraft:ui.button.click", 1.2F);
-            this.openTop(p, TopSortMode.SCORE, 1);
+            this.openTop(p, TopSortMode.UPGRADES, 1);
          });
       if (this.feature.hasInvite(player.getUniqueId())) {
          this.put(holder, 16, this.item("LIME_DYE", "&aEinladung annehmen", lines("&7Klick: &f/clan accept")), (p, right) -> {
@@ -1323,6 +1333,173 @@ public final class ClanMenus {
       this.show(player, holder);
    }
 
+   // ------------------------------------------------------------------ Clan-Upgrades GUI
+
+   void openUpgrades(Player player) {
+      Snapshot current = this.feature.snapshot();
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.openNoClan(player);
+         return;
+      }
+      ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.openNoClan(player);
+         return;
+      }
+
+      MenuHolder holder = this.open(player, 45, "&8✦ &d&lClan-Upgrades &8» " + this.feature.formatTag(clan));
+      ItemStack darkPane = this.item("BLACK_STAINED_GLASS_PANE", " ", List.of());
+      ItemStack purplePane = this.item("PURPLE_STAINED_GLASS_PANE", " ", List.of());
+      for (int slot = 0; slot < 45; slot++) {
+         holder.inventory.setItem(slot, darkPane);
+      }
+      holder.inventory.setItem(3, purplePane);
+      holder.inventory.setItem(5, purplePane);
+      holder.inventory.setItem(12, purplePane);
+      holder.inventory.setItem(14, purplePane);
+
+      int level = Math.max(0, clan.upgradeLevel);
+      int nextLevel = level + 1;
+      double nextCost = this.feature.nextUpgradeCost(level);
+      double totalInvested = this.feature.totalUpgradeInvestment(level);
+      double playerBal = this.feature.playerEconomyBalance(player);
+      boolean kontoAvail = this.feature.isClanKontoAvailable();
+      double clanBal = kontoAvail ? this.feature.clanKontoBalance(clan.key) : 0.0;
+      boolean canUseClanKonto = kontoAvail && current.can(me, "konto_withdraw");
+
+      List<RankedClan> byUpgrades = this.feature.rankedClans(TopSortMode.UPGRADES);
+      int upgradeRank = rankOf(byUpgrades, clan.key);
+
+      // Slot 4: Übersicht
+      this.put(holder, 4, this.withGlint(this.item("NETHER_STAR", "&d&l✦ CLAN-UPGRADES ✦", lines(
+         "&8&m────────────────────────",
+         "&7Clan: " + this.feature.formatTag(clan) + " &f" + clan.name,
+         "&7Aktuelle Stufe: &d&lLevel " + level + " &8(" + level + (level == 1 ? " Upgrade" : " Upgrades") + ")",
+         "&7Upgrade-Rang: &e&l#" + upgradeRank + " &8von &f" + byUpgrades.size(),
+         "&7Gesamt investiert: &a" + this.feature.formatMoney(totalInvested),
+         "&8&m────────────────────────",
+         "&7Nächstes Upgrade (&f#" + nextLevel + "&7): &e&l" + (nextCost < 0.0 ? "MAX" : this.feature.formatMoney(nextCost)),
+         "&7Preisfaktor: &f×" + (this.feature.upgradeMultiplier() == Math.floor(this.feature.upgradeMultiplier())
+            ? Integer.toString((int) this.feature.upgradeMultiplier())
+            : Double.toString(this.feature.upgradeMultiplier())) + " &8pro Stufe (unendlich bis ∞)"))), null);
+
+      // Slot 13: Zentrales Level-Up-Symbol
+      this.put(holder, 13, this.withGlint(this.item("BEACON", "&d&lLevel " + level + " &7→ &a&lLevel " + nextLevel, lines(
+         "&8&m────────────────────────",
+         "&7Start: &f0 Upgrades",
+         "&7Upgrade #1: &e" + this.feature.formatMoney(this.feature.upgradeBaseCost()),
+         "&7Jede weitere Stufe kostet das &e2-Fache&7!",
+         "&7Unendlich ausbaubar für &6/clan top&7!",
+         "&8&m────────────────────────"))), null);
+
+      // Slot 11: Mit eigenem Geld kaufen
+      boolean canAffordOwn = nextCost > 0.0 && playerBal + 0.0001 >= nextCost;
+      List<String> ownLore = lines(
+         "&8&m────────────────────────",
+         "&7Upgrade: &d&l#" + nextLevel,
+         "&7Preis: &e&l" + (nextCost < 0.0 ? "MAX" : this.feature.formatMoney(nextCost)),
+         "&7Dein Geld: " + (canAffordOwn ? "&a" : "&c") + this.feature.formatMoney(playerBal),
+         "&8&m────────────────────────"
+      );
+      if (nextCost < 0.0) {
+         ownLore.add("&cMaximale Stufe erreicht.");
+      } else if (canAffordOwn) {
+         ownLore.add("&a✔ Genug Guthaben!");
+         ownLore.add("&e▸ Klick: &fJetzt mit eigenem Geld kaufen");
+      } else {
+         ownLore.add("&c✖ Nicht genug Geld!");
+         ownLore.add("&7Fehlt noch: &c" + this.feature.formatMoney(Math.max(0.0, nextCost - playerBal)));
+      }
+      ItemStack ownBtn = this.item(canAffordOwn ? "EMERALD_BLOCK" : "REDSTONE_BLOCK",
+         canAffordOwn ? "&a&lMit eigenem Geld kaufen" : "&c&lMit eigenem Geld kaufen", ownLore);
+      if (canAffordOwn) {
+         this.withGlint(ownBtn);
+      }
+      this.put(holder, 11, ownBtn, canAffordOwn ? (p, right) -> this.feature.purchaseClanUpgrade(p, false) : (p, right) -> {
+         this.playUiSound(p, "minecraft:entity.villager.no", 1.0F);
+         this.feature.send(p, "&cDu hast nicht genug Geld! Benötigt: &e" + (nextCost < 0.0 ? "MAX" : this.feature.formatMoney(nextCost)));
+      });
+
+      // Slot 15: Mit Clan-Konto kaufen
+      boolean canAffordClan = kontoAvail && canUseClanKonto && nextCost > 0.0 && clanBal + 0.0001 >= nextCost;
+      List<String> clanLore = lines(
+         "&8&m────────────────────────",
+         "&7Upgrade: &d&l#" + nextLevel,
+         "&7Preis: &e&l" + (nextCost < 0.0 ? "MAX" : this.feature.formatMoney(nextCost))
+      );
+      if (!kontoAvail) {
+         clanLore.add("&7Clan-Konto: &cDeaktiviert");
+         clanLore.add("&8&m────────────────────────");
+         clanLore.add("&cDas Clan-Konto ist deaktiviert.");
+      } else {
+         clanLore.add("&7Clan-Konto: " + (clanBal + 0.0001 >= nextCost && nextCost > 0.0 ? "&a" : "&c") + this.feature.formatMoney(clanBal));
+         clanLore.add("&8&m────────────────────────");
+         if (!canUseClanKonto) {
+            clanLore.add("&c✖ Keine Berechtigung im Clan");
+            clanLore.add("&7Benötigt Clan-Recht: &fClan-Konto auszahlen");
+         } else if (nextCost < 0.0) {
+            clanLore.add("&cMaximale Stufe erreicht.");
+         } else if (canAffordClan) {
+            clanLore.add("&a✔ Genug Guthaben im Clan-Konto!");
+            clanLore.add("&e▸ Klick: &fJetzt mit Clan-Konto kaufen");
+         } else {
+            clanLore.add("&c✖ Clan-Konto reicht nicht!");
+            clanLore.add("&7Fehlt noch: &c" + this.feature.formatMoney(Math.max(0.0, nextCost - clanBal)));
+         }
+      }
+      ItemStack clanBtn = this.item(canAffordClan ? "GOLD_BLOCK" : (kontoAvail && !canUseClanKonto ? "IRON_BLOCK" : "REDSTONE_BLOCK"),
+         canAffordClan ? "&6&lMit Clan-Konto kaufen" : "&c&lMit Clan-Konto kaufen", clanLore);
+      if (canAffordClan) {
+         this.withGlint(clanBtn);
+      }
+      this.put(holder, 15, clanBtn, canAffordClan ? (p, right) -> this.feature.purchaseClanUpgrade(p, true) : (p, right) -> {
+         this.playUiSound(p, "minecraft:entity.villager.no", 1.0F);
+         if (!kontoAvail) {
+            this.feature.send(p, "&cDas Clan-Konto ist derzeit deaktiviert.");
+         } else if (!canUseClanKonto) {
+            this.feature.send(p, "&cDu hast im Clan kein Recht, Geld vom Clan-Konto auszugeben.");
+         } else {
+            this.feature.send(p, "&cDas Clan-Konto hat nicht genug Guthaben! Benötigt: &e" + (nextCost < 0.0 ? "MAX" : this.feature.formatMoney(nextCost)));
+         }
+      });
+
+      // Reihe 3 (Slots 29..33): Vorschau der nächsten 5 Upgrade-Stufen
+      for (int offset = 0; offset < 5; offset++) {
+         int previewLevel = nextLevel + offset;
+         double previewCost = this.feature.nextUpgradeCost(level + offset);
+         String mat = offset == 0 ? "EXPERIENCE_BOTTLE" : "AMETHYST_SHARD";
+         ItemStack preview = this.item(mat,
+            (offset == 0 ? "&a&lNächstes: Upgrade #" : "&dUpgrade #") + previewLevel,
+            lines(
+               "&7Preis: &e&l" + (previewCost < 0.0 ? "MAX" : this.feature.formatMoney(previewCost)),
+               offset == 0 ? "&a▸ Bereit zum Freischalten!" : "&8(+" + (offset + 1) + " Stufen ab jetzt)"));
+         if (offset == 0) {
+            this.withGlint(preview);
+         }
+         this.put(holder, 29 + offset, preview, null);
+      }
+
+      // Untere Steuerleiste
+      this.put(holder, 38, this.withGlint(this.item("NETHER_STAR", "&6&l✦ Top Clans (Upgrades)", lines(
+            "&7Zeigt das Upgrade-Podium aller Clans.",
+            "&aKlick zum Öffnen"))),
+         (p, right) -> {
+            this.playUiSound(p, "minecraft:ui.button.click", 1.2F);
+            this.openTop(p, TopSortMode.UPGRADES, 1);
+         });
+      this.back(holder, 40, () -> this.openMain(player));
+      if (kontoAvail) {
+         this.put(holder, 42, this.item("GOLD_INGOT", "&6&lClan-Konto öffnen", lines(
+               "&7Guthaben: &a" + this.feature.formatMoney(clanBal),
+               "&7Zahle hier Geld ins Clan-Konto ein!",
+               "&aKlick zum Öffnen")),
+            (p, right) -> this.feature.openClanKonto(p));
+      }
+
+      this.show(player, holder);
+   }
+
    // ------------------------------------------------------------------ Top Clans GUI (Podium + Rangliste + Profil-Inspektor)
 
    private static final int[] TOP_PODIUM_SLOTS = {13, 11, 15, 20, 24};
@@ -1339,7 +1516,7 @@ public final class ClanMenus {
    private static final DateTimeFormatter CLAN_DATE_FMT = DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(ZoneId.systemDefault());
 
    void openTop(Player player, TopSortMode rawMode, int rawPage) {
-      TopSortMode mode = rawMode == null ? TopSortMode.SCORE : rawMode;
+      TopSortMode mode = rawMode == null ? TopSortMode.UPGRADES : rawMode;
       List<RankedClan> ranked = this.feature.rankedClans(mode);
       int page1Cap = TOP_PODIUM_SLOTS.length + TOP_PAGE1_LIST_SLOTS.length; // 19 Clans auf Seite 1
       int nextCap = TOP_NEXT_PAGE_SLOTS.length; // 28 Clans pro Folgeseite
@@ -1465,12 +1642,10 @@ public final class ClanMenus {
          });
       }
 
-      this.putSortButton(holder, 47, "NETHER_STAR", TopSortMode.SCORE, mode, lines(
-         "&7Gesamtwertung deines Clans:",
-         "&8• &f100 Pkt. &7pro Mitglied",
-         "&8• &f25 Pkt. &7pro Clan-Chunk",
-         "&8• &f50 Pkt. &7pro Untergruppe",
-         "&8• &f1 Pkt. &7pro 1.000$ im Clan-Konto"));
+      this.putSortButton(holder, 47, "EXPERIENCE_BOTTLE", TopSortMode.UPGRADES, mode, lines(
+         "&7Sortiert nach der höchsten",
+         "&dClan-Upgrade-Stufe &7(0 bis ∞).",
+         "&8Startpreis: 250.000$ (×2 pro Stufe)"));
       this.putSortButton(holder, 48, "GOLD_INGOT", TopSortMode.BALANCE, mode, lines(
          "&7Zeigt die reichsten Clans",
          "&7nach Guthaben im Clan-Konto."));
@@ -1546,7 +1721,7 @@ public final class ClanMenus {
       List<String> lore = lines(
          "&8&m────────────────────────",
          "&7Anführer: &f" + rc.ownerName() + (rc.ownerOnline() ? " &a●" : " &8●"),
-         "&7Macht-Score: &d&l" + ClanTopRanking.formatScore(rc.score()) + " Pkt."
+         "&7Upgrades: &d&lLevel " + ClanTopRanking.formatInt(rc.upgradeLevel())
       );
       if (this.feature.isClanKontoAvailable()) {
          lore.add("&7Clan-Konto: &a&l" + rc.balanceLabel());
@@ -1580,18 +1755,18 @@ public final class ClanMenus {
    }
 
    void openTopClanDetail(Player player, String clanKey, TopSortMode returnMode, int returnPage) {
-      List<RankedClan> byScore = this.feature.rankedClans(TopSortMode.SCORE);
+      List<RankedClan> byUpgrades = this.feature.rankedClans(TopSortMode.UPGRADES);
       List<RankedClan> byBalance = this.feature.rankedClans(TopSortMode.BALANCE);
       List<RankedClan> byMembers = this.feature.rankedClans(TopSortMode.MEMBERS);
       List<RankedClan> byChunks = this.feature.rankedClans(TopSortMode.CHUNKS);
 
-      RankedClan target = findRanked(byScore, clanKey);
+      RankedClan target = findRanked(byUpgrades, clanKey);
       if (target == null) {
          this.openTop(player, returnMode, returnPage);
          return;
       }
-      int total = byScore.size();
-      int scoreRank = target.rank();
+      int total = byUpgrades.size();
+      int upgradeRank = target.rank();
       int balRank = rankOf(byBalance, clanKey);
       int memRank = rankOf(byMembers, clanKey);
       int chunkRank = rankOf(byChunks, clanKey);
@@ -1607,24 +1782,29 @@ public final class ClanMenus {
          target.formattedTag() + " &f&l" + target.name(), lines(
             "&8&m────────────────────────",
             "&7Anführer: &f" + target.ownerName() + (target.ownerOnline() ? " &a(Online)" : " &7(Offline)"),
-            "&7Gesamtrang: &e&l#" + scoreRank + " &8von &f" + total,
+            "&7Upgrade-Rang: &e&l#" + upgradeRank + " &8von &f" + total,
             "&7Beitritt: &f" + this.feature.joinModeLabel(target.joinMode()),
             "&7Gegründet: &f" + founded,
             "&8&m────────────────────────"))), null);
 
-      // Slot 10: Macht-Score Aufschlüsselung
-      long memPts = target.members() * 100L;
-      long chunkPts = target.chunks() * 25L;
-      long subPts = target.subgroups() * 50L;
-      long moneyPts = (target.balance() > 0.0 && Double.isFinite(target.balance())) ? (long) Math.floor(target.balance() / 1000.0) : 0L;
-      this.put(holder, 10, this.withGlint(this.item("NETHER_STAR", "&d&lMacht-Score", lines(
-         "&7Gesamt: &d&l" + ClanTopRanking.formatScore(target.score()) + " Pkt.",
-         "&7Rang: &e#" + scoreRank + " &8von &f" + total,
+      // Slot 10: Clan-Upgrades
+      MemberData viewerMeForUpgrade = this.me(player);
+      boolean isOwnClan = viewerMeForUpgrade != null && viewerMeForUpgrade.clanKey.equals(clanKey);
+      double nextCost = this.feature.nextUpgradeCost(target.upgradeLevel());
+      double totalInvested = this.feature.totalUpgradeInvestment(target.upgradeLevel());
+      List<String> upgLore = lines(
+         "&7Aktuelle Stufe: &d&lLevel " + ClanTopRanking.formatInt(target.upgradeLevel()),
+         "&7Upgrade-Rang: &e#" + upgradeRank + " &8von &f" + total,
          "",
-         "&8• &7Mitglieder: &f+" + ClanTopRanking.formatScore(memPts),
-         "&8• &7Chunks: &f+" + ClanTopRanking.formatScore(chunkPts),
-         "&8• &7Untergruppen: &f+" + ClanTopRanking.formatScore(subPts),
-         "&8• &7Clan-Konto: &f+" + ClanTopRanking.formatScore(moneyPts)))), null);
+         "&8• &7Nächstes Upgrade (#" + (target.upgradeLevel() + 1) + "): &e" + (nextCost < 0.0 ? "MAX" : this.feature.formatMoney(nextCost)),
+         "&8• &7Gesamt investiert: &a" + this.feature.formatMoney(totalInvested)
+      );
+      if (isOwnClan && this.feature.isUpgradesEnabled()) {
+         upgLore.add("");
+         upgLore.add("&a▸ Klick: &fUpgrade-Menü öffnen");
+      }
+      this.put(holder, 10, this.withGlint(this.item("EXPERIENCE_BOTTLE", "&d&lClan-Upgrades", upgLore)),
+         (isOwnClan && this.feature.isUpgradesEnabled()) ? (p, right) -> this.openUpgrades(p) : null);
 
       // Slot 11: Clan-Konto
       this.put(holder, 11, this.item("GOLD_INGOT", "&6&lClan-Konto", lines(
@@ -1722,9 +1902,9 @@ public final class ClanMenus {
             return "&e" + rc.members() + " Mitgl.";
          case CHUNKS:
             return "&b" + rc.chunks() + " Chunks";
-         case SCORE:
+         case UPGRADES:
          default:
-            return "&d" + ClanTopRanking.formatScore(rc.score()) + " Pkt.";
+            return "&dLevel " + ClanTopRanking.formatInt(rc.upgradeLevel());
       }
    }
 
@@ -1742,10 +1922,14 @@ public final class ClanMenus {
             int diff = Math.max(0, above.chunks() - own.chunks());
             return "&b+" + diff + (diff == 1 ? " Chunk" : " Chunks");
          }
-         case SCORE:
+         case UPGRADES:
          default: {
-            long diff = Math.max(0L, above.score() - own.score());
-            return "&d+" + ClanTopRanking.formatScore(diff) + " Pkt.";
+            int diff = Math.max(0, above.upgradeLevel() - own.upgradeLevel());
+            if (diff == 0) {
+               double balDiff = Math.max(0.0, above.balance() - own.balance());
+               return balDiff > 0.0 ? "&7Gleiches Level (&a+" + this.feature.formatMoney(balDiff) + " &7im Clan-Konto)" : "&7Gleiches Level!";
+            }
+            return "&d+" + diff + (diff == 1 ? " Upgrade" : " Upgrades");
          }
       }
    }

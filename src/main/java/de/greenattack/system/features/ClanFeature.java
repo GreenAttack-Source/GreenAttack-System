@@ -1480,7 +1480,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          case "members":
             return Integer.toString(current.membersOf(clan.key).size());
          case "rank": {
-            List<ClanTopRanking.RankedClan> ranked = this.rankedClans(ClanTopRanking.TopSortMode.SCORE);
+            List<ClanTopRanking.RankedClan> ranked = this.rankedClans(ClanTopRanking.TopSortMode.UPGRADES);
             for (ClanTopRanking.RankedClan rc : ranked) {
                if (rc.clanKey().equals(clan.key)) {
                   return Integer.toString(rc.rank());
@@ -1488,18 +1488,169 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
             return "0";
          }
-         case "score": {
-            List<ClanTopRanking.RankedClan> ranked = this.rankedClans(ClanTopRanking.TopSortMode.SCORE);
-            for (ClanTopRanking.RankedClan rc : ranked) {
-               if (rc.clanKey().equals(clan.key)) {
-                  return ClanTopRanking.formatScore(rc.score());
-               }
-            }
-            return "0";
+         case "upgrades":
+         case "upgrade":
+         case "level":
+         case "score":
+            return ClanTopRanking.formatInt(clan.upgradeLevel);
+         case "upgrade_cost": {
+            double next = this.nextUpgradeCost(clan.upgradeLevel);
+            return next < 0.0 ? "MAX" : this.formatMoney(next);
          }
          default:
             return null;
       }
+   }
+
+   boolean isUpgradesEnabled() {
+      return this.config == null || this.config.getBoolean("upgrades.enabled", true);
+   }
+
+   double upgradeBaseCost() {
+      if (this.config == null) {
+         return ClanTopRanking.DEFAULT_UPGRADE_BASE_COST;
+      }
+      double raw = this.config.getDouble("upgrades.base-cost", ClanTopRanking.DEFAULT_UPGRADE_BASE_COST);
+      return (Double.isFinite(raw) && raw > 0.0) ? raw : ClanTopRanking.DEFAULT_UPGRADE_BASE_COST;
+   }
+
+   double upgradeMultiplier() {
+      if (this.config == null) {
+         return ClanTopRanking.DEFAULT_UPGRADE_MULTIPLIER;
+      }
+      double raw = this.config.getDouble("upgrades.multiplier", ClanTopRanking.DEFAULT_UPGRADE_MULTIPLIER);
+      return (Double.isFinite(raw) && raw >= 1.0) ? raw : ClanTopRanking.DEFAULT_UPGRADE_MULTIPLIER;
+   }
+
+   double nextUpgradeCost(int currentLevel) {
+      return ClanTopRanking.computeNextUpgradeCost(currentLevel, this.upgradeBaseCost(), this.upgradeMultiplier());
+   }
+
+   double totalUpgradeInvestment(int currentLevel) {
+      return ClanTopRanking.computeTotalUpgradeInvestment(currentLevel, this.upgradeBaseCost(), this.upgradeMultiplier());
+   }
+
+   double playerEconomyBalance(Player player) {
+      if (player == null) {
+         return 0.0;
+      }
+      EconomyService economy = this.plugin.getEconomyService();
+      return economy == null ? 0.0 : economy.balance(player);
+   }
+
+   void purchaseClanUpgrade(Player player, boolean useClanKonto) {
+      if (player == null || !this.isEnabled()) {
+         return;
+      }
+      if (!this.isUpgradesEnabled()) {
+         this.send(player, "&cClan-Upgrades sind derzeit deaktiviert.");
+         return;
+      }
+      Snapshot current = this.snapshot;
+      MemberData me = current.members.get(player.getUniqueId());
+      if (me == null) {
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
+      ClanData clan = current.clans.get(me.clanKey);
+      if (clan == null) {
+         this.tell(player, "messages.not-in-clan", "&cDu bist in keinem Clan.");
+         return;
+      }
+
+      final int expectedLevel = Math.max(0, clan.upgradeLevel);
+      final int targetLevel = expectedLevel + 1;
+      final double cost = this.nextUpgradeCost(expectedLevel);
+      if (cost <= 0.0) {
+         this.send(player, "&cDie maximale darstellbare Upgrade-Stufe wurde erreicht.");
+         return;
+      }
+      final String formattedCost = this.formatMoney(cost);
+      final String clanKey = clan.key;
+      final String clanTag = this.formatTag(clan);
+      final String sourceLabel = useClanKonto ? "Clan-Konto" : "Eigenes Geld";
+
+      if (useClanKonto) {
+         if (!this.isClanKontoAvailable()) {
+            this.tell(player, "messages.konto-disabled", "&cDas Clan-Konto ist derzeit deaktiviert.");
+            return;
+         }
+         if (!current.can(me, "konto_withdraw")) {
+            this.send(player, "&cDu hast im Clan kein Recht, Geld vom Clan-Konto auszugeben.");
+            return;
+         }
+         KontoFeature konto = this.plugin.getKontoFeature();
+         if (konto == null || !konto.spendFromClanKonto(clanKey, cost, player.getName(), "Clan-Upgrade #" + targetLevel)) {
+            this.send(player, "&cDas Clan-Konto hat nicht genug Guthaben! Benötigt: &e" + formattedCost);
+            return;
+         }
+      } else {
+         EconomyService economy = this.plugin.getEconomyService();
+         if (economy == null) {
+            this.send(player, "&cEconomy ist derzeit nicht verfügbar.");
+            return;
+         }
+         if (!economy.has(player, cost) || !economy.withdraw(player, cost)) {
+            this.send(player, "&cDu hast nicht genug Geld! Benötigt: &e" + formattedCost);
+            return;
+         }
+      }
+
+      Runnable refund = () -> {
+         if (useClanKonto) {
+            KontoFeature konto = this.plugin.getKontoFeature();
+            if (konto != null) {
+               konto.refundToClanKonto(clanKey, cost, player.getName(), "Erstattung Clan-Upgrade #" + targetLevel);
+            }
+         } else {
+            EconomyService economy = this.plugin.getEconomyService();
+            if (economy != null) {
+               economy.deposit(player, cost);
+            }
+         }
+      };
+
+      this.async(player, storage -> {
+         int updated = storage.incrementUpgradeLevel(clanKey, expectedLevel);
+         Snapshot fresh = storage.loadSnapshot();
+         return new Object[] {updated, fresh};
+      }, result -> {
+         int updatedLevel = (Integer) result[0];
+         Snapshot fresh = (Snapshot) result[1];
+         if (fresh != null) {
+            this.snapshot = fresh;
+         }
+         if (updatedLevel < 0) {
+            refund.run();
+            this.send(player, "&eEin anderes Clan-Mitglied hat gerade ein Upgrade gekauft – dein Betrag (&f" + formattedCost + "&e) wurde erstattet.");
+            if (player.isOnline() && this.menus != null) {
+               this.menus.openUpgrades(player);
+            }
+            return;
+         }
+         String announce = "&d&l✦ CLAN-UPGRADE! &e" + player.getName() + " &7hat &d&lUpgrade #" + updatedLevel
+            + " &7für " + clanTag + " &7freigeschaltet &8(&a" + formattedCost + " &8| &7" + sourceLabel + "&8)!";
+         Snapshot activeSnap = this.snapshot;
+         for (MemberData member : activeSnap.membersOf(clanKey)) {
+            Player online = Bukkit.getPlayer(member.uuid);
+            if (online != null && online.isOnline()) {
+               this.send(online, announce);
+               try {
+                  online.playSound(online.getLocation(), "minecraft:ui.toast.challenge_complete", 0.85F, 1.1F);
+                  online.playSound(online.getLocation(), "minecraft:entity.player.levelup", 0.7F, 1.2F);
+               } catch (Throwable ignored) {
+               }
+            }
+         }
+         if (player.isOnline() && this.menus != null) {
+            this.menus.openUpgrades(player);
+         }
+      }, () -> {
+         refund.run();
+         if (player.isOnline() && this.menus != null) {
+            this.menus.openUpgrades(player);
+         }
+      });
    }
 
    double clanKontoBalance(String clanKey) {
@@ -1548,7 +1699,6 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          int homes = current.homesOf(clan.key).size();
          double balance = kontoEnabled ? this.clanKontoBalance(clan.key) : 0.0;
          String balanceLabel = kontoEnabled ? this.clanKontoBalanceLabel(clan.key) : "0,00 $";
-         long score = ClanTopRanking.computePowerScore(members.size(), chunks, subgroups, balance);
          raw.add(new ClanTopRanking.RankedClan(
             0,
             clan.key,
@@ -1565,7 +1715,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             homes,
             balance,
             balanceLabel,
-            score,
+            clan.upgradeLevel,
             clan.createdAt,
             clan.joinMode
          ));
@@ -1675,11 +1825,23 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          case "top": {
             ClanTopRanking.TopSortMode sortMode = args.length >= 2
                ? ClanTopRanking.TopSortMode.parse(args[1])
-               : ClanTopRanking.TopSortMode.SCORE;
+               : ClanTopRanking.TopSortMode.UPGRADES;
             if (sender instanceof Player player && this.menus != null) {
                this.menus.openTop(player, sortMode, 1);
             } else {
                this.handleTopConsole(sender, sortMode);
+            }
+            break;
+         }
+         case "upgrade":
+         case "upgrades": {
+            Player player = this.requirePlayer(sender);
+            if (player != null && this.menus != null) {
+               if (!this.isUpgradesEnabled()) {
+                  this.send(player, "&cClan-Upgrades sind derzeit deaktiviert.");
+               } else {
+                  this.menus.openUpgrades(player);
+               }
             }
             break;
          }
@@ -1854,7 +2016,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          "&f/clan join <Clan> &7- offenem Clan beitreten", "&f/clan leave &7- Clan verlassen (nicht als Owner)",
          "&f/clan delete &7- Löschbestätigung anfordern (nur Owner)", "&f/clan confirm &7- Clan endgültig löschen",
          "&f/clan info [Clan] &7| &f/clan members",
-         "&f/clan list &7| &f/clan top [macht|konto|mitglieder|chunks] &7- Top-Clans GUI", "&f@clan <Nachricht> &7- Nachricht im Clan-Chat senden", "&f/clan kick <Spieler> &7| &f/clan setrole <Spieler> <Rolle>",
+         "&f/clan list &7| &f/clan top [upgrades|konto|mitglieder|chunks] &7- Top-Clans GUI",
+         "&f/clan upgrades &7- Clan-Upgrades kaufen (Start: 0, ab 250k)", "&f@clan <Nachricht> &7- Nachricht im Clan-Chat senden", "&f/clan kick <Spieler> &7| &f/clan setrole <Spieler> <Rolle>",
          "&f/clan roles &7| &f/clan role <create|delete|weight|perm|info> ...", "&f/clan home|h &7- Clan-Homes anzeigen | &f/clan home|h <Name> &7- teleportieren",
          "&f/clan sethome|seth <Name> &7| &f/clan delhome|delh <Name> &7| &f/clan homes",
          "&f/clan chunk <claim|unclaim|list> &7- Clan-Chunks verwalten",
@@ -2517,7 +2680,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       for (int i = 0; i < ranked.size() && i < limit; i++) {
          ClanTopRanking.RankedClan c = ranked.get(i);
          this.send(sender, "&8#" + c.rank() + " " + c.formattedTag() + " &e" + c.name()
-            + " &8- &d" + ClanTopRanking.formatScore(c.score()) + " Pkt."
+            + " &8- &dLevel " + ClanTopRanking.formatInt(c.upgradeLevel())
             + " &8| &a" + c.balanceLabel()
             + " &8| &f" + c.members() + " Mitgl."
             + " &8| &b" + c.chunks() + " Chunks");
@@ -4379,6 +4542,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          this.handleAdminKonto(sender, args);
          return;
       }
+      if (sub.equals("upgrade") || sub.equals("upgrades")) {
+         this.handleAdminUpgrade(sender, args);
+         return;
+      }
       if (sub.equals("subgroup") || sub.equals("subgroups") || sub.equals("sub") || sub.equals("untergruppe") || sub.equals("untergruppen")) {
          this.handleAdminSubgroup(sender, args);
          return;
@@ -4495,6 +4662,61 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                break;
             }
          }
+      });
+   }
+
+   private void handleAdminUpgrade(CommandSender sender, String[] args) {
+      if (args.length < 3) {
+         this.send(sender, "&7Verwendung: &f/clanadmin upgrade <Clan> <info|set <Stufe>|add <Stufen>|reset>");
+         return;
+      }
+      ClanData clan = this.findClanByName(this.snapshot, args[1]);
+      if (clan == null) {
+         this.send(sender, "&cClan &e" + args[1] + " &cwurde nicht gefunden.");
+         return;
+      }
+      String action = args[2].toLowerCase(Locale.ROOT);
+      if (action.equals("info")) {
+         double nextCost = this.nextUpgradeCost(clan.upgradeLevel);
+         this.send(sender, "&dClan-Upgrades von " + this.formatTag(clan) + " &f" + clan.name
+            + "&7: &dLevel " + clan.upgradeLevel + " &8(nächstes Upgrade: &e"
+            + (nextCost < 0.0 ? "MAX" : this.formatMoney(nextCost)) + "&8)");
+         return;
+      }
+      final int newLevel;
+      if (action.equals("reset")) {
+         newLevel = 0;
+      } else if (action.equals("set") || action.equals("add")) {
+         if (args.length < 4) {
+            this.send(sender, "&7Verwendung: &f/clanadmin upgrade " + clan.name + " " + action + " <Zahl>");
+            return;
+         }
+         int val;
+         try {
+            val = Integer.parseInt(args[3]);
+         } catch (NumberFormatException ignored) {
+            this.send(sender, "&cUngültige Zahl: &f" + args[3]);
+            return;
+         }
+         if (val < 0) {
+            this.send(sender, "&cDie Zahl darf nicht negativ sein.");
+            return;
+         }
+         newLevel = action.equals("set") ? val : Math.max(0, clan.upgradeLevel + val);
+      } else {
+         this.send(sender, "&7Verwendung: &f/clanadmin upgrade <Clan> <info|set <Stufe>|add <Stufen>|reset>");
+         return;
+      }
+      final String clanKey = clan.key;
+      final String clanName = clan.name;
+      this.async(sender, storage -> {
+         storage.setUpgradeLevel(clanKey, newLevel);
+         return storage.loadSnapshot();
+      }, fresh -> {
+         if (fresh != null) {
+            this.snapshot = fresh;
+         }
+         this.send(sender, "&aUpgrade-Stufe von &e" + clanName + " &aauf &dLevel " + newLevel + " &agesetzt.");
       });
    }
 
@@ -6245,7 +6467,12 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             return List.of();
          }
          if (args.length == 1) {
-            options.addAll(Arrays.asList("disband", "kick", "settag", "setcolor", "tresor", "settings", "chunk", "home", "homes", "delhome", "konto", "subgroup"));
+            options.addAll(Arrays.asList("disband", "kick", "settag", "setcolor", "tresor", "settings", "chunk", "home", "homes", "delhome", "konto", "upgrade", "subgroup"));
+         } else if (args.length == 3 && (args[0].equalsIgnoreCase("upgrade") || args[0].equalsIgnoreCase("upgrades"))) {
+            options.addAll(Arrays.asList("info", "set", "add", "reset"));
+         } else if (args.length == 4 && (args[0].equalsIgnoreCase("upgrade") || args[0].equalsIgnoreCase("upgrades"))
+            && (args[2].equalsIgnoreCase("set") || args[2].equalsIgnoreCase("add"))) {
+            options.addAll(Arrays.asList("0", "1", "2", "5", "10"));
          } else if (args.length >= 3 && (args[0].equalsIgnoreCase("konto") || args[0].equalsIgnoreCase("bank"))) {
             options.addAll(completeAdminKontoArgs(args));
          } else if (args.length >= 3 && (args[0].equalsIgnoreCase("subgroup") || args[0].equalsIgnoreCase("subgroups")
@@ -6337,7 +6564,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          }
          MemberData me = current.members.get(player.getUniqueId());
          if (args.length == 1) {
-            options.addAll(Arrays.asList("menu", "create", "invite", "accept", "deny", "join", "leave", "delete", "info", "list", "top", "members", "kick", "setrole", "roles",
+            options.addAll(Arrays.asList("menu", "create", "invite", "accept", "deny", "join", "leave", "delete", "info", "list", "top", "upgrades", "upgrade", "members", "kick", "setrole", "roles",
                "role", "color", "style", "rename", "settag", "settings", "home", "h", "sethome", "seth", "delhome", "delh", "homes", "chunk", "chunks", "tresor", "konto", "untergruppe", "subgroups", "transfer", "help"));
             PendingDeleteConfirmation pending = this.pendingDeleteConfirmations.get(player.getUniqueId());
             if (me == null || !ClanModel.OWNER.equals(me.roleKey) || pending == null || !pending.clanKey().equals(me.clanKey)
@@ -6425,7 +6652,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                   options.addAll(NAMED_COLORS.keySet());
                   break;
                case "top":
-                  options.addAll(Arrays.asList("macht", "konto", "mitglieder", "chunks"));
+                  options.addAll(Arrays.asList("upgrades", "konto", "mitglieder", "chunks"));
                   break;
                case "style":
                   options.addAll(Arrays.asList("normal", "bold"));
