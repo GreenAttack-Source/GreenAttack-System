@@ -93,11 +93,17 @@ final class ClanTopRankingTest {
       assertEquals("TeamWater", ClanTopRanking.resolveTopField(ranked, 1, "name"));
       assertEquals("WATER", ClanTopRanking.resolveTopField(ranked, 1, "tag_plain"));
       assertEquals("AQUVEX_THUNDER", ClanTopRanking.resolveTopField(ranked, 1, "owner"));
-      assertEquals("5", ClanTopRanking.resolveTopField(ranked, 1, "upgrades"));
+      assertEquals("5", ClanTopRanking.resolveTopField(ranked, 1, "upgrades_raw"));
+      String richShowcase = ClanTopRanking.resolveTopField(ranked, 1, "upgrades");
+      assertTrue(richShowcase.contains("§x"), "Soll RGB-Hex-Farbverlauf enthalten");
+      String strippedShowcase = richShowcase.replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
+      assertEquals("♛ #1 [WATER] TeamWater • ✦ 5 Upgrades", strippedShowcase);
       assertEquals("6", ClanTopRanking.resolveTopField(ranked, 1, "members"));
       assertEquals("15", ClanTopRanking.resolveTopField(ranked, 1, "chunks"));
       assertEquals("---", ClanTopRanking.resolveTopField(ranked, 5, "owner"));
-      assertEquals("0", ClanTopRanking.resolveTopField(ranked, 5, "upgrades"));
+      assertEquals("0", ClanTopRanking.resolveTopField(ranked, 5, "upgrades_raw"));
+      String emptyShowcase = ClanTopRanking.resolveTopField(ranked, 5, "upgrades").replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
+      assertEquals("✦ #5 • Freier Platz • ✦ 0 Upgrades", emptyShowcase);
    }
 
    private static RankedClan clan(String key, String name, String tag, String owner, int members, int online,

@@ -251,13 +251,141 @@ final class ClanTopRanking {
             return entry == null ? "0" : Integer.toString(entry.subgroups());
          case "upgrades":
          case "upgrade":
+         case "podium":
+         case "npc":
+            return formatTopUpgradeShowcase(entry, rank1Based);
+         case "upgrades_raw":
+         case "upgrade_raw":
          case "level":
          case "score":
          case "macht":
             return entry == null ? "0" : formatInt(entry.upgradeLevel());
+         case "title":
+            return formatTopRankTitle(entry, rank1Based);
+         case "badge":
+            return formatUpgradeBadge(entry == null ? 0 : entry.upgradeLevel());
          default:
             return null;
       }
+   }
+
+   /**
+    * Edle, mehrfarbige RGB-Gradient-Anzeige für NPC-Podeste & Hologramme:
+    * z. B. "♛ #1 [WATER] TeamWater • ✦ 5 Upgrades"
+    */
+   static String formatTopUpgradeShowcase(RankedClan entry, int rank1Based) {
+      String rankPrefix = formatRankPrefix(rank1Based);
+      if (entry == null) {
+         return rankPrefix + " §8• §7Freier Platz §8• " + hexGradient("✦ 0 Upgrades", false, "#94a3b8", "#64748b");
+      }
+      String tagPart = (entry.formattedTag() != null && !entry.formattedTag().isBlank()) ? entry.formattedTag() + " " : "";
+      String namePart = formatClanNameForRank(entry.name(), rank1Based);
+      String badge = formatUpgradeBadge(entry.upgradeLevel());
+      return rankPrefix + " " + tagPart + namePart + " §8• " + badge;
+   }
+
+   static String formatTopRankTitle(RankedClan entry, int rank1Based) {
+      String rankPrefix = formatRankPrefix(rank1Based);
+      if (entry == null) {
+         return rankPrefix + " §7Freier Platz";
+      }
+      String tagPart = (entry.formattedTag() != null && !entry.formattedTag().isBlank()) ? entry.formattedTag() + " " : "";
+      return rankPrefix + " " + tagPart + formatClanNameForRank(entry.name(), rank1Based);
+   }
+
+   static String formatUpgradeBadge(int level) {
+      int safe = Math.max(0, level);
+      String label = "✦ " + formatInt(safe) + (safe == 1 ? " Upgrade" : " Upgrades");
+      if (safe >= 10) {
+         return hexGradient(label, true, "#ff4d8d", "#ffd166", "#56ccf2");
+      }
+      if (safe >= 5) {
+         return hexGradient(label, true, "#ff6bcb", "#b388ff", "#56ccf2");
+      }
+      if (safe >= 1) {
+         return hexGradient(label, true, "#c084fc", "#60a5fa", "#46f2da");
+      }
+      return hexGradient(label, true, "#cbd5e1", "#94a3b8");
+   }
+
+   private static String formatRankPrefix(int rank) {
+      if (rank == 1) {
+         return hexGradient("♛ #1", true, "#ffe259", "#ffa751");
+      }
+      if (rank == 2) {
+         return hexGradient("★ #2", true, "#e0f7ff", "#7ad7ff");
+      }
+      if (rank == 3) {
+         return hexGradient("★ #3", true, "#ffbe76", "#e67e22");
+      }
+      if (rank <= 5) {
+         return hexGradient("✦ #" + rank, true, "#a8ff78", "#46f2da");
+      }
+      return "§7#" + rank;
+   }
+
+   private static String formatClanNameForRank(String name, int rank) {
+      String safe = (name == null || name.isBlank()) ? "---" : name;
+      if (rank == 1) {
+         return hexGradient(safe, true, "#fff3b0", "#ffd166");
+      }
+      if (rank == 2) {
+         return hexGradient(safe, true, "#ffffff", "#bae6fd");
+      }
+      if (rank == 3) {
+         return hexGradient(safe, true, "#ffe8cc", "#ffbe76");
+      }
+      return "§f§l" + safe;
+   }
+
+   static String hexGradient(String text, boolean bold, String... hexStops) {
+      if (text == null || text.isEmpty()) {
+         return "";
+      }
+      if (hexStops == null || hexStops.length == 0) {
+         return (bold ? "§l" : "") + text;
+      }
+      int[][] rgb = new int[hexStops.length][3];
+      for (int i = 0; i < hexStops.length; i++) {
+         String h = hexStops[i] == null ? "ffffff" : hexStops[i].trim().replace("#", "");
+         if (h.length() != 6) {
+            h = "ffffff";
+         }
+         int val = Integer.parseInt(h, 16);
+         rgb[i][0] = (val >> 16) & 0xFF;
+         rgb[i][1] = (val >> 8) & 0xFF;
+         rgb[i][2] = val & 0xFF;
+      }
+      int total = text.codePointCount(0, text.length());
+      StringBuilder out = new StringBuilder(text.length() * 18);
+      int idx = 0;
+      for (int off = 0; off < text.length(); ) {
+         int cp = text.codePointAt(off);
+         off += Character.charCount(cp);
+         if (Character.isWhitespace(cp)) {
+            out.appendCodePoint(cp);
+            idx++;
+            continue;
+         }
+         double t = total <= 1 ? 0.0 : (double) idx / (total - 1);
+         double scaled = t * (rgb.length - 1);
+         int seg = rgb.length == 1 ? 0 : Math.min((int) scaled, rgb.length - 2);
+         double frac = rgb.length == 1 ? 0.0 : scaled - seg;
+         int r = rgb.length == 1 ? rgb[0][0] : (int) Math.round(rgb[seg][0] + (rgb[seg + 1][0] - rgb[seg][0]) * frac);
+         int g = rgb.length == 1 ? rgb[0][1] : (int) Math.round(rgb[seg][1] + (rgb[seg + 1][1] - rgb[seg][1]) * frac);
+         int b = rgb.length == 1 ? rgb[0][2] : (int) Math.round(rgb[seg][2] + (rgb[seg + 1][2] - rgb[seg][2]) * frac);
+         String hex = String.format(Locale.ROOT, "%02x%02x%02x", r, g, b);
+         out.append("§x");
+         for (int c = 0; c < 6; c++) {
+            out.append('§').append(hex.charAt(c));
+         }
+         if (bold) {
+            out.append("§l");
+         }
+         out.appendCodePoint(cp);
+         idx++;
+      }
+      return out.toString() + "§r";
    }
 
    private static Integer tryParseRank(String token) {
