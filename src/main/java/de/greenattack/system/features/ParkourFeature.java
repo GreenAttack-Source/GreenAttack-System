@@ -116,6 +116,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       final boolean prevAllowFlight;
       final int initialBest;
       final Location returnLocation;
+      long lastJumpAtMs;
       BlockPos currentBlock;
       boolean currentTemporary;
       BlockPos nextBlock;
@@ -128,6 +129,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          this.playerId = playerId;
          this.worldName = worldName;
          this.startedAtMs = startedAtMs;
+         this.lastJumpAtMs = startedAtMs;
          this.prevAllowFlight = prevAllowFlight;
          this.initialBest = initialBest;
          this.returnLocation = returnLocation;
@@ -309,6 +311,10 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          case "total_jumps":
          case "total":
             return ParkourEngine.formatInt(entry == null ? 0L : entry.totalJumps());
+         case "best_time":
+         case "time":
+         case "zeit":
+            return (entry == null || entry.bestTimeMs() <= 0L) ? "00:00.0" : ParkourEngine.formatDurationMs(entry.bestTimeMs());
          case "rank": {
             int r = this.getRank(playerId, SortMode.BEST);
             return r > 0 ? Integer.toString(r) : "-";
@@ -604,6 +610,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       run.currentBlock = run.nextBlock;
       run.currentTemporary = true;
       run.score++;
+      run.lastJumpAtMs = System.currentTimeMillis();
 
       AreaContext area = this.resolveAreaContext(run.returnLocation);
       Bounds bounds = (area != null && area.world().equals(world))
@@ -674,7 +681,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          player.setFallDistance(0.0f);
       }
 
-      long durationMs = Math.max(0L, System.currentTimeMillis() - run.startedAtMs);
+      long durationMs = run.score > 0 ? Math.max(100L, run.lastJumpAtMs - run.startedAtMs) : 0L;
       boolean beatRecord = false;
       if (run.score > 0) {
          beatRecord = this.recordCompletedRun(player.getUniqueId(), player.getName(), run.score, durationMs);
@@ -1102,11 +1109,13 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          long prevBestTime = cur == null ? 0L : cur.bestTimeMs();
 
          int nextBest = Math.max(prevBest, runScore);
-         if (runScore > prevBest) {
+         boolean fasterSameScore = runScore == prevBest && runScore > 0 && durationMs > 0L
+            && (prevBestTime <= 0L || durationMs < prevBestTime);
+         if (runScore > prevBest || fasterSameScore) {
             beatBest[0] = true;
          }
          int nextWeek = Math.max(prevWeek, runScore);
-         long nextBestTime = runScore > prevBest ? durationMs : prevBestTime;
+         long nextBestTime = (runScore > prevBest || fasterSameScore) ? durationMs : prevBestTime;
          return new ScoreEntry(id, safeName, nextBest, nextWeek, weekId, prevTotal + runScore, nextBestTime, now);
       });
 
@@ -1273,7 +1282,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
             + "ON DUPLICATE KEY UPDATE "
             + "player_name = VALUES(player_name), "
-            + "best_time_ms = IF(VALUES(best_score) > best_score, VALUES(best_time_ms), best_time_ms), "
+            + "best_time_ms = IF(VALUES(best_score) > best_score OR (VALUES(best_score) = best_score AND VALUES(best_time_ms) > 0 AND (best_time_ms <= 0 OR VALUES(best_time_ms) < best_time_ms)), VALUES(best_time_ms), best_time_ms), "
             + "best_score = GREATEST(best_score, VALUES(best_score)), "
             + "week_best = IF(week_id = VALUES(week_id), GREATEST(week_best, VALUES(week_best)), VALUES(week_best)), "
             + "week_id = VALUES(week_id), "
@@ -1444,7 +1453,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          for (int i = 0; i < Math.min(3, ranked.size()); i++) {
             RankedEntry top = ranked.get(i);
             int val = mode == SortMode.WEEK ? top.weekBest() : top.bestScore();
-            trophyLore.add(rankColor(top.rank()) + top.rank() + ". §f" + top.name() + " §8» §a" + ParkourEngine.formatInt(val) + " Sprünge");
+            String timeSuffix = top.bestTimeMs() > 0L ? " §8| §e" + ParkourEngine.formatDurationMs(top.bestTimeMs()) : "";
+            trophyLore.add(rankColor(top.rank()) + top.rank() + ". §f" + top.name() + " §8» §a" + ParkourEngine.formatInt(val) + " Sprünge" + timeSuffix);
          }
          trophyLore.add("§8§m────────────────────────");
          if (ownEntry != null) {
@@ -1530,7 +1540,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          lore.add("§7Rekord-Zeit: §e" + ParkourEngine.formatDurationMs(re.bestTimeMs()));
       }
       lore.add("§8§m────────────────────────");
-      lore.add(ParkourEngine.formatJumpBadge(activeVal));
+      lore.add(ParkourEngine.formatJumpBadge(activeVal, re.bestTimeMs()));
 
       ItemStack stack = guiItem(Material.PLAYER_HEAD, ParkourEngine.formatRankTitle(re, re.rank()), lore, glint);
       ItemMeta meta = stack.getItemMeta();

@@ -70,8 +70,9 @@ gameplay:
 #   %parkour_top_1_place%    -> "1. Platz" (RGB-Verlauf)
 #   %parkour_top_1_display%  -> "SpielerName" bzw. "Freier Platz"
 #   %parkour_top_1_title%    -> "1. Platz - SpielerName" (ohne "#" und ohne Symbole)
-#   %parkour_top_1_badge%    -> "✦ 84 Sprünge"
-#   %parkour_top_1_full%     -> "1. Platz - SpielerName - ✦ 84 Sprünge"
+#   %parkour_top_1_badge%    -> "✦ 84 Sprünge | 01:02.4"
+#   %parkour_top_1_time%     -> "01:02.4" (Rekordzeit)
+#   %parkour_top_1_full%     -> "1. Platz - SpielerName - ✦ 84 Sprünge | 01:02.4"
 #   %parkour_top_1_score%    -> reine Zahl (84)
 #   (auch Wochen-Variante: %parkour_top_week_1_title% usw.)
-#   Persönlich: %parkour_best%, %parkour_week_best%, %parkour_current%, %parkour_rank%, %parkour_total_jumps%
+#   Persönlich: %parkour_best%, %parkour_best_time%, %parkour_week_best%, %parkour_current%, %parkour_rank%, %parkour_total_jumps%

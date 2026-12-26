@@ -366,7 +366,10 @@ public final class ParkourEngine {
       Comparator<RankedEntry> primary = safeMode == SortMode.WEEK
          ? Comparator.comparingInt(RankedEntry::weekBest).reversed()
          : Comparator.comparingInt(RankedEntry::bestScore).reversed();
+      // Berechnung: Mehr Sprünge gewinnen; bei gleicher Sprungzahl gewinnt die kürzere (schnellere) Zeit!
+      Comparator<RankedEntry> fasterTime = Comparator.comparingLong(r -> r.bestTimeMs() > 0L ? r.bestTimeMs() : Long.MAX_VALUE);
       list.sort(primary
+         .thenComparing(fasterTime)
          .thenComparing(Comparator.comparingInt(RankedEntry::bestScore).reversed())
          .thenComparing(Comparator.comparingLong(RankedEntry::totalJumps).reversed())
          .thenComparing(r -> r.name().toLowerCase(Locale.ROOT)));
@@ -448,6 +451,9 @@ public final class ParkourEngine {
             return entry == null ? "0" : formatInt(entry.weekBest());
          case "total":
             return entry == null ? "0" : formatInt(entry.totalJumps());
+         case "time":
+         case "zeit":
+            return (entry == null || entry.bestTimeMs() <= 0L) ? "00:00.0" : formatDurationMs(entry.bestTimeMs());
          case "title":
             return formatRankTitle(entry, rank1Based);
          case "place":
@@ -457,11 +463,11 @@ public final class ParkourEngine {
          case "label":
             return formatPlayerDisplay(entry);
          case "badge":
-            return formatJumpBadge(val);
+            return formatJumpBadge(val, entry == null ? 0L : entry.bestTimeMs());
          case "full":
          case "podium":
          case "npc":
-            return formatRankTitle(entry, rank1Based) + " §8- " + formatJumpBadge(val);
+            return formatRankTitle(entry, rank1Based) + " §8- " + formatJumpBadge(val, entry == null ? 0L : entry.bestTimeMs());
          default:
             return null;
       }
@@ -485,24 +491,32 @@ public final class ParkourEngine {
       return ClanTopRanking.formatPlaceLabel(rank);
    }
 
-   /** Farbiges Sprung-Badge im kompakten 3-Stufen-RGB-Verlauf ("✦ 84 Sprünge", Stern ausschließlich im Badge). */
+   /** Farbiges Sprung-Badge inkl. Zeit ("✦ 84 Sprünge | 01:02.4", Stern ausschließlich im Badge). */
    public static String formatJumpBadge(int jumps) {
+      return formatJumpBadge(jumps, 0L);
+   }
+
+   public static String formatJumpBadge(int jumps, long timeMs) {
       int safe = Math.max(0, jumps);
       String num = formatInt(safe);
       String unit = safe == 1 ? "Sprung" : "Sprünge";
+      String timeStr = timeMs > 0L ? formatDurationMs(timeMs) : "00:00.0";
+      String jumpsPart;
       if (safe >= 100) {
-         return ClanTopRanking.rgbBold("#ff4d8d", "✦ ") + ClanTopRanking.rgbBold("#ffd166", num + " ") + ClanTopRanking.rgbBold("#56ccf2", unit) + "§r";
+         jumpsPart = ClanTopRanking.rgbBold("#ff4d8d", "✦ ") + ClanTopRanking.rgbBold("#ffd166", num + " ") + ClanTopRanking.rgbBold("#56ccf2", unit);
+      } else if (safe >= 50) {
+         jumpsPart = ClanTopRanking.rgbBold("#ff6bcb", "✦ ") + ClanTopRanking.rgbBold("#b388ff", num + " ") + ClanTopRanking.rgbBold("#56ccf2", unit);
+      } else if (safe >= 25) {
+         jumpsPart = ClanTopRanking.rgbBold("#ffe259", "✦ ") + ClanTopRanking.rgbBold("#ffaa33", num + " ") + ClanTopRanking.rgbBold("#ff7b29", unit);
+      } else if (safe >= 1) {
+         jumpsPart = ClanTopRanking.rgbBold("#7dff5a", "✦ ") + ClanTopRanking.rgbBold("#46f2da", num + " ") + ClanTopRanking.rgbBold("#60a5fa", unit);
+      } else {
+         jumpsPart = ClanTopRanking.rgbBold("#cbd5e1", "✦ ") + ClanTopRanking.rgbBold("#94a3b8", num + " " + unit);
       }
-      if (safe >= 50) {
-         return ClanTopRanking.rgbBold("#ff6bcb", "✦ ") + ClanTopRanking.rgbBold("#b388ff", num + " ") + ClanTopRanking.rgbBold("#56ccf2", unit) + "§r";
-      }
-      if (safe >= 25) {
-         return ClanTopRanking.rgbBold("#ffe259", "✦ ") + ClanTopRanking.rgbBold("#ffaa33", num + " ") + ClanTopRanking.rgbBold("#ff7b29", unit) + "§r";
-      }
-      if (safe >= 1) {
-         return ClanTopRanking.rgbBold("#7dff5a", "✦ ") + ClanTopRanking.rgbBold("#46f2da", num + " ") + ClanTopRanking.rgbBold("#60a5fa", unit) + "§r";
-      }
-      return ClanTopRanking.rgbBold("#cbd5e1", "✦ ") + ClanTopRanking.rgbBold("#94a3b8", num + " " + unit) + "§r";
+      String timePart = safe > 0 && timeMs > 0L
+         ? ClanTopRanking.rgbBold("#ffe259", timeStr) + "§r"
+         : "§7" + timeStr + "§r";
+      return jumpsPart + " §8| " + timePart;
    }
 
    private static Integer tryParseRank(String token) {

@@ -107,6 +107,15 @@ final class ParkourEngineTest {
       assertEquals(55, week.get(0).weekBest());
       assertEquals("Bravo", week.get(1).name());
       assertEquals(30, week.get(1).weekBest());
+
+      // Bei gleicher Sprungzahl gewinnt die schnellere Zeit (0ms ohne Messung landet dahinter)
+      List<ScoreEntry> tied = List.of(
+         new ScoreEntry(UUID.randomUUID(), "Slow", 50, 50, thisWeek, 50, 48_500L, 1000L),
+         new ScoreEntry(UUID.randomUUID(), "NoTime", 50, 50, thisWeek, 50, 0L, 1000L),
+         new ScoreEntry(UUID.randomUUID(), "Fast", 50, 50, thisWeek, 50, 31_200L, 1000L)
+      );
+      List<RankedEntry> tiedRanked = ParkourEngine.sortAndRank(tied, SortMode.BEST, thisWeek);
+      assertEquals(List.of("Fast", "Slow", "NoTime"), tiedRanked.stream().map(RankedEntry::name).toList());
    }
 
    @Test
@@ -128,14 +137,15 @@ final class ParkourEngineTest {
       assertEquals("AQUVEX_THUNDER", display1);
 
       String fullRaw = ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "full");
-      assertTrue(fullRaw.length() <= 200, "Parkour _full muss unter dem Citizens-256-Zeichen-Limit bleiben, war " + fullRaw.length());
+      assertTrue(fullRaw.length() <= 240, "Parkour _full muss unter dem Citizens-256-Zeichen-Limit bleiben, war " + fullRaw.length());
       String title1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "title"));
       assertEquals("1. Platz - AQUVEX_THUNDER", title1);
       assertFalse(title1.contains("#"));
       assertFalse(title1.contains("✦"));
 
       String badge1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "badge"));
-      assertEquals("✦ 84 Sprünge", badge1);
+      assertEquals("✦ 84 Sprünge | 01:02.0", badge1);
+      assertEquals("01:02.0", ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "time"));
 
       String emptyTitle = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "title"));
       assertEquals("5. Platz - Freier Platz", emptyTitle);
@@ -145,7 +155,8 @@ final class ParkourEngineTest {
       assertEquals("Freier Platz", stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "display")));
 
       String emptyBadge = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "badge"));
-      assertEquals("✦ 0 Sprünge", emptyBadge);
+      assertEquals("✦ 0 Sprünge | 00:00.0", emptyBadge);
+      assertEquals("00:00.0", ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "time"));
 
       TopPlaceholderQuery qWeek = ParkourEngine.parseTopPlaceholder("top_week_1_player");
       assertNotNull(qWeek);
