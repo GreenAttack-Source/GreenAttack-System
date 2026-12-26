@@ -1,6 +1,6 @@
 # GreenAttack-System
 
-**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **35 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Konto-Bank-System & Clan-Konto (`/konto`, `/clan konto`)**, **Cookie Clicker am Honigblock (inkl. personalisiertem Hologramm)**, **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
+**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **36 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Endlos-Parkour mit Podium-Rangliste & NPC-Platzhaltern (`/parkour`, `/parkour top`)**, **Konto-Bank-System & Clan-Konto (`/konto`, `/clan konto`)**, **Cookie Clicker am Honigblock (inkl. personalisiertem Hologramm)**, **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
 - **Kompatibilität**: **ausschließlich PaperMC** (Minecraft: Java Edition) – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (**Java 21+**, **ohne NMS**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**
@@ -14,7 +14,7 @@
 ## Inhaltsverzeichnis
 
 1. [Installation & Grundkonfiguration (`config.yml`)](#installation--grundkonfiguration-configyml)
-2. [Alle 35 Feature-Module im Überblick](#alle-35-feature-module-im-überblick)
+2. [Alle 36 Feature-Module im Überblick](#alle-36-feature-module-im-überblick)
    - [Chunk-Claims & Gebietsschutz](#1-chunk-claims--gebietsschutz-featureschunks)
    - [Persönliches `/pvp`-System & `%pvp%` für TAB](#2-persönliches-pvp-system--pvp-für-tab-featurespvp)
    - [1v1-Duel-System & flache Duel-Arena-Welt](#3-1v1-duel-system--flache-duel-arena-welt-featuresduel)
@@ -35,7 +35,7 @@
 ## Installation & Grundkonfiguration (`config.yml`)
 
 1. Lade die aktuelle `GreenAttack-System-<Version>.jar` aus den [GitHub-Releases](https://github.com/GreenAttack-Source/GreenAttack-System/releases) herunter und lege sie in den `plugins/`-Ordner deines Paper-Servers (Java 21+ erforderlich).
-2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 35 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
+2. Starte den Server einmal neu. Das Plugin erzeugt automatisch `plugins/GreenAttack-System/config.yml` sowie für jedes der 36 Module einen eigenen Unterordner unter `plugins/GreenAttack-System/features/<feature>/config.yml`.
 3. Jedes Feature lässt sich in seiner eigenen `config.yml` über `enabled: true` / `enabled: false` einzeln ein- oder ausschalten. Deaktivierte Features schalten automatisch auch ihre Befehle und Berechtigungen ab.
 4. Änderungen an der Haupt- oder Feature-Konfiguration können im laufenden Betrieb über **`/ga reload`** (`/greenattack reload`) neu geladen werden. Das interaktive Befehls-Hilfemenü öffnest du jederzeit mit **`/ga help`** (`/greenattack help`).
 
@@ -54,7 +54,7 @@
 
 ---
 
-## Alle 35 Feature-Module im Überblick
+## Alle 36 Feature-Module im Überblick
 
 ### 1. Chunk-Claims & Gebietsschutz (`features/chunks/`)
 - **Spieler- & Clan-Claims sauber getrennt**: Einzelspieler-Chunks liegen in `features/chunks/chunks.yml`, Clan-Chunks und Clan-Chunk-Settings getrennt in `features/clans/chunks.yml`. Werden Einträge entfernt oder Clans aufgelöst, bereinigt das Plugin betroffene Chunks automatisch in **Overworld, Nether und End**.
@@ -144,6 +144,7 @@
 - **Server-Neuigkeiten (`features/news/`)**: `/news` (`/updates`) öffnet ein automatisch paginiertes Minecraft-Buch; Teammitglieder pflegen Einträge per `/newsconfig <add|delete|clear>`.
 - **Item-Signatur (`features/isign/`)**: `/isign [Spieler]` versieht das gehaltene Item mit einer Signatur.
 - **VeinMiner (`features/veinminer/`)**: Spieler-Befehl **`/veinminer`** (`system.veinminer`) schaltet Kettenabbau (Erze inkl. Deepslate-Paare sowie Holz-Logs/Stämme bis `max-blocks-per-click`, Standard `128`) direkt für das **aktuell gehaltene Werkzeug** (Axt oder Spitzhacke) ein und mit demselben Befehl wieder aus — deutlich erkennbar über eine konfigurierbare **Lore-Markierung** (`&a✦ VeinMiner &7(Aktiv)`). Löst beim Abbauen keine Fehlalarme im AntiCheat aus, während AntiCheat weiterhin normal aktiv bleibt (Sneaken baut weiterhin einzelne Blöcke ab).
+- **Endlos-Parkour (`features/parkour/`)**: Dynamischer Endlos-Parkour ohne feste Strecken — jeder nächste Sprungblock spawnt automatisch in freier Luft (mit garantierter 2-Blöcke-Kopffreiheit, Center-Steering im konfigurierten 3D-Bereich, steigender Schwierigkeit & Farb-Themes) und wird nach dem Absprung bzw. bei Laufende/Server-Stopp zu 100 % rückstandsfrei entfernt. Enthält automatischen Start per Betreten des Startpunkts (inkl. `TextDisplay`-Hologramm), Live-Actionbar mit Sprungzähler/Rekord/Zeit, Anti-Fly-/Elytra-/Enderperlen-/Teleport-Fairness, lokales YAML (`scores.yml`) oder optionalen **MySQL-/MariaDB-Sync (`ResilientJdbc`)**, ein **6-Reihen-`/parkour top`-Podium-GUI** (Gesamt-Rekord & Wochen-Rekord mit ISO-Wochenreset) sowie saubere **PlaceholderAPI-NPC-Platzhalter** (`%parkour_top_<1-50>_*`).
 
 ### 9. Administration, Moderation, Performance & eigene Befehle
 - **Server-Verwaltung (`features/admin/`)**: `/ga help [Kategorie|Suchwort]` (`/greenattack help`), `/ga reload` (`/greenattack reload`), `/ga slots <Anzahl>`, `/slots <Anzahl>` und `/reset-death <Spieler>` (setzt Todesstatistik & `deathCount`-Scoreboards für Online- und Offline-Spieler auf `0`). Alle Befehle sind zusätzlich über `/ga-system:<befehl>` und `/greenattack-system:<befehl>` erreichbar.
@@ -156,7 +157,7 @@
 
 ### 10. MySQL Player Bridge & Datenbank-Ausfallsicherheit (`ResilientJdbc`)
 - **MySQL Player Bridge (`features/mysqlplayerbridge/`)**: Synchronisiert Spielerdaten (Inventar, Endertruhe, Rüstung, Erfahrung, Leben, Trankeffekte, Economy-Guthaben, Kristalle sowie **`/konto`-Bankkonten** über `<tableBase>_konto` mit Zeitstempel-Konfliktschutz) nahtlos über mehrere Paper-Server hinweg — inkl. Lock-Schutz (`LOCK_PREFIX`) und konfigurierbarem `kickPlayerOnSyncFail` (bei Neuinstallationen standardmäßig `enabled: false`, bis eine Datenbank eingetragen wird).
-- **`ResilientJdbc` für alle 9 MySQL-/MariaDB-Module** (`Clans`, `Codes`, `Duel`, `GeldMeta`, `Home`, `Msg`, `MySqlPlayerBridge`, `Playtime`, `Teleport`):
+- **`ResilientJdbc` für alle 10 MySQL-/MariaDB-Module** (`Clans`, `Codes`, `Duel`, `GeldMeta`, `Home`, `Msg`, `MySqlPlayerBridge`, `Parkour`, `Playtime`, `Teleport`):
   - Speichert automatisch die zuletzt aufgelöste IP jedes Datenbank-Hosts und schaltet bei kurzzeitigen DNS-Störungen (z. B. `Temporary failure in name resolution`) verzögerungsfrei auf die zwischengespeicherte IP um.
   - Wiederholt transiente Verbindungsfehler automatisch und stellt die Verbindung nach einem Serverstart während einer DB-Störung selbstständig im Hintergrund wieder her.
 
@@ -248,6 +249,8 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/code <Code>` & `/codetop` | `system.code.use`, `system.code.top` | Löst einen Belohnungscode ein oder zeigt die meistgenutzten Codes. |
 | `/cookies [Spieler]` (`/cookie`) & `/cookietop` | `system.cookieclicker.use` | Zeigt deine gesammelten Cookies (Linksklick auf registrierte Honigblöcke mit personalisiertem `TextDisplay`-Hologramm) bzw. die Top-10-Rangliste. |
 | `/cookieclicker <giveblock [Spieler] [Menge]\|set [here]\|remove\|list\|give\|setcookies\|reset\|reload>` (`/cc`) | `system.cookieclicker.admin` | Gibt platzierbare Cookie-Clicker-Honigblöcke (automatisch beim Platzieren verbunden), registriert/entfernt Blöcke und verwaltet Cookies. |
+| `/parkour [start\|leave\|top [gesamt\|woche]\|stats [Spieler]]` (`/pk`) | `system.parkour.use` | Startet den Endlos-Parkour, zeigt deine Statistik oder öffnet das 6-Reihen-Top-Podium-GUI (Gesamt- & Wochen-Rekorde). |
+| `/parkouradmin <setstart\|setarea <pos1\|pos2\|clear>\|setscore <Spieler> <Sprünge>\|reset <Spieler\|all>\|info\|reload>` (`/pkadmin`) | `system.parkour.admin` | Setzt Startpunkt & 3D-Spielbereich, verwaltet Highscores und lädt die Parkour-Konfiguration neu. |
 | `/codecreate`, `/codeconfig`, `/codedelete`, `/codereset` | `system.code.admin` | Erstellt, konfiguriert, löscht oder setzt Belohnungscodes zurück. |
 | `/kit set` | `system.kit.admin` | Speichert das Starterkit für neue Spieler. |
 | `/news` (`/updates`) & `/newsconfig <add\|delete\|clear>` | `system.news.view`, `system.news.config` | Zeigt das Neuigkeiten-Buch bzw. bearbeitet dessen Einträge. |
@@ -290,6 +293,8 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | **Top Clans (NPC/Hologramm)** | `%clan_top_<1-50>_<upgrades\|upgrades_raw\|title\|badge\|name\|tag\|tag_plain\|owner\|balance\|members\|online\|chunks\|subgroups>%` (optional mit Kategorie: `%clan_top_<upgrades\|konto\|members\|chunks>_<1-50>_<feld>%`) | Globale Top-Clan-Werte für NPC-Podeste & Hologramme (`%clan_top_1_title%` → `1. [TAG]`, `%clan_top_1_badge%` → `✦ X Upgrades`, `%clan_top_1_upgrades%` → `1. [TAG] - ✦ X Upgrades` im RGB-Farbverlauf, auch ohne Spieler-Kontext) |
 | **Konto & Clan-Konto** | `%greenattack_konto_bank%`, `%greenattack_konto_total%`, `%greenattack_konto_slots%`, `%greenattack_clan_konto%` | Summe aller Bank-Unterkonten, Gesamtvermögen, freigeschaltete Konten & Clan-Konto-Stand (jeweils auch mit `_formatted`) |
 | **Cookie Clicker** | `%greenattack_cookies%`, `%greenattack_cookies_formatted%`, `%greenattack_cookies_clicks%`, `%greenattack_cookies_rank%` | Aktuelle Cookies, formatierte Cookies, Gesamt-Klicks & Cookie-Rang |
+| **Endlos-Parkour** | `%parkour_best%`, `%parkour_week_best%`, `%parkour_current%`, `%parkour_total_jumps%`, `%parkour_rank%` | Persönlicher Rekord, Wochen-Rekord, aktueller Lauf, Gesamtsprünge & Rang |
+| **Parkour Top (NPC/Hologramm)** | `%parkour_top_<1-50>_<player\|title\|badge\|full\|score\|week\|total>%` (optional Woche: `%parkour_top_week_<1-50>_<feld>%`) | Globale Top-Parkour-Werte für NPC-Podeste & Hologramme (`%parkour_top_1_player%` → Skin-Name, `%parkour_top_1_title%` → `1. Spieler`, `%parkour_top_1_badge%` → `✦ X Sprünge`, auch ohne Spieler-Kontext) |
 
 ---
 

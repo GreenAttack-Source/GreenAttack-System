@@ -1,0 +1,71 @@
+enabled: true
+
+# ---------------------------------------------------------------------------
+# Endlos-Parkour (automatisch spawnende Sprünge & Highscore-Rangliste)
+# Einrichtung ingame:
+#   1. /parkouradmin setstart           -> Startpunkt an deiner Position setzen
+#   2. /parkouradmin setarea pos1/pos2  -> (optional) eigenen 3D-Bereich festlegen
+# ---------------------------------------------------------------------------
+
+# Optionale MySQL-/MariaDB-Datenbank für netzwerkweite Parkour-Highscores (Lobby & Survival)
+database:
+  enabled: false
+  type: mysql          # mysql oder mariadb
+  host: localhost
+  port: 3306
+  name: greenattack
+  user: ""
+  password: ""
+  table-prefix: ga_
+  jdbc-url: ""
+  sync-interval-seconds: 20
+
+# Startpunkt (wird automatisch durch /parkouradmin setstart gesetzt)
+start:
+  world: ""
+  x: 0.0
+  y: 64.0
+  z: 0.0
+  yaw: 0.0
+  pitch: 0.0
+
+# Schwebendes Start-Hologramm über dem Startpunkt & automatischer Start beim Betreten
+start-hologram:
+  enabled: true
+  height-offset: 1.75
+  step-to-start: true
+
+# Optionaler 3D-Bereich für spawnbare Parkour-Blöcke (ohne pos1/pos2 gilt der Radius rund um den Startpunkt)
+area:
+  enabled: false
+  default-radius: 35
+  min-y-offset: -3
+  max-y-offset: 25
+  pos1:
+    world: ""
+    x: 0
+    y: 64
+    z: 0
+  pos2:
+    world: ""
+    x: 0
+    y: 64
+    z: 0
+
+# Gameplay & Fairness
+gameplay:
+  fall-threshold: 3.5
+  restart-cooldown-ms: 1500
+  block-fly: true
+  block-teleports: true
+  sounds: true
+  particles: true
+
+# PlaceholderAPI (Identifier: parkour):
+#   %parkour_top_1_player%   -> Spielername auf Platz 1 (z. B. für /npc skin)
+#   %parkour_top_1_title%    -> "1. SpielerName" (ohne "#" und ohne Symbole)
+#   %parkour_top_1_badge%    -> "✦ 84 Sprünge"
+#   %parkour_top_1_full%     -> "1. SpielerName - ✦ 84 Sprünge"
+#   %parkour_top_1_score%    -> reine Zahl (84)
+#   (auch Wochen-Variante: %parkour_top_week_1_title% usw.)
+#   Persönlich: %parkour_best%, %parkour_week_best%, %parkour_current%, %parkour_rank%, %parkour_total_jumps%

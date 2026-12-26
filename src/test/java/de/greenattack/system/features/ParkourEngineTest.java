@@ -1,0 +1,140 @@
+package de.greenattack.system.features;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import de.greenattack.system.features.ParkourEngine.BlockPos;
+import de.greenattack.system.features.ParkourEngine.Bounds;
+import de.greenattack.system.features.ParkourEngine.RankedEntry;
+import de.greenattack.system.features.ParkourEngine.ScoreEntry;
+import de.greenattack.system.features.ParkourEngine.SortMode;
+import de.greenattack.system.features.ParkourEngine.TopPlaceholderQuery;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+final class ParkourEngineTest {
+
+   @Test
+   void jumpabilityRespectsMinecraftJumpPhysics() {
+      BlockPos o = new BlockPos(0, 64, 0);
+      assertTrue(ParkourEngine.isJumpable(o, new BlockPos(3, 64, 0)));
+      assertTrue(ParkourEngine.isJumpable(o, new BlockPos(4, 64, 0)));
+      assertFalse(ParkourEngine.isJumpable(o, new BlockPos(5, 64, 0)));
+
+      assertTrue(ParkourEngine.isJumpable(o, new BlockPos(3, 65, 0)));
+      assertTrue(ParkourEngine.isJumpable(o, new BlockPos(2, 65, 2)));
+      assertFalse(ParkourEngine.isJumpable(o, new BlockPos(4, 65, 0)));
+
+      assertTrue(ParkourEngine.isJumpable(o, new BlockPos(4, 63, 1)));
+      assertFalse(ParkourEngine.isJumpable(o, new BlockPos(5, 63, 0)));
+
+      assertFalse(ParkourEngine.isJumpable(o, new BlockPos(1, 64, 0)));
+      assertFalse(ParkourEngine.isJumpable(o, new BlockPos(0, 65, 0)));
+      assertFalse(ParkourEngine.isJumpable(o, new BlockPos(2, 66, 0)));
+   }
+
+   @Test
+   void endlessChainOf80JumpsStaysInsideBoundsAndIsJumpable() {
+      Bounds bounds = Bounds.normalized(-12, 60, -12, 12, 78, 12);
+      Random rng = new Random(42L);
+      BlockPos current = new BlockPos(0, 65, 0);
+      Set<BlockPos> obstacles = new HashSet<>();
+      obstacles.add(new BlockPos(3, 65, 0));
+      obstacles.add(new BlockPos(-3, 66, 1));
+
+      for (int score = 0; score < 80; score++) {
+         BlockPos next = ParkourEngine.pickNextJump(current, score, bounds, pos -> !obstacles.contains(pos), rng);
+         assertNotNull(next, "Sprung " + score + " darf nicht fehlschlagen");
+         assertTrue(bounds.contains(next.x(), next.y(), next.z()), "Block muss im 3D-Bereich liegen: " + next);
+         assertFalse(obstacles.contains(next), "Hindernis darf nicht überschrieben werden");
+         assertTrue(ParkourEngine.isJumpable(current, next),
+            "Sprung muss machbar sein: " + current + " -> " + next);
+         current = next;
+      }
+   }
+
+   @Test
+   void boundsEdgeSteersBackInside() {
+      Bounds bounds = Bounds.normalized(0, 64, 0, 10, 72, 10);
+      Random rng = new Random(1337L);
+      BlockPos corner = new BlockPos(0, 64, 0);
+      BlockPos next = ParkourEngine.pickNextJump(corner, 5, bounds, pos -> true, rng);
+      assertNotNull(next);
+      assertTrue(bounds.contains(next.x(), next.y(), next.z()));
+      assertTrue(next.x() >= 0 && next.y() >= 64 && next.z() >= 0);
+   }
+
+   @Test
+   void rankingSortsBestAndWeeklyWithIsoWeekReset() {
+      UUID a = UUID.randomUUID();
+      UUID b = UUID.randomUUID();
+      UUID c = UUID.randomUUID();
+      String thisWeek = "2026-W52";
+      String oldWeek = "2026-W51";
+
+      List<ScoreEntry> entries = List.of(
+         new ScoreEntry(a, "Alpha", 42, 42, oldWeek, 120, 45_000L, 1000L),
+         new ScoreEntry(b, "Bravo", 88, 30, thisWeek, 300, 91_000L, 2000L),
+         new ScoreEntry(c, "Charlie", 15, 55, thisWeek, 80, 18_000L, 3000L)
+      );
+
+      List<RankedEntry> best = ParkourEngine.sortAndRank(entries, SortMode.BEST, thisWeek);
+      assertEquals(3, best.size());
+      assertEquals("Bravo", best.get(0).name());
+      assertEquals(1, best.get(0).rank());
+      assertEquals("Alpha", best.get(1).name());
+      assertEquals(0, best.get(1).weekBest(), "Vorwochen-Score muss in neuer Woche 0 sein");
+      assertEquals("Charlie", best.get(2).name());
+
+      List<RankedEntry> week = ParkourEngine.sortAndRank(entries, SortMode.WEEK, thisWeek);
+      assertEquals(2, week.size(), "Nur Spieler mit Wochen-Score > 0 erscheinen im Wochen-Ranking");
+      assertEquals("Charlie", week.get(0).name());
+      assertEquals(55, week.get(0).weekBest());
+      assertEquals("Bravo", week.get(1).name());
+      assertEquals(30, week.get(1).weekBest());
+   }
+
+   @Test
+   void npcPlaceholdersUseCleanFormatWithoutHashOrTitleStars() {
+      UUID u1 = UUID.randomUUID();
+      List<RankedEntry> ranked = List.of(
+         new RankedEntry(1, u1, "AQUVEX_THUNDER", 84, 41, 420L, 62_000L, 1000L)
+      );
+
+      TopPlaceholderQuery qTitle = ParkourEngine.parseTopPlaceholder("top_1_title");
+      assertNotNull(qTitle);
+      assertEquals(SortMode.BEST, qTitle.mode());
+      assertEquals(1, qTitle.rank());
+      assertEquals("title", qTitle.field());
+
+      String title1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "title"));
+      assertEquals("1. AQUVEX_THUNDER", title1);
+      assertFalse(title1.contains("#"));
+      assertFalse(title1.contains("✦"));
+
+      String badge1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "badge"));
+      assertEquals("✦ 84 Sprünge", badge1);
+
+      String emptyTitle = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "title"));
+      assertEquals("5. Freier Platz", emptyTitle);
+      assertFalse(emptyTitle.contains("✦"));
+      assertFalse(emptyTitle.contains("#"));
+
+      String emptyBadge = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "badge"));
+      assertEquals("✦ 0 Sprünge", emptyBadge);
+
+      TopPlaceholderQuery qWeek = ParkourEngine.parseTopPlaceholder("top_week_1_player");
+      assertNotNull(qWeek);
+      assertEquals(SortMode.WEEK, qWeek.mode());
+      assertEquals("AQUVEX_THUNDER", ParkourEngine.resolveTopField(ranked, SortMode.WEEK, 1, "player"));
+      assertEquals("41", ParkourEngine.resolveTopField(ranked, SortMode.WEEK, 1, "score"));
+   }
+
+   private static String stripColors(String s) {
+      if (s == null) return "";
+      return s.replaceAll("§x(§[0-9A-Fa-f]){6}", "").replaceAll("§[0-9A-Fa-fk-orK-OR]", "");
+   }
+}

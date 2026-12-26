@@ -32,6 +32,7 @@ import de.greenattack.system.features.MySqlPlayerBridgeFeature;
 import de.greenattack.system.features.NewsFeature;
 import de.greenattack.system.features.OfflineTabCompleteBridge;
 import de.greenattack.system.features.OneClickFeature;
+import de.greenattack.system.features.ParkourFeature;
 import de.greenattack.system.features.DuelFeature;
 import de.greenattack.system.features.PayFeature;
 import de.greenattack.system.features.PvpFeature;
@@ -88,7 +89,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private static final Set<String> CURRENT_FEATURE_FOLDERS = Set.of(
       "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "cookieclicker", "create-cmds", "db", "discordsync", "duel", "economy", "enderchest",
       "fly", "gamemode", "geldmeta", "home", "inventory", "isign", "kit", "konto", "kristall", "market",
-      "monitoring", "msg", "mysqlplayerbridge", "news", "playtime", "pvp", "rank", "rtp", "sell", "spawn", "teleportsystem", "veinminer"
+      "monitoring", "msg", "mysqlplayerbridge", "news", "parkour", "playtime", "pvp", "rank", "rtp", "sell", "spawn", "teleportsystem", "veinminer"
    );
    private static final String DEFAULT_BYPASS_PERMISSION = "system.playerlimitbreak";
    private static final String ADMIN_BYPASS_PERMISSION = "system.playerlimitbreak.admin";
@@ -127,6 +128,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private GeldMetaFeature geldMetaFeature;
    private CookieClickerFeature cookieClickerFeature;
    private KontoFeature kontoFeature;
+   private ParkourFeature parkourFeature;
    private UpdateChecker updateChecker;
    private HelpMenuGui helpMenuGui;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
@@ -358,6 +360,11 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"KontoFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
+      try {
+         this.parkourFeature = new ParkourFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"ParkourFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
       this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
       this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
       this.registerFeatureCommand("db", this.itemDatabaseFeature, this.itemDatabaseFeature);
@@ -403,6 +410,8 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("cookietop", this.cookieClickerFeature, this.cookieClickerFeature);
       this.registerFeatureCommand("konto", this.kontoFeature, this.kontoFeature);
       this.registerFeatureCommand("bankadmin", this.kontoFeature, this.kontoFeature);
+      this.registerFeatureCommand("parkour", this.parkourFeature, this.parkourFeature);
+      this.registerFeatureCommand("parkouradmin", this.parkourFeature, this.parkourFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
@@ -569,6 +578,10 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
    public KontoFeature getKontoFeature() {
       return this.kontoFeature;
+   }
+
+   public ParkourFeature getParkourFeature() {
+      return this.parkourFeature;
    }
 
    public UpdateChecker getUpdateChecker() {
@@ -783,6 +796,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
       if (this.kontoFeature != null) {
          this.kontoFeature.shutdown();
+      }
+      if (this.parkourFeature != null) {
+         this.parkourFeature.shutdown();
       }
       if (this.updateChecker != null) {
          this.updateChecker.shutdown();
@@ -1172,6 +1188,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.geldMetaFeature, List.of("geldmeta"), List.of("system.geldmeta.use", "system.geldmeta.admin")),
          new FeatureBinding(this.cookieClickerFeature, List.of("cookieclicker", "cookies", "cookietop"), List.of("system.cookieclicker.use", "system.cookieclicker.alerts", "system.cookieclicker.admin")),
          new FeatureBinding(this.kontoFeature, List.of("konto", "bankadmin"), List.of("system.konto.use", "system.konto.admin")),
+         new FeatureBinding(this.parkourFeature, List.of("parkour", "parkouradmin"), List.of("system.parkour.use", "system.parkour.admin")),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
       );
@@ -1473,6 +1490,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       count += this.reloadModule(this.geldMetaFeature, () -> this.geldMetaFeature.reloadFeature(), failed);
       count += this.reloadModule(this.cookieClickerFeature, () -> this.cookieClickerFeature.reloadFeature(), failed);
       count += this.reloadModule(this.kontoFeature, () -> this.kontoFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.parkourFeature, () -> this.parkourFeature.reloadFeature(), failed);
 
       this.reloadSafely("Feature-Commands", this::syncEnabledFeatures, failed);
       this.reloadSafely("Placeholders", this::syncPlaceholderExpansions, failed);

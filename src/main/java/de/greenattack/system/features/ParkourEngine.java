@@ -1,0 +1,433 @@
+package de.greenattack.system.features;
+
+import java.text.NumberFormat;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.WeekFields;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import java.util.UUID;
+import java.util.function.Predicate;
+
+/**
+ * Reine, Bukkit-unabhängige Kernlogik für das Endlos-Parkour-Feature:
+ * - Dynamische Sprung-Generierung mit garantierter Vanilla-Machbarkeit, steigender Schwierigkeit & Bereichs-Lenkung
+ * - Ranglisten-Sortierung (Gesamt-Rekord & Wochen-Rekord mit automatischem Montag-Reset)
+ * - Saubere RGB-Gradient-Placeholder für Citizens-NPC-Podeste (ohne "#" & ohne Symbole im Titel)
+ */
+public final class ParkourEngine {
+
+   public enum SortMode {
+      BEST("gesamt", "Rekord (Gesamt)", "Höchster Endlos-Parkour-Rekord insgesamt"),
+      WEEK("woche", "Diese Woche", "Höchster Endlos-Parkour-Rekord dieser Woche");
+
+      public final String key;
+      public final String label;
+      public final String description;
+
+      SortMode(String key, String label, String description) {
+         this.key = key;
+         this.label = label;
+         this.description = description;
+      }
+
+      public static SortMode parse(String raw) {
+         if (raw == null || raw.isBlank()) {
+            return BEST;
+         }
+         switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "woche":
+            case "week":
+            case "weekly":
+               return WEEK;
+            default:
+               return BEST;
+         }
+      }
+   }
+
+   public record BlockPos(int x, int y, int z) {
+      public String key(String worldName) {
+         return worldName + ":" + x + ":" + y + ":" + z;
+      }
+   }
+
+   public record Bounds(int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+      public static Bounds normalized(int x1, int y1, int z1, int x2, int y2, int z2) {
+         return new Bounds(
+            Math.min(x1, x2), Math.max(x1, x2),
+            Math.min(y1, y2), Math.max(y1, y2),
+            Math.min(z1, z2), Math.max(z1, z2)
+         );
+      }
+
+      public boolean contains(int x, int y, int z) {
+         return x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ;
+      }
+
+      public double centerX() {
+         return (minX + maxX) * 0.5;
+      }
+
+      public double centerZ() {
+         return (minZ + maxZ) * 0.5;
+      }
+   }
+
+   public record ScoreEntry(
+      UUID uuid,
+      String name,
+      int bestScore,
+      int weekBest,
+      String weekId,
+      long totalJumps,
+      long bestTimeMs,
+      long updatedAt
+   ) {
+   }
+
+   public record RankedEntry(
+      int rank,
+      UUID uuid,
+      String name,
+      int bestScore,
+      int weekBest,
+      long totalJumps,
+      long bestTimeMs,
+      long updatedAt
+   ) {
+      public RankedEntry withRank(int newRank) {
+         return new RankedEntry(newRank, uuid, name, bestScore, weekBest, totalJumps, bestTimeMs, updatedAt);
+      }
+   }
+
+   public record TopPlaceholderQuery(SortMode mode, int rank, String field) {
+   }
+
+   private ParkourEngine() {
+   }
+
+   /**
+    * Prüft, ob ein Sprung von current zu target im Vanilla-Minecraft (ohne Speed/JumpBoost) sauber machbar ist.
+    */
+   public static boolean isJumpable(BlockPos from, BlockPos to) {
+      if (from == null || to == null) {
+         return false;
+      }
+      int dx = to.x() - from.x();
+      int dy = to.y() - from.y();
+      int dz = to.z() - from.z();
+      if (dy < -1 || dy > 1) {
+         return false;
+      }
+      double horiz = Math.hypot(dx, dz);
+      if (horiz < 2.0) {
+         return false;
+      }
+      if (dy == 1) {
+         return horiz <= 3.5;
+      }
+      if (dy == 0) {
+         return horiz <= 4.1;
+      }
+      return horiz <= 4.5;
+   }
+
+   /**
+    * Wählt den nächsten dynamischen Parkour-Block innerhalb der Grenzen mit steigender Schwierigkeit
+    * und sanfter Lenkung zur Mitte, damit ein Spieler nie in eine Ecke gedrängt wird.
+    */
+   public static BlockPos pickNextJump(BlockPos current, int currentScore, Bounds bounds,
+                                       Predicate<BlockPos> isFreeWithHeadroom, Random rng) {
+      if (current == null || bounds == null || isFreeWithHeadroom == null) {
+         return null;
+      }
+      Random random = rng == null ? new Random() : rng;
+
+      // Schwierigkeit skaliert progressiv mit den erreichten Sprüngen
+      double minDist;
+      double maxDist;
+      boolean allowDown;
+      if (currentScore < 10) {
+         minDist = 2.0;
+         maxDist = 3.1;
+         allowDown = false;
+      } else if (currentScore < 25) {
+         minDist = 2.4;
+         maxDist = 3.5;
+         allowDown = true;
+      } else if (currentScore < 50) {
+         minDist = 2.7;
+         maxDist = 3.9;
+         allowDown = true;
+      } else {
+         minDist = 2.9;
+         maxDist = 4.2;
+         allowDown = true;
+      }
+
+      List<BlockPos> preferred = new ArrayList<>();
+      List<BlockPos> fallback = new ArrayList<>();
+
+      double curDistToCenter = Math.hypot(current.x() - bounds.centerX(), current.z() - bounds.centerZ());
+      boolean nearEdge = (current.x() - bounds.minX() <= 5) || (bounds.maxX() - current.x() <= 5)
+         || (current.z() - bounds.minZ() <= 5) || (bounds.maxZ() - current.z() <= 5);
+
+      for (int dx = -4; dx <= 4; dx++) {
+         for (int dz = -4; dz <= 4; dz++) {
+            double h = Math.hypot(dx, dz);
+            if (h < 2.0 || h > 4.5) {
+               continue;
+            }
+            for (int dy = -1; dy <= 1; dy++) {
+               if (!allowDown && dy < 0) {
+                  continue;
+               }
+               int nx = current.x() + dx;
+               int ny = current.y() + dy;
+               int nz = current.z() + dz;
+               if (!bounds.contains(nx, ny, nz)) {
+                  continue;
+               }
+               BlockPos cand = new BlockPos(nx, ny, nz);
+               if (!isJumpable(current, cand)) {
+                  continue;
+               }
+               if (!isFreeWithHeadroom.test(cand)) {
+                  continue;
+               }
+               boolean inBand = h >= minDist && h <= maxDist;
+               boolean movesInward = !nearEdge || Math.hypot(nx - bounds.centerX(), nz - bounds.centerZ()) < curDistToCenter;
+               if (inBand && movesInward) {
+                  preferred.add(cand);
+               } else {
+                  fallback.add(cand);
+               }
+            }
+         }
+      }
+
+      if (!preferred.isEmpty()) {
+         return preferred.get(random.nextInt(preferred.size()));
+      }
+      if (!fallback.isEmpty()) {
+         return fallback.get(random.nextInt(fallback.size()));
+      }
+      return null;
+   }
+
+   /** Liefert den Material-Namen passend zur Schwierigkeitsstufe (grün -> aqua -> gold -> lila -> mythisch). */
+   public static String pickBlockMaterialName(int nextJumpNumber, Random rng) {
+      Random random = rng == null ? new Random() : rng;
+      String[] palette;
+      if (nextJumpNumber < 10) {
+         palette = new String[] {"LIME_CONCRETE", "EMERALD_BLOCK", "LIME_STAINED_GLASS", "MOSS_BLOCK"};
+      } else if (nextJumpNumber < 25) {
+         palette = new String[] {"LIGHT_BLUE_CONCRETE", "CYAN_CONCRETE", "DIAMOND_BLOCK", "PRISMARINE_BRICKS"};
+      } else if (nextJumpNumber < 50) {
+         palette = new String[] {"YELLOW_CONCRETE", "ORANGE_CONCRETE", "GOLD_BLOCK", "HONEYCOMB_BLOCK"};
+      } else if (nextJumpNumber < 100) {
+         palette = new String[] {"MAGENTA_CONCRETE", "PURPLE_CONCRETE", "AMETHYST_BLOCK", "PURPUR_BLOCK"};
+      } else {
+         palette = new String[] {"RED_CONCRETE", "CRYING_OBSIDIAN", "NETHERITE_BLOCK", "GILDED_BLACKSTONE"};
+      }
+      return palette[random.nextInt(palette.length)];
+   }
+
+   public static String currentWeekId() {
+      return weekIdFor(LocalDate.now(ZoneId.systemDefault()));
+   }
+
+   public static String weekIdFor(LocalDate date) {
+      WeekFields iso = WeekFields.ISO;
+      return String.format(Locale.ROOT, "%04d-W%02d", date.get(iso.weekBasedYear()), date.get(iso.weekOfWeekBasedYear()));
+   }
+
+   public static int effectiveWeekBest(ScoreEntry entry, String activeWeekId) {
+      if (entry == null || activeWeekId == null) {
+         return 0;
+      }
+      return activeWeekId.equals(entry.weekId()) ? Math.max(0, entry.weekBest()) : 0;
+   }
+
+   public static List<RankedEntry> sortAndRank(Collection<ScoreEntry> entries, SortMode mode, String activeWeekId) {
+      if (entries == null || entries.isEmpty()) {
+         return List.of();
+      }
+      SortMode safeMode = mode == null ? SortMode.BEST : mode;
+      List<RankedEntry> list = new ArrayList<>();
+      for (ScoreEntry e : entries) {
+         if (e == null) {
+            continue;
+         }
+         int best = Math.max(0, e.bestScore());
+         int week = effectiveWeekBest(e, activeWeekId);
+         int primaryVal = safeMode == SortMode.WEEK ? week : best;
+         if (primaryVal <= 0) {
+            continue;
+         }
+         list.add(new RankedEntry(
+            0, e.uuid(), e.name() == null ? "Spieler" : e.name(),
+            best, week, Math.max(0L, e.totalJumps()), Math.max(0L, e.bestTimeMs()), e.updatedAt()
+         ));
+      }
+
+      Comparator<RankedEntry> primary = safeMode == SortMode.WEEK
+         ? Comparator.comparingInt(RankedEntry::weekBest).reversed()
+         : Comparator.comparingInt(RankedEntry::bestScore).reversed();
+      list.sort(primary
+         .thenComparing(Comparator.comparingInt(RankedEntry::bestScore).reversed())
+         .thenComparing(Comparator.comparingLong(RankedEntry::totalJumps).reversed())
+         .thenComparing(r -> r.name().toLowerCase(Locale.ROOT)));
+
+      List<RankedEntry> out = new ArrayList<>(list.size());
+      for (int i = 0; i < list.size(); i++) {
+         out.add(list.get(i).withRank(i + 1));
+      }
+      return out;
+   }
+
+   public static String formatInt(long value) {
+      return NumberFormat.getIntegerInstance(Locale.GERMANY).format(Math.max(0L, value));
+   }
+
+   public static String formatDurationMs(long ms) {
+      long safe = Math.max(0L, ms);
+      long totalTenths = safe / 100L;
+      long tenths = totalTenths % 10L;
+      long totalSec = totalTenths / 10L;
+      long minutes = totalSec / 60L;
+      long seconds = totalSec % 60L;
+      return String.format(Locale.ROOT, "%02d:%02d.%d", minutes, seconds, tenths);
+   }
+
+   /**
+    * Parst PlaceholderAPI-Parameter unter "parkour":
+    * - "top_1_player" / "top_1_title" / "top_1_badge" / "top_1_full" / "top_1_score"
+    * - "top_week_1_title" / "top_week_2_badge"
+    */
+   public static TopPlaceholderQuery parseTopPlaceholder(String parameter) {
+      if (parameter == null) {
+         return null;
+      }
+      String lower = parameter.trim().toLowerCase(Locale.ROOT);
+      if (!lower.startsWith("top_")) {
+         return null;
+      }
+      String rest = lower.substring(4);
+      String[] parts = rest.split("_", 3);
+      if (parts.length < 2) {
+         return null;
+      }
+      Integer directRank = tryParseRank(parts[0]);
+      if (directRank != null) {
+         String field = parts.length == 2 ? parts[1] : parts[1] + "_" + parts[2];
+         return new TopPlaceholderQuery(SortMode.BEST, directRank, field);
+      }
+      if (parts.length < 3) {
+         return null;
+      }
+      Integer catRank = tryParseRank(parts[1]);
+      if (catRank == null) {
+         return null;
+      }
+      return new TopPlaceholderQuery(SortMode.parse(parts[0]), catRank, parts[2]);
+   }
+
+   public static String resolveTopField(List<RankedEntry> ranked, SortMode mode, int rank1Based, String field) {
+      if (field == null || field.isBlank()) {
+         return "";
+      }
+      RankedEntry entry = (ranked != null && rank1Based >= 1 && rank1Based <= ranked.size())
+         ? ranked.get(rank1Based - 1) : null;
+      int val = entry == null ? 0 : (mode == SortMode.WEEK ? entry.weekBest() : entry.bestScore());
+
+      switch (field.toLowerCase(Locale.ROOT)) {
+         case "player":
+         case "owner":
+         case "name":
+            return entry == null ? "---" : entry.name();
+         case "score":
+         case "best":
+         case "raw":
+         case "jumps":
+            return formatInt(val);
+         case "week":
+         case "woche":
+            return entry == null ? "0" : formatInt(entry.weekBest());
+         case "total":
+            return entry == null ? "0" : formatInt(entry.totalJumps());
+         case "title":
+            return formatRankTitle(entry, rank1Based);
+         case "badge":
+            return formatJumpBadge(val);
+         case "full":
+         case "podium":
+         case "npc":
+            return formatRankTitle(entry, rank1Based) + " §8- " + formatJumpBadge(val);
+         default:
+            return null;
+      }
+   }
+
+   /** Sauberer NPC-Titel ohne "#" und ohne Symbole/Sterne: "1. SpielerName" bzw. "5. Freier Platz". */
+   public static String formatRankTitle(RankedEntry entry, int rank) {
+      String prefix = formatRankNumber(rank);
+      if (entry == null) {
+         return prefix + " §7Freier Platz";
+      }
+      return prefix + " §f§l" + entry.name();
+   }
+
+   /** Farbiges Sprung-Badge ("✦ 84 Sprünge", Stern ausschließlich im Badge). */
+   public static String formatJumpBadge(int jumps) {
+      int safe = Math.max(0, jumps);
+      String label = "✦ " + formatInt(safe) + (safe == 1 ? " Sprung" : " Sprünge");
+      if (safe >= 100) {
+         return ClanTopRanking.hexGradient(label, true, "#ff4d8d", "#ffd166", "#56ccf2");
+      }
+      if (safe >= 50) {
+         return ClanTopRanking.hexGradient(label, true, "#ff6bcb", "#b388ff", "#56ccf2");
+      }
+      if (safe >= 25) {
+         return ClanTopRanking.hexGradient(label, true, "#ffd166", "#ff922b");
+      }
+      if (safe >= 1) {
+         return ClanTopRanking.hexGradient(label, true, "#7dff5a", "#46f2da");
+      }
+      return ClanTopRanking.hexGradient(label, true, "#cbd5e1", "#94a3b8");
+   }
+
+   private static String formatRankNumber(int rank) {
+      String label = rank + ".";
+      if (rank == 1) {
+         return ClanTopRanking.hexGradient(label, true, "#ffe259", "#ffa751");
+      }
+      if (rank == 2) {
+         return ClanTopRanking.hexGradient(label, true, "#e0f7ff", "#7ad7ff");
+      }
+      if (rank == 3) {
+         return ClanTopRanking.hexGradient(label, true, "#ffbe76", "#e67e22");
+      }
+      if (rank <= 5) {
+         return ClanTopRanking.hexGradient(label, true, "#a8ff78", "#46f2da");
+      }
+      return "§7" + label;
+   }
+
+   private static Integer tryParseRank(String token) {
+      if (token == null || token.isEmpty()) {
+         return null;
+      }
+      try {
+         int v = Integer.parseInt(token);
+         return (v >= 1 && v <= 50) ? v : null;
+      } catch (NumberFormatException ignored) {
+         return null;
+      }
+   }
+}

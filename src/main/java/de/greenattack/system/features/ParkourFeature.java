@@ -1,0 +1,1634 @@
+package de.greenattack.system.features;
+
+import com.destroystokyo.paper.profile.PlayerProfile;
+import de.greenattack.system.GreenAttackSystemPlugin;
+import de.greenattack.system.features.ParkourEngine.BlockPos;
+import de.greenattack.system.features.ParkourEngine.Bounds;
+import de.greenattack.system.features.ParkourEngine.RankedEntry;
+import de.greenattack.system.features.ParkourEngine.ScoreEntry;
+import de.greenattack.system.features.ParkourEngine.SortMode;
+import java.io.File;
+import java.io.IOException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.bukkit.Bukkit;
+import org.bukkit.Color;
+import org.bukkit.GameMode;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.TextDisplay;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.EntityToggleGlideEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.player.PlayerToggleFlightEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.scheduler.BukkitTask;
+
+/**
+ * Endlos-Parkour-Feature für GreenAttack-System:
+ * - Dynamisch generierte Sprünge (ausschließlich in Luft mit 2 Blöcken Kopffreiheit, 100 % rückstandsfrei)
+ * - Live-Actionbar, steigende Schwierigkeit & Farb-Themes, Sound/Partikel-Effekte, Anti-Fly/Teleport-Fairness
+ * - Lokale YAML-Speicherung (features/parkour/scores.yml) + optionaler MySQL-/MariaDB-Sync (ResilientJdbc)
+ * - 6-Reihen-/parkour top Podium-GUI & saubere Citizens-NPC-Placeholder (%parkour_top_<1-50>_*%)
+ */
+public final class ParkourFeature extends FeatureModule implements CommandExecutor, TabCompleter, Listener {
+
+   public static final String USE_PERMISSION = "system.parkour.use";
+   public static final String ADMIN_PERMISSION = "system.parkour.admin";
+   private static final String START_HOLO_TAG = "greenattack_parkour_holo";
+   private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacySection();
+
+   private static final int[] PODIUM_SLOTS = {13, 11, 15, 20, 24};
+   private static final int[] PAGE1_LIST_SLOTS = {
+      28, 29, 30, 31, 32, 33, 34,
+      37, 38, 39, 40, 41, 42, 43
+   };
+   private static final int[] NEXT_PAGE_SLOTS = {
+      10, 11, 12, 13, 14, 15, 16,
+      19, 20, 21, 22, 23, 24, 25,
+      28, 29, 30, 31, 32, 33, 34,
+      37, 38, 39, 40, 41, 42, 43
+   };
+
+   private static final class ActiveRun {
+      final UUID playerId;
+      final String worldName;
+      final long startedAtMs;
+      final boolean prevAllowFlight;
+      final int initialBest;
+      BlockPos currentBlock;
+      boolean currentTemporary;
+      BlockPos nextBlock;
+      int score;
+      boolean announcedNewRecord;
+      boolean internalTeleport;
+
+      ActiveRun(UUID playerId, String worldName, long startedAtMs, boolean prevAllowFlight,
+                int initialBest, BlockPos currentBlock, boolean currentTemporary, BlockPos nextBlock) {
+         this.playerId = playerId;
+         this.worldName = worldName;
+         this.startedAtMs = startedAtMs;
+         this.prevAllowFlight = prevAllowFlight;
+         this.initialBest = initialBest;
+         this.currentBlock = currentBlock;
+         this.currentTemporary = currentTemporary;
+         this.nextBlock = nextBlock;
+      }
+   }
+
+   private static final class TopHolder implements InventoryHolder {
+      final Map<Integer, Runnable> actions = new HashMap<>();
+      Inventory inventory;
+
+      @Override
+      public Inventory getInventory() {
+         return this.inventory;
+      }
+   }
+
+   private record DbCfg(String driver, String url, String user, String password, String table, String shown, int syncSeconds) {
+      boolean valid() {
+         return url != null && !url.isBlank() && user != null && !user.isBlank();
+      }
+   }
+
+   private final File scoresFile;
+   private final Map<UUID, ScoreEntry> scores = new ConcurrentHashMap<>();
+   private final Map<UUID, ActiveRun> activeRuns = new ConcurrentHashMap<>();
+   private final Set<String> activeBlockKeys = ConcurrentHashMap.newKeySet();
+   private final Map<UUID, Long> restartCooldowns = new ConcurrentHashMap<>();
+   private final Map<UUID, PlayerProfile> profileCache = new ConcurrentHashMap<>();
+   private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor(r -> {
+      Thread t = new Thread(r, "GreenAttack-Parkour-DB");
+      t.setDaemon(true);
+      return t;
+   });
+
+   private volatile DbCfg dbCfg;
+   private volatile boolean dbActive;
+   private TextDisplay startHologram;
+   private BukkitTask tickTask;
+   private BukkitTask dbSyncTask;
+   private Object placeholderExpansion;
+
+   public ParkourFeature(GreenAttackSystemPlugin plugin) {
+      super(plugin, "parkour");
+      this.scoresFile = this.featureFile("scores.yml");
+      Bukkit.getPluginManager().registerEvents(this, plugin);
+      this.reloadFeature();
+   }
+
+   public void reloadFeature() {
+      this.reload();
+      if (ConfigDefaults.merge(this.plugin, this.config, "features/parkour/config.yml")) {
+         this.save();
+      }
+
+      this.endAllActiveRuns(false);
+      this.stopTasks();
+      this.removeStartHologram();
+
+      if (!this.isEnabled()) {
+         this.unregisterPlaceholderExpansion();
+         return;
+      }
+
+      this.dbCfg = this.readDbConfig();
+      this.dbActive = this.dbCfg != null && this.dbCfg.valid();
+      if (this.dbActive) {
+         final DbCfg activeDb = this.dbCfg;
+         this.dbExecutor.submit(() -> this.loadAllFromDb(activeDb));
+         long periodTicks = Math.max(5, activeDb.syncSeconds()) * 20L;
+         this.dbSyncTask = Bukkit.getScheduler().runTaskTimer(this.plugin, () -> {
+            if (this.dbActive && this.dbCfg == activeDb) {
+               this.dbExecutor.submit(() -> this.loadAllFromDb(activeDb));
+            }
+         }, periodTicks, periodTicks);
+      } else {
+         this.loadAllFromYaml();
+      }
+
+      this.tickTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickActiveRuns, 2L, 2L);
+      Bukkit.getScheduler().runTaskLater(this.plugin, this::spawnStartHologram, 20L);
+      this.registerPlaceholderExpansion();
+   }
+
+   public void shutdown() {
+      this.endAllActiveRuns(false);
+      this.stopTasks();
+      this.removeStartHologram();
+      this.unregisterPlaceholderExpansion();
+      if (!this.dbActive) {
+         this.saveAllToYaml();
+      }
+      this.dbExecutor.shutdown();
+      try {
+         this.dbExecutor.awaitTermination(3, TimeUnit.SECONDS);
+      } catch (InterruptedException ignored) {
+         Thread.currentThread().interrupt();
+      }
+   }
+
+   private void stopTasks() {
+      if (this.tickTask != null) {
+         this.tickTask.cancel();
+         this.tickTask = null;
+      }
+      if (this.dbSyncTask != null) {
+         this.dbSyncTask.cancel();
+         this.dbSyncTask = null;
+      }
+   }
+
+   private void registerPlaceholderExpansion() {
+      if (this.placeholderExpansion != null) {
+         return;
+      }
+      if (!this.plugin.getConfig().getBoolean("placeholderapi.enabled", true)
+         || !Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+         return;
+      }
+      try {
+         Class<?> cls = Class.forName("de.greenattack.system.features.ParkourPlaceholderExpansion", true, ParkourFeature.class.getClassLoader());
+         Object exp = cls.getConstructor(ParkourFeature.class).newInstance(this);
+         if (Boolean.TRUE.equals(cls.getMethod("register").invoke(exp))) {
+            this.placeholderExpansion = exp;
+         }
+      } catch (Throwable ex) {
+         this.plugin.getLogger().warning("Parkour-PlaceholderAPI konnte nicht registriert werden: " + ex.getMessage());
+      }
+   }
+
+   private void unregisterPlaceholderExpansion() {
+      if (this.placeholderExpansion != null) {
+         try {
+            this.placeholderExpansion.getClass().getMethod("unregister").invoke(this.placeholderExpansion);
+         } catch (Throwable ignored) {
+         }
+         this.placeholderExpansion = null;
+      }
+   }
+
+   // ------------------------------------------------------------------ PlaceholderAPI
+
+   public String placeholder(UUID playerId, String parameter) {
+      if (parameter == null || !this.isEnabled()) {
+         return "";
+      }
+      ParkourEngine.TopPlaceholderQuery topQuery = ParkourEngine.parseTopPlaceholder(parameter);
+      if (topQuery != null) {
+         List<RankedEntry> ranked = this.getRanked(topQuery.mode());
+         return ParkourEngine.resolveTopField(ranked, topQuery.mode(), topQuery.rank(), topQuery.field());
+      }
+      if (playerId == null) {
+         return "";
+      }
+      String weekId = ParkourEngine.currentWeekId();
+      ScoreEntry entry = this.scores.get(playerId);
+      switch (parameter.toLowerCase(Locale.ROOT)) {
+         case "best":
+         case "record":
+         case "rekord":
+            return ParkourEngine.formatInt(entry == null ? 0 : entry.bestScore());
+         case "week_best":
+         case "week":
+            return ParkourEngine.formatInt(ParkourEngine.effectiveWeekBest(entry, weekId));
+         case "current": {
+            ActiveRun run = this.activeRuns.get(playerId);
+            return ParkourEngine.formatInt(run == null ? 0 : run.score);
+         }
+         case "total_jumps":
+         case "total":
+            return ParkourEngine.formatInt(entry == null ? 0L : entry.totalJumps());
+         case "rank": {
+            int r = this.getRank(playerId, SortMode.BEST);
+            return r > 0 ? Integer.toString(r) : "-";
+         }
+         default:
+            return null;
+      }
+   }
+
+   // ------------------------------------------------------------------ Startpunkt, Bereich & Hologramm
+
+   private Location getStartLocation() {
+      if (this.config == null) {
+         return null;
+      }
+      String worldName = this.config.getString("start.world", "");
+      if (worldName == null || worldName.isBlank()) {
+         return null;
+      }
+      World world = Bukkit.getWorld(worldName);
+      if (world == null) {
+         return null;
+      }
+      double x = this.config.getDouble("start.x", 0.0);
+      double y = this.config.getDouble("start.y", 64.0);
+      double z = this.config.getDouble("start.z", 0.0);
+      float yaw = (float) this.config.getDouble("start.yaw", 0.0);
+      float pitch = (float) this.config.getDouble("start.pitch", 0.0);
+      return new Location(world, x, y, z, yaw, pitch);
+   }
+
+   private Bounds resolveBounds(Location startLoc) {
+      if (this.config != null && this.config.getBoolean("area.enabled", false)) {
+         String w1 = this.config.getString("area.pos1.world", "");
+         String w2 = this.config.getString("area.pos2.world", "");
+         if (startLoc.getWorld().getName().equalsIgnoreCase(w1) && startLoc.getWorld().getName().equalsIgnoreCase(w2)) {
+            int x1 = this.config.getInt("area.pos1.x", 0);
+            int y1 = this.config.getInt("area.pos1.y", 64);
+            int z1 = this.config.getInt("area.pos1.z", 0);
+            int x2 = this.config.getInt("area.pos2.x", 0);
+            int y2 = this.config.getInt("area.pos2.y", 64);
+            int z2 = this.config.getInt("area.pos2.z", 0);
+            return Bounds.normalized(x1, y1, z1, x2, y2, z2);
+         }
+      }
+      int radius = Math.max(8, this.config == null ? 35 : this.config.getInt("area.default-radius", 35));
+      int minYOff = this.config == null ? -3 : this.config.getInt("area.min-y-offset", -3);
+      int maxYOff = this.config == null ? 25 : this.config.getInt("area.max-y-offset", 25);
+      World w = startLoc.getWorld();
+      int minY = Math.max(w.getMinHeight() + 2, startLoc.getBlockY() + minYOff);
+      int maxY = Math.min(w.getMaxHeight() - 4, startLoc.getBlockY() + maxYOff);
+      return Bounds.normalized(
+         startLoc.getBlockX() - radius, minY, startLoc.getBlockZ() - radius,
+         startLoc.getBlockX() + radius, maxY, startLoc.getBlockZ() + radius
+      );
+   }
+
+   private void spawnStartHologram() {
+      this.removeStartHologram();
+      if (!this.isEnabled() || this.config == null || !this.config.getBoolean("start-hologram.enabled", true)) {
+         return;
+      }
+      Location start = this.getStartLocation();
+      if (start == null || start.getWorld() == null) {
+         return;
+      }
+      // Alte verwaiste Hologramme in der Nähe bereinigen
+      for (Entity e : start.getWorld().getNearbyEntities(start, 4.0, 5.0, 4.0)) {
+         if (e.getScoreboardTags().contains(START_HOLO_TAG)) {
+            e.remove();
+         }
+      }
+      double offset = this.config.getDouble("start-hologram.height-offset", 1.75);
+      Location holoLoc = new Location(start.getWorld(), start.getBlockX() + 0.5, start.getBlockY() + offset, start.getBlockZ() + 0.5);
+      try {
+         TextDisplay display = (TextDisplay) start.getWorld().spawnEntity(holoLoc, EntityType.TEXT_DISPLAY);
+         display.setPersistent(false);
+         display.addScoreboardTag(START_HOLO_TAG);
+         display.setBillboard(Display.Billboard.CENTER);
+         display.setShadowed(true);
+         display.setSeeThrough(false);
+         display.setBackgroundColor(Color.fromARGB(130, 12, 16, 26));
+         String title = ClanTopRanking.hexGradient("✦ ENDLOS-PARKOUR ✦", true, "#7dff5a", "#46f2da", "#56ccf2");
+         display.text(LEGACY.deserialize(title + "\n§7Betrete den Start oder nutze §a/parkour\n§8Top-Liste: §e/parkour top"));
+         this.startHologram = display;
+      } catch (Throwable ignored) {
+      }
+   }
+
+   private void removeStartHologram() {
+      if (this.startHologram != null && this.startHologram.isValid()) {
+         this.startHologram.remove();
+      }
+      this.startHologram = null;
+   }
+
+   // ------------------------------------------------------------------ Endlos-Parkour Lauf-Engine
+
+   public boolean isInParkour(UUID playerId) {
+      return playerId != null && this.activeRuns.containsKey(playerId);
+   }
+
+   private void startRun(Player player, boolean teleportToStart) {
+      if (player == null || !player.isOnline()) {
+         return;
+      }
+      Location start = this.getStartLocation();
+      if (start == null || start.getWorld() == null) {
+         this.send(player, "&cDer Parkour-Startpunkt ist noch nicht eingerichtet! &8(Admin: &f/parkouradmin setstart&8)");
+         return;
+      }
+
+      // Falls schon ein Run läuft, sauber beenden und neu starten
+      if (this.activeRuns.containsKey(player.getUniqueId())) {
+         this.endRun(player, false, false, null);
+      }
+
+      World world = start.getWorld();
+      Bounds bounds = this.resolveBounds(start);
+      BlockPos startFloor = new BlockPos(start.getBlockX(), start.getBlockY() - 1, start.getBlockZ());
+      BlockPos firstJump = ParkourEngine.pickNextJump(startFloor, 0, bounds, pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
+      if (firstJump == null) {
+         this.send(player, "&cIm Parkour-Bereich ist kein freier Platz für den nächsten Block! Prüfe &f/parkouradmin setarea&c.");
+         return;
+      }
+
+      boolean prevFly = player.getAllowFlight();
+      if (this.config.getBoolean("gameplay.block-fly", true)) {
+         player.setFlying(false);
+         player.setAllowFlight(false);
+      }
+      if (player.isGliding()) {
+         player.setGliding(false);
+      }
+
+      this.placeParkourBlock(world, firstJump, 1);
+      int bestBefore = this.getBestScore(player.getUniqueId());
+      ActiveRun run = new ActiveRun(player.getUniqueId(), world.getName(), System.currentTimeMillis(), prevFly, bestBefore, startFloor, false, firstJump);
+      this.activeRuns.put(player.getUniqueId(), run);
+
+      if (teleportToStart) {
+         Location tp = start.clone();
+         double dx = (firstJump.x() + 0.5) - tp.getX();
+         double dz = (firstJump.z() + 0.5) - tp.getZ();
+         float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+         tp.setYaw(yaw);
+         tp.setPitch(8.0f);
+         run.internalTeleport = true;
+         player.setFallDistance(0.0f);
+         player.teleport(tp);
+         run.internalTeleport = false;
+      }
+
+      if (this.config.getBoolean("gameplay.sounds", true)) {
+         player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, 1.2f);
+      }
+      this.sendActionBar(player, "§a§l✦ PARKOUR GESTARTET! §8| §7Rekord: §e" + ParkourEngine.formatInt(bestBefore));
+      this.send(player, "&aEndlos-Parkour gestartet! &7Spring auf den leuchtenden Block – &f/parkour leave &7zum Beenden.");
+   }
+
+   private void advanceJump(Player player, ActiveRun run) {
+      World world = Bukkit.getWorld(run.worldName);
+      if (world == null) {
+         this.endRun(player, false, false, null);
+         return;
+      }
+
+      // Vorherigen temporären Block sofort rückstandsfrei entfernen
+      if (run.currentTemporary && run.currentBlock != null) {
+         this.clearParkourBlock(world, run.currentBlock);
+      }
+
+      run.currentBlock = run.nextBlock;
+      run.currentTemporary = true;
+      run.score++;
+
+      Location start = this.getStartLocation();
+      Bounds bounds = start != null && start.getWorld().equals(world)
+         ? this.resolveBounds(start)
+         : Bounds.normalized(
+            run.currentBlock.x() - 30, Math.max(world.getMinHeight() + 2, run.currentBlock.y() - 5), run.currentBlock.z() - 30,
+            run.currentBlock.x() + 30, Math.min(world.getMaxHeight() - 4, run.currentBlock.y() + 25), run.currentBlock.z() + 30);
+
+      BlockPos next = ParkourEngine.pickNextJump(run.currentBlock, run.score, bounds, pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
+      if (next == null) {
+         this.endRun(player, true, true, "&eKein weiterer freier Block im Bereich – starker Lauf!");
+         return;
+      }
+
+      run.nextBlock = next;
+      this.placeParkourBlock(world, next, run.score + 1);
+
+      boolean isNewBest = run.score > run.initialBest;
+      if (this.config.getBoolean("gameplay.sounds", true)) {
+         float pitch = Math.min(2.0f, 0.7f + (run.score % 12) * 0.1f);
+         player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.75f, pitch);
+         if (run.score % 10 == 0) {
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.65f, 1.35f);
+         }
+      }
+      if (this.config.getBoolean("gameplay.particles", true)) {
+         Location nextCenter = new Location(world, next.x() + 0.5, next.y() + 1.15, next.z() + 0.5);
+         world.spawnParticle(Particle.HAPPY_VILLAGER, nextCenter, 6, 0.25, 0.15, 0.25, 0.0);
+         if (run.score % 10 == 0) {
+            world.spawnParticle(Particle.END_ROD, player.getLocation().clone().add(0, 1.0, 0), 14, 0.4, 0.4, 0.4, 0.05);
+         }
+      }
+
+      if (isNewBest && !run.announcedNewRecord && run.initialBest > 0) {
+         run.announcedNewRecord = true;
+         if (this.config.getBoolean("gameplay.sounds", true)) {
+            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.85f, 1.15f);
+         }
+         this.send(player, "&6&l★ NEUER PERSÖNLICHER REKORD! &e" + run.score + " Sprünge &8(alt: " + run.initialBest + ")");
+      }
+
+      this.updateRunActionBar(player, run);
+   }
+
+   private void endRun(Player player, boolean teleportToStart, boolean announceSummary, String customNotice) {
+      if (player == null) {
+         return;
+      }
+      ActiveRun run = this.activeRuns.remove(player.getUniqueId());
+      if (run == null) {
+         return;
+      }
+
+      World world = Bukkit.getWorld(run.worldName);
+      if (world != null) {
+         if (run.currentTemporary && run.currentBlock != null) {
+            this.clearParkourBlock(world, run.currentBlock);
+         }
+         if (run.nextBlock != null) {
+            this.clearParkourBlock(world, run.nextBlock);
+         }
+      }
+
+      if (player.isOnline()) {
+         if (this.config.getBoolean("gameplay.block-fly", true) && run.prevAllowFlight) {
+            player.setAllowFlight(true);
+         }
+         player.setFallDistance(0.0f);
+      }
+
+      long durationMs = Math.max(0L, System.currentTimeMillis() - run.startedAtMs);
+      boolean beatRecord = false;
+      if (run.score > 0) {
+         beatRecord = this.recordCompletedRun(player.getUniqueId(), player.getName(), run.score, durationMs);
+      }
+
+      long cooldownMs = Math.max(300L, this.config == null ? 1500L : this.config.getLong("gameplay.restart-cooldown-ms", 1500L));
+      this.restartCooldowns.put(player.getUniqueId(), System.currentTimeMillis() + cooldownMs);
+
+      if (teleportToStart && player.isOnline()) {
+         Location start = this.getStartLocation();
+         if (start != null && start.getWorld() != null) {
+            player.setFallDistance(0.0f);
+            player.teleport(start);
+         }
+      }
+
+      if (announceSummary && player.isOnline()) {
+         if (customNotice != null && !customNotice.isBlank()) {
+            this.send(player, customNotice);
+         }
+         int best = this.getBestScore(player.getUniqueId());
+         if (beatRecord) {
+            if (this.config.getBoolean("gameplay.sounds", true)) {
+               player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.1f);
+            }
+            this.send(player, "&6&l★ NEUER REKORD! &e" + run.score + " Sprünge &8| &7Zeit: &b"
+               + ParkourEngine.formatDurationMs(durationMs));
+         } else {
+            if (this.config.getBoolean("gameplay.sounds", true)) {
+               player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.65f, 1.0f);
+            }
+            this.send(player, "&cParkour beendet! &7Sprünge: &f" + run.score + " &8| &7Dein Rekord: &e" + best
+               + " &8| &7Zeit: &b" + ParkourEngine.formatDurationMs(durationMs));
+         }
+         this.sendActionBar(player, "");
+      }
+   }
+
+   private void endAllActiveRuns(boolean notify) {
+      for (UUID id : new ArrayList<>(this.activeRuns.keySet())) {
+         Player p = Bukkit.getPlayer(id);
+         if (p != null) {
+            this.endRun(p, false, notify, null);
+         } else {
+            ActiveRun run = this.activeRuns.remove(id);
+            if (run != null) {
+               World w = Bukkit.getWorld(run.worldName);
+               if (w != null) {
+                  if (run.currentTemporary && run.currentBlock != null) this.clearParkourBlock(w, run.currentBlock);
+                  if (run.nextBlock != null) this.clearParkourBlock(w, run.nextBlock);
+               }
+            }
+         }
+      }
+      this.activeBlockKeys.clear();
+   }
+
+   private void tickActiveRuns() {
+      if (!this.isEnabled() || this.activeRuns.isEmpty()) {
+         return;
+      }
+      double fallThreshold = this.config == null ? 3.5 : Math.max(1.5, this.config.getDouble("gameplay.fall-threshold", 3.5));
+      for (Map.Entry<UUID, ActiveRun> e : new ArrayList<>(this.activeRuns.entrySet())) {
+         Player p = Bukkit.getPlayer(e.getKey());
+         ActiveRun run = e.getValue();
+         if (p == null || !p.isOnline()) {
+            this.activeRuns.remove(e.getKey());
+            World w = Bukkit.getWorld(run.worldName);
+            if (w != null) {
+               if (run.currentTemporary && run.currentBlock != null) this.clearParkourBlock(w, run.currentBlock);
+               if (run.nextBlock != null) this.clearParkourBlock(w, run.nextBlock);
+            }
+            continue;
+         }
+         if (!p.getWorld().getName().equals(run.worldName)) {
+            this.endRun(p, false, false, null);
+            continue;
+         }
+         if (p.getLocation().getY() < run.currentBlock.y() - fallThreshold) {
+            this.endRun(p, true, true, null);
+            continue;
+         }
+         this.updateRunActionBar(p, run);
+      }
+   }
+
+   private void updateRunActionBar(Player player, ActiveRun run) {
+      long elapsed = System.currentTimeMillis() - run.startedAtMs;
+      int displayedBest = Math.max(run.initialBest, run.score);
+      String msg = (run.score > run.initialBest && run.score > 0)
+         ? "§6§l★ NEUER REKORD! §e" + run.score + " Sprünge §8| §b" + ParkourEngine.formatDurationMs(elapsed)
+         : "§a✦ Sprünge: §f§l" + run.score + " §8| §eRekord: §f" + displayedBest + " §8| §b" + ParkourEngine.formatDurationMs(elapsed);
+      this.sendActionBar(player, msg);
+   }
+
+   private void sendActionBar(Player player, String legacyText) {
+      try {
+         player.sendActionBar(LEGACY.deserialize(legacyText == null ? "" : legacyText));
+      } catch (Throwable ignored) {
+      }
+   }
+
+   private boolean isFreeWithHeadroom(World world, BlockPos pos) {
+      if (world == null || pos == null) {
+         return false;
+      }
+      if (this.activeBlockKeys.contains(pos.key(world.getName()))) {
+         return false;
+      }
+      Block base = world.getBlockAt(pos.x(), pos.y(), pos.z());
+      if (!base.getType().isAir()) {
+         return false;
+      }
+      Block head1 = world.getBlockAt(pos.x(), pos.y() + 1, pos.z());
+      Block head2 = world.getBlockAt(pos.x(), pos.y() + 2, pos.z());
+      return head1.getType().isAir() && head2.getType().isAir();
+   }
+
+   private void placeParkourBlock(World world, BlockPos pos, int jumpNum) {
+      String matName = ParkourEngine.pickBlockMaterialName(jumpNum, ThreadLocalRandom.current());
+      Material mat = Material.matchMaterial(matName);
+      if (mat == null || !mat.isBlock()) {
+         mat = Material.LIME_CONCRETE;
+      }
+      Block b = world.getBlockAt(pos.x(), pos.y(), pos.z());
+      b.setType(mat, false);
+      this.activeBlockKeys.add(pos.key(world.getName()));
+   }
+
+   private void clearParkourBlock(World world, BlockPos pos) {
+      String key = pos.key(world.getName());
+      if (this.activeBlockKeys.remove(key)) {
+         world.getBlockAt(pos.x(), pos.y(), pos.z()).setType(Material.AIR, false);
+      }
+   }
+
+   private boolean isStandingOn(Location loc, BlockPos target) {
+      if (loc == null || target == null) {
+         return false;
+      }
+      double x = loc.getX();
+      double y = loc.getY();
+      double z = loc.getZ();
+      return x >= target.x() - 0.35 && x <= target.x() + 1.35
+         && z >= target.z() - 0.35 && z <= target.z() + 1.35
+         && y >= target.y() + 0.85 && y <= target.y() + 1.50;
+   }
+
+   // ------------------------------------------------------------------ Events (Movement, Fairness, Block-Schutz)
+
+   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+   public void onMove(PlayerMoveEvent event) {
+      if (!this.isEnabled()) {
+         return;
+      }
+      Player player = event.getPlayer();
+      Location to = event.getTo();
+      if (to == null) {
+         return;
+      }
+
+      ActiveRun run = this.activeRuns.get(player.getUniqueId());
+      if (run != null) {
+         if (this.isStandingOn(to, run.nextBlock)) {
+            this.advanceJump(player, run);
+         } else {
+            double fallThreshold = this.config == null ? 3.5 : Math.max(1.5, this.config.getDouble("gameplay.fall-threshold", 3.5));
+            if (to.getY() < run.currentBlock.y() - fallThreshold) {
+               this.endRun(player, true, true, null);
+            }
+         }
+         return;
+      }
+
+      // Automatischer Start beim Betreten des Startpunkts
+      if (this.config != null && this.config.getBoolean("start-hologram.step-to-start", true)
+         && this.hasFeaturePermission(player, USE_PERMISSION)
+         && player.getGameMode() != GameMode.SPECTATOR) {
+         Location start = this.getStartLocation();
+         if (start != null && start.getWorld().equals(to.getWorld())
+            && to.getBlockX() == start.getBlockX()
+            && Math.abs(to.getY() - start.getY()) <= 0.6
+            && to.getBlockZ() == start.getBlockZ()) {
+            long now = System.currentTimeMillis();
+            long until = this.restartCooldowns.getOrDefault(player.getUniqueId(), 0L);
+            if (now >= until) {
+               this.startRun(player, false);
+            }
+         }
+      }
+   }
+
+   @EventHandler(ignoreCancelled = true)
+   public void onToggleFlight(PlayerToggleFlightEvent event) {
+      if (this.activeRuns.containsKey(event.getPlayer().getUniqueId())
+         && this.config != null && this.config.getBoolean("gameplay.block-fly", true)) {
+         event.setCancelled(true);
+         event.getPlayer().setFlying(false);
+         event.getPlayer().setAllowFlight(false);
+      }
+   }
+
+   @EventHandler(ignoreCancelled = true)
+   public void onGlide(EntityToggleGlideEvent event) {
+      if (event.getEntity() instanceof Player p && event.isGliding() && this.activeRuns.containsKey(p.getUniqueId())) {
+         event.setCancelled(true);
+         this.endRun(p, false, true, "&cElytra ist während des Parkours nicht erlaubt!");
+      }
+   }
+
+   @EventHandler(ignoreCancelled = true)
+   public void onTeleport(PlayerTeleportEvent event) {
+      Player p = event.getPlayer();
+      ActiveRun run = this.activeRuns.get(p.getUniqueId());
+      if (run == null || run.internalTeleport) {
+         return;
+      }
+      if (this.config != null && this.config.getBoolean("gameplay.block-teleports", true)) {
+         this.endRun(p, false, true, "&eParkour durch Teleport beendet.");
+      }
+   }
+
+   @EventHandler(ignoreCancelled = true)
+   public void onInteract(PlayerInteractEvent event) {
+      Player p = event.getPlayer();
+      if (!this.activeRuns.containsKey(p.getUniqueId())) {
+         return;
+      }
+      ItemStack item = event.getItem();
+      if (item == null) {
+         return;
+      }
+      Material m = item.getType();
+      if (m == Material.ENDER_PEARL || m == Material.CHORUS_FRUIT || m == Material.WIND_CHARGE || m == Material.FIREWORK_ROCKET) {
+         event.setCancelled(true);
+         this.send(p, "&cDieses Item ist während des Parkours gesperrt!");
+      }
+   }
+
+   @EventHandler(ignoreCancelled = true)
+   public void onCommandDuringRun(PlayerCommandPreprocessEvent event) {
+      Player p = event.getPlayer();
+      if (!this.activeRuns.containsKey(p.getUniqueId())) {
+         return;
+      }
+      String lower = event.getMessage().trim().toLowerCase(Locale.ROOT);
+      if (lower.startsWith("/fly") || lower.startsWith("/tp") || lower.startsWith("/home") || lower.startsWith("/h ")
+         || lower.startsWith("/spawn") || lower.startsWith("/rtp")) {
+         this.endRun(p, false, true, "&eParkour durch Befehl beendet.");
+      }
+   }
+
+   @EventHandler
+   public void onGameMode(PlayerGameModeChangeEvent event) {
+      if ((event.getNewGameMode() == GameMode.CREATIVE || event.getNewGameMode() == GameMode.SPECTATOR)
+         && this.activeRuns.containsKey(event.getPlayer().getUniqueId())) {
+         this.endRun(event.getPlayer(), false, true, "&eParkour durch Spielmodus-Wechsel beendet.");
+      }
+   }
+
+   @EventHandler(ignoreCancelled = true)
+   public void onFallDamage(EntityDamageEvent event) {
+      if (event.getCause() == EntityDamageEvent.DamageCause.FALL && event.getEntity() instanceof Player p) {
+         long until = this.restartCooldowns.getOrDefault(p.getUniqueId(), 0L);
+         if (this.activeRuns.containsKey(p.getUniqueId()) || System.currentTimeMillis() < until + 500L) {
+            event.setCancelled(true);
+         }
+      }
+   }
+
+   @EventHandler
+   public void onQuit(PlayerQuitEvent event) {
+      this.endRun(event.getPlayer(), false, false, null);
+      this.restartCooldowns.remove(event.getPlayer().getUniqueId());
+   }
+
+   @EventHandler
+   public void onDeath(PlayerDeathEvent event) {
+      this.endRun(event.getEntity(), false, false, null);
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onBlockBreak(BlockBreakEvent event) {
+      Block b = event.getBlock();
+      if (this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName()))) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onBlockExplode(BlockExplodeEvent event) {
+      event.blockList().removeIf(b -> this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName())));
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onEntityExplode(EntityExplodeEvent event) {
+      event.blockList().removeIf(b -> this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName())));
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onPistonExtend(BlockPistonExtendEvent event) {
+      for (Block b : event.getBlocks()) {
+         if (this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName()))) {
+            event.setCancelled(true);
+            return;
+         }
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onPistonRetract(BlockPistonRetractEvent event) {
+      for (Block b : event.getBlocks()) {
+         if (this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName()))) {
+            event.setCancelled(true);
+            return;
+         }
+      }
+   }
+
+   // ------------------------------------------------------------------ Highscore-Daten (YAML & MySQL)
+
+   public int getBestScore(UUID playerId) {
+      ScoreEntry e = playerId == null ? null : this.scores.get(playerId);
+      return e == null ? 0 : e.bestScore();
+   }
+
+   public List<RankedEntry> getRanked(SortMode mode) {
+      return ParkourEngine.sortAndRank(this.scores.values(), mode, ParkourEngine.currentWeekId());
+   }
+
+   public int getRank(UUID playerId, SortMode mode) {
+      if (playerId == null) {
+         return 0;
+      }
+      for (RankedEntry re : this.getRanked(mode)) {
+         if (playerId.equals(re.uuid())) {
+            return re.rank();
+         }
+      }
+      return 0;
+   }
+
+   private boolean recordCompletedRun(UUID playerId, String playerName, int runScore, long durationMs) {
+      String safeName = (playerName == null || playerName.isBlank()) ? "Spieler" : playerName.trim();
+      String weekId = ParkourEngine.currentWeekId();
+      long now = System.currentTimeMillis();
+      boolean[] beatBest = {false};
+
+      ScoreEntry updated = this.scores.compute(playerId, (id, cur) -> {
+         int prevBest = cur == null ? 0 : cur.bestScore();
+         int prevWeek = ParkourEngine.effectiveWeekBest(cur, weekId);
+         long prevTotal = cur == null ? 0L : cur.totalJumps();
+         long prevBestTime = cur == null ? 0L : cur.bestTimeMs();
+
+         int nextBest = Math.max(prevBest, runScore);
+         if (runScore > prevBest) {
+            beatBest[0] = true;
+         }
+         int nextWeek = Math.max(prevWeek, runScore);
+         long nextBestTime = runScore > prevBest ? durationMs : prevBestTime;
+         return new ScoreEntry(id, safeName, nextBest, nextWeek, weekId, prevTotal + runScore, nextBestTime, now);
+      });
+
+      if (this.dbActive && this.dbCfg != null) {
+         final DbCfg activeDb = this.dbCfg;
+         this.dbExecutor.submit(() -> {
+            try {
+               this.upsertRunInDb(activeDb, playerId, safeName, runScore, weekId, durationMs, now);
+            } catch (Exception ex) {
+               this.plugin.getLogger().warning("Parkour DB-Speichern fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+            }
+         });
+      } else {
+         this.saveAllToYaml();
+      }
+      return beatBest[0];
+   }
+
+   private void adminSetScore(UUID playerId, String playerName, int newScore) {
+      int safeScore = Math.max(0, newScore);
+      String safeName = (playerName == null || playerName.isBlank()) ? "Spieler" : playerName.trim();
+      String weekId = ParkourEngine.currentWeekId();
+      long now = System.currentTimeMillis();
+
+      ScoreEntry updated = this.scores.compute(playerId, (id, cur) -> {
+         if (safeScore == 0) {
+            return new ScoreEntry(id, safeName, 0, 0, weekId, 0L, 0L, now);
+         }
+         long prevTotal = cur == null ? safeScore : Math.max(cur.totalJumps(), safeScore);
+         return new ScoreEntry(id, safeName, safeScore, safeScore, weekId, prevTotal, 0L, now);
+      });
+
+      if (this.dbActive && this.dbCfg != null) {
+         final DbCfg activeDb = this.dbCfg;
+         this.dbExecutor.submit(() -> {
+            try {
+               this.overwriteScoreInDb(activeDb, updated);
+            } catch (Exception ex) {
+               this.plugin.getLogger().warning("Parkour DB-Update fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+            }
+         });
+      } else {
+         this.saveAllToYaml();
+      }
+   }
+
+   private void adminResetAll() {
+      this.scores.clear();
+      if (this.dbActive && this.dbCfg != null) {
+         final DbCfg activeDb = this.dbCfg;
+         this.dbExecutor.submit(() -> {
+            try (Connection c = this.openDb(activeDb); Statement st = c.createStatement()) {
+               this.ensureDbTable(c, activeDb.table());
+               st.executeUpdate("DELETE FROM `" + activeDb.table() + "`");
+            } catch (Exception ex) {
+               this.plugin.getLogger().warning("Parkour DB-Reset fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+            }
+         });
+      } else {
+         this.saveAllToYaml();
+      }
+   }
+
+   private DbCfg readDbConfig() {
+      if (this.config == null || !this.config.getBoolean("database.enabled", false)) {
+         return null;
+      }
+      String type = this.config.getString("database.type", "mysql");
+      boolean mariadb = type != null && type.trim().equalsIgnoreCase("mariadb");
+      String rawPrefix = this.config.getString("database.table-prefix", "ga_");
+      String cleanPrefix = (rawPrefix == null ? "ga_" : rawPrefix.trim().replaceAll("[^A-Za-z0-9_]", ""));
+      if (cleanPrefix.isEmpty()) cleanPrefix = "ga_";
+      String table = cleanPrefix.endsWith("_") ? cleanPrefix + "parkour_scores" : cleanPrefix + "_parkour_scores";
+      String jdbc = this.config.getString("database.jdbc-url", "");
+      String host = this.config.getString("database.host", "localhost");
+      int port = Math.max(1, Math.min(65535, this.config.getInt("database.port", 3306)));
+      String name = this.config.getString("database.name", "greenattack");
+      String user = this.config.getString("database.user", "");
+      String pass = this.config.getString("database.password", "");
+      int syncSec = Math.max(5, this.config.getInt("database.sync-interval-seconds", 20));
+      String url = (jdbc != null && !jdbc.isBlank()) ? jdbc.trim()
+         : (mariadb ? "jdbc:mariadb://" : "jdbc:mysql://") + host.trim() + ":" + port + "/" + name.trim()
+            + (mariadb ? "?connectTimeout=5000&socketTimeout=10000" : "?connectTimeout=5000&socketTimeout=10000&characterEncoding=UTF-8");
+      if (url.startsWith("jdbc:mariadb:")) mariadb = true;
+      String driver = mariadb ? "org.mariadb.jdbc.Driver" : "com.mysql.cj.jdbc.Driver";
+      String shown = (jdbc != null && !jdbc.isBlank()) ? "(jdbc-url)" : host + ":" + port + "/" + name;
+      return new DbCfg(driver, url, user == null ? "" : user.trim(), pass == null ? "" : pass, table, shown, syncSec);
+   }
+
+   private Connection openDb(DbCfg cfg) throws SQLException {
+      try {
+         Class.forName(cfg.driver());
+      } catch (ClassNotFoundException ex) {
+         throw new SQLException("JDBC-Treiber nicht gefunden: " + cfg.driver(), ex);
+      }
+      return ResilientJdbc.getConnection(cfg.url(), cfg.user(), cfg.password());
+   }
+
+   private void ensureDbTable(Connection conn, String table) throws SQLException {
+      try (Statement st = conn.createStatement()) {
+         st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + table + "` ("
+            + "player_uuid VARCHAR(36) NOT NULL PRIMARY KEY, "
+            + "player_name VARCHAR(32) NOT NULL, "
+            + "best_score INT NOT NULL DEFAULT 0, "
+            + "week_best INT NOT NULL DEFAULT 0, "
+            + "week_id VARCHAR(16) NOT NULL DEFAULT '', "
+            + "total_jumps BIGINT NOT NULL DEFAULT 0, "
+            + "best_time_ms BIGINT NOT NULL DEFAULT 0, "
+            + "updated_at BIGINT NOT NULL DEFAULT 0"
+            + ") DEFAULT CHARSET=utf8mb4");
+      }
+   }
+
+   private void loadAllFromDb(DbCfg cfg) {
+      try (Connection conn = this.openDb(cfg)) {
+         this.ensureDbTable(conn, cfg.table());
+         Map<UUID, ScoreEntry> loaded = new HashMap<>();
+         try (PreparedStatement ps = conn.prepareStatement(
+            "SELECT player_uuid, player_name, best_score, week_best, week_id, total_jumps, best_time_ms, updated_at FROM `" + cfg.table() + "`");
+              ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+               try {
+                  UUID id = UUID.fromString(rs.getString(1));
+                  loaded.put(id, new ScoreEntry(
+                     id, rs.getString(2), Math.max(0, rs.getInt(3)), Math.max(0, rs.getInt(4)),
+                     rs.getString(5) == null ? "" : rs.getString(5),
+                     Math.max(0L, rs.getLong(6)), Math.max(0L, rs.getLong(7)), rs.getLong(8)
+                  ));
+               } catch (IllegalArgumentException ignored) {
+               }
+            }
+         }
+         this.scores.clear();
+         this.scores.putAll(loaded);
+      } catch (Exception ex) {
+         this.plugin.getLogger().warning("Parkour DB-Sync fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+      }
+   }
+
+   private void upsertRunInDb(DbCfg cfg, UUID id, String name, int score, String weekId, long durationMs, long now) throws SQLException {
+      try (Connection conn = this.openDb(cfg)) {
+         this.ensureDbTable(conn, cfg.table());
+         String sql = "INSERT INTO `" + cfg.table() + "` (player_uuid, player_name, best_score, week_best, week_id, total_jumps, best_time_ms, updated_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            + "ON DUPLICATE KEY UPDATE "
+            + "player_name = VALUES(player_name), "
+            + "best_time_ms = IF(VALUES(best_score) > best_score, VALUES(best_time_ms), best_time_ms), "
+            + "best_score = GREATEST(best_score, VALUES(best_score)), "
+            + "week_best = IF(week_id = VALUES(week_id), GREATEST(week_best, VALUES(week_best)), VALUES(week_best)), "
+            + "week_id = VALUES(week_id), "
+            + "total_jumps = total_jumps + VALUES(total_jumps), "
+            + "updated_at = VALUES(updated_at)";
+         try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, id.toString());
+            ps.setString(2, name);
+            ps.setInt(3, score);
+            ps.setInt(4, score);
+            ps.setString(5, weekId);
+            ps.setLong(6, score);
+            ps.setLong(7, durationMs);
+            ps.setLong(8, now);
+            ps.executeUpdate();
+         }
+      }
+   }
+
+   private void overwriteScoreInDb(DbCfg cfg, ScoreEntry entry) throws SQLException {
+      try (Connection conn = this.openDb(cfg)) {
+         this.ensureDbTable(conn, cfg.table());
+         String sql = "INSERT INTO `" + cfg.table() + "` (player_uuid, player_name, best_score, week_best, week_id, total_jumps, best_time_ms, updated_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            + "ON DUPLICATE KEY UPDATE player_name = VALUES(player_name), best_score = VALUES(best_score), "
+            + "week_best = VALUES(week_best), week_id = VALUES(week_id), total_jumps = VALUES(total_jumps), "
+            + "best_time_ms = VALUES(best_time_ms), updated_at = VALUES(updated_at)";
+         try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, entry.uuid().toString());
+            ps.setString(2, entry.name());
+            ps.setInt(3, entry.bestScore());
+            ps.setInt(4, entry.weekBest());
+            ps.setString(5, entry.weekId());
+            ps.setLong(6, entry.totalJumps());
+            ps.setLong(7, entry.bestTimeMs());
+            ps.setLong(8, entry.updatedAt());
+            ps.executeUpdate();
+         }
+      }
+   }
+
+   private void loadAllFromYaml() {
+      this.scores.clear();
+      if (!this.scoresFile.isFile()) {
+         return;
+      }
+      YamlConfiguration yml = YamlConfiguration.loadConfiguration(this.scoresFile);
+      ConfigurationSection sec = yml.getConfigurationSection("players");
+      if (sec == null) {
+         return;
+      }
+      for (String key : sec.getKeys(false)) {
+         try {
+            UUID id = UUID.fromString(key);
+            String base = "players." + key + ".";
+            this.scores.put(id, new ScoreEntry(
+               id,
+               yml.getString(base + "name", "Spieler"),
+               Math.max(0, yml.getInt(base + "best", 0)),
+               Math.max(0, yml.getInt(base + "week-best", 0)),
+               yml.getString(base + "week-id", ""),
+               Math.max(0L, yml.getLong(base + "total-jumps", 0L)),
+               Math.max(0L, yml.getLong(base + "best-time-ms", 0L)),
+               yml.getLong(base + "updated-at", 0L)
+            ));
+         } catch (IllegalArgumentException ignored) {
+         }
+      }
+   }
+
+   private void saveAllToYaml() {
+      YamlConfiguration yml = new YamlConfiguration();
+      for (ScoreEntry e : this.scores.values()) {
+         String base = "players." + e.uuid() + ".";
+         yml.set(base + "name", e.name());
+         yml.set(base + "best", e.bestScore());
+         yml.set(base + "week-best", e.weekBest());
+         yml.set(base + "week-id", e.weekId());
+         yml.set(base + "total-jumps", e.totalJumps());
+         yml.set(base + "best-time-ms", e.bestTimeMs());
+         yml.set(base + "updated-at", e.updatedAt());
+      }
+      try {
+         this.scoresFile.getParentFile().mkdirs();
+         yml.save(this.scoresFile);
+      } catch (IOException ex) {
+         this.plugin.getLogger().warning("Konnte features/parkour/scores.yml nicht speichern: " + ex.getMessage());
+      }
+   }
+
+   // ------------------------------------------------------------------ 6-Reihen /parkour top Podium-GUI
+
+   private void openTopGui(Player player, SortMode rawMode, int rawPage) {
+      SortMode mode = rawMode == null ? SortMode.BEST : rawMode;
+      List<RankedEntry> ranked = this.getRanked(mode);
+
+      int page1Cap = PODIUM_SLOTS.length + PAGE1_LIST_SLOTS.length;
+      int nextCap = NEXT_PAGE_SLOTS.length;
+      int maxPages = ranked.size() <= page1Cap ? 1 : 1 + (int) Math.ceil((ranked.size() - page1Cap) / (double) nextCap);
+      int page = Math.max(1, Math.min(rawPage, maxPages));
+
+      TopHolder holder = new TopHolder();
+      Inventory inv = Bukkit.createInventory(holder, 54, "§8✦ §a§lParkour-Rangliste §8» §e" + mode.label);
+      holder.inventory = inv;
+
+      ItemStack darkPane = guiItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of(), false);
+      ItemStack greenPane = guiItem(Material.LIME_STAINED_GLASS_PANE, " ", List.of(), false);
+      for (int i = 0; i < 54; i++) inv.setItem(i, darkPane);
+      inv.setItem(3, greenPane);
+      inv.setItem(5, greenPane);
+
+      RankedEntry ownEntry = null;
+      RankedEntry aboveOwn = null;
+      long totalServerJumps = 0L;
+      for (int i = 0; i < ranked.size(); i++) {
+         RankedEntry re = ranked.get(i);
+         totalServerJumps += re.totalJumps();
+         if (player.getUniqueId().equals(re.uuid())) {
+            ownEntry = re;
+            if (i > 0) aboveOwn = ranked.get(i - 1);
+         }
+      }
+
+      List<String> headerLore = new ArrayList<>(List.of(
+         "§8§m────────────────────────",
+         "§7Sortierung: §e§l" + mode.label,
+         "§7§o" + mode.description,
+         "",
+         "§7Spieler im Ranking: §f" + ranked.size(),
+         "§7Sprünge gesamt (Server): §a" + ParkourEngine.formatInt(totalServerJumps),
+         "§7Seite: §f" + page + "§8/§f" + maxPages,
+         "§8§m────────────────────────"
+      ));
+      if (ownEntry != null) {
+         headerLore.add("§a★ Dein Rang: §e§l" + ownEntry.rank() + ". Platz §8von §f" + ranked.size());
+         headerLore.add("§7Rekord: §a" + ParkourEngine.formatInt(ownEntry.bestScore())
+            + " §8| §7Woche: §b" + ParkourEngine.formatInt(ownEntry.weekBest())
+            + " §8| §7Gesamt: §f" + ParkourEngine.formatInt(ownEntry.totalJumps()));
+      } else {
+         headerLore.add("§7Du hast noch keinen Rekord aufgestellt.");
+         headerLore.add("§7Starte mit §a/parkour §7und hol dir Platz 1!");
+      }
+      inv.setItem(4, guiItem(Material.NETHER_STAR, "§a§l✦ ENDLOS-PARKOUR TOP ✦", headerLore, true));
+
+      if (ranked.isEmpty()) {
+         inv.setItem(22, guiItem(Material.BARRIER, "§cNoch keine Rekorde", List.of(
+            "§7Starte als Erster mit §a/parkour",
+            "§7und sichere dir den §61. Platz§7!"), false));
+      } else if (page == 1) {
+         inv.setItem(12, guiItem(Material.YELLOW_STAINED_GLASS_PANE, "§61. Platz", List.of(), false));
+         inv.setItem(14, guiItem(Material.YELLOW_STAINED_GLASS_PANE, "§61. Platz", List.of(), false));
+         inv.setItem(10, guiItem(Material.LIGHT_BLUE_STAINED_GLASS_PANE, "§b2. Platz", List.of(), false));
+         inv.setItem(16, guiItem(Material.ORANGE_STAINED_GLASS_PANE, "§63. Platz", List.of(), false));
+
+         for (int i = 0; i < PODIUM_SLOTS.length; i++) {
+            int slot = PODIUM_SLOTS[i];
+            if (i < ranked.size()) {
+               inv.setItem(slot, this.buildHead(ranked.get(i), mode, i == 0));
+            } else {
+               inv.setItem(slot, guiItem(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "§8" + (i + 1) + ". Freier Platz", List.of(
+                  "§7Noch kein Spieler auf diesem Podestplatz.",
+                  "§7Spiele §a/parkour §7und hol dir den Platz!"), false));
+            }
+         }
+
+         List<String> trophyLore = new ArrayList<>();
+         trophyLore.add("§8§m────────────────────────");
+         for (int i = 0; i < Math.min(3, ranked.size()); i++) {
+            RankedEntry top = ranked.get(i);
+            int val = mode == SortMode.WEEK ? top.weekBest() : top.bestScore();
+            trophyLore.add(rankColor(top.rank()) + top.rank() + ". §f" + top.name() + " §8» §a" + ParkourEngine.formatInt(val) + " Sprünge");
+         }
+         trophyLore.add("§8§m────────────────────────");
+         if (ownEntry != null) {
+            if (ownEntry.rank() == 1) {
+               trophyLore.add("§6§l★ Du bist der Parkour-Champion!");
+            } else if (aboveOwn != null) {
+               int myVal = mode == SortMode.WEEK ? ownEntry.weekBest() : ownEntry.bestScore();
+               int aboveVal = mode == SortMode.WEEK ? aboveOwn.weekBest() : aboveOwn.bestScore();
+               int diff = Math.max(1, aboveVal - myVal + (aboveVal == myVal ? 1 : 0));
+               trophyLore.add("§7Nächstes Ziel: §e" + aboveOwn.rank() + ". §f" + aboveOwn.name());
+               trophyLore.add("§7Abstand: §a+" + ParkourEngine.formatInt(diff) + (diff == 1 ? " Sprung" : " Sprünge"));
+            }
+         } else {
+            trophyLore.add("§7Klicke unten auf §aParkour starten§7!");
+         }
+         inv.setItem(22, guiItem(Material.GOLD_BLOCK, "§6§l✦ TOP-3 PODIUM ✦", trophyLore, true));
+
+         for (int i = 0; i < PAGE1_LIST_SLOTS.length; i++) {
+            int idx = PODIUM_SLOTS.length + i;
+            if (idx >= ranked.size()) break;
+            inv.setItem(PAGE1_LIST_SLOTS[i], this.buildHead(ranked.get(idx), mode, false));
+         }
+      } else {
+         int startIdx = page1Cap + (page - 2) * nextCap;
+         for (int i = 0; i < NEXT_PAGE_SLOTS.length; i++) {
+            int idx = startIdx + i;
+            if (idx >= ranked.size()) break;
+            inv.setItem(NEXT_PAGE_SLOTS[i], this.buildHead(ranked.get(idx), mode, false));
+         }
+      }
+
+      if (page > 1) {
+         int prev = page - 1;
+         putGui(holder, 45, guiItem(Material.ARROW, "§e« Vorherige Seite", List.of("§7Zur Seite §f" + prev + "§8/§f" + maxPages), false), () -> {
+            player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.7f, 1.0f);
+            this.openTopGui(player, mode, prev);
+         });
+      }
+
+      this.putSortBtn(holder, 48, Material.FEATHER, SortMode.BEST, mode, player);
+      this.putSortBtn(holder, 49, Material.CLOCK, SortMode.WEEK, mode, player);
+      putGui(holder, 50, guiItem(Material.LIME_DYE, "§a§lParkour starten", List.of("§7Teleportiert dich zum Start", "§7und beginnt direkt einen Lauf!"), true), () -> {
+         player.closeInventory();
+         this.startRun(player, true);
+      });
+      putGui(holder, 52, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
+
+      if (page < maxPages) {
+         int next = page + 1;
+         putGui(holder, 53, guiItem(Material.ARROW, "§eNächste Seite »", List.of("§7Zur Seite §f" + next + "§8/§f" + maxPages), false), () -> {
+            player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.7f, 1.0f);
+            this.openTopGui(player, mode, next);
+         });
+      }
+
+      player.openInventory(inv);
+   }
+
+   private void putSortBtn(TopHolder holder, int slot, Material mat, SortMode target, SortMode active, Player player) {
+      boolean selected = target == active;
+      ItemStack icon = guiItem(mat, (selected ? "§a§l" : "§e") + target.label, List.of(
+         "§7" + target.description,
+         "",
+         selected ? "§a✔ Aktuelle Sortierung" : "§e▸ Klick zum Sortieren"
+      ), selected);
+      putGui(holder, slot, icon, selected ? null : () -> {
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.25f);
+         this.openTopGui(player, target, 1);
+      });
+   }
+
+   private ItemStack buildHead(RankedEntry re, SortMode mode, boolean glint) {
+      int activeVal = mode == SortMode.WEEK ? re.weekBest() : re.bestScore();
+      boolean online = Bukkit.getPlayer(re.uuid()) != null;
+      List<String> lore = new ArrayList<>(List.of(
+         "§8§m────────────────────────",
+         "§7Status: " + (online ? "§aOnline" : "§7Offline"),
+         "§7Rekord (Gesamt): §a§l" + ParkourEngine.formatInt(re.bestScore()) + " Sprünge",
+         "§7Diese Woche: §b" + ParkourEngine.formatInt(re.weekBest()) + " Sprünge",
+         "§7Sprünge gesamt: §f" + ParkourEngine.formatInt(re.totalJumps())
+      ));
+      if (re.bestTimeMs() > 0L) {
+         lore.add("§7Rekord-Zeit: §e" + ParkourEngine.formatDurationMs(re.bestTimeMs()));
+      }
+      lore.add("§8§m────────────────────────");
+      lore.add(ParkourEngine.formatJumpBadge(activeVal));
+
+      ItemStack stack = guiItem(Material.PLAYER_HEAD, ParkourEngine.formatRankTitle(re, re.rank()), lore, glint);
+      ItemMeta meta = stack.getItemMeta();
+      if (meta instanceof SkullMeta skull && re.uuid() != null) {
+         Player onlineP = Bukkit.getPlayer(re.uuid());
+         if (onlineP != null) {
+            skull.setPlayerProfile(onlineP.getPlayerProfile());
+            this.profileCache.put(re.uuid(), onlineP.getPlayerProfile());
+         } else {
+            PlayerProfile cached = this.profileCache.get(re.uuid());
+            if (cached != null) {
+               skull.setPlayerProfile(cached);
+            } else {
+               PlayerProfile prof = Bukkit.createProfile(re.uuid(), re.name());
+               skull.setPlayerProfile(prof);
+               prof.update().thenAccept(updated -> {
+                  if (updated != null && updated.hasTextures()) {
+                     this.profileCache.put(re.uuid(), updated);
+                  }
+               });
+            }
+         }
+         stack.setItemMeta(skull);
+      }
+      return stack;
+   }
+
+   private static void putGui(TopHolder holder, int slot, ItemStack stack, Runnable action) {
+      holder.inventory.setItem(slot, stack);
+      if (action != null) {
+         holder.actions.put(slot, action);
+      }
+   }
+
+   private static ItemStack guiItem(Material mat, String name, List<String> lore, boolean glint) {
+      ItemStack stack = new ItemStack(mat);
+      ItemMeta meta = stack.getItemMeta();
+      if (meta != null) {
+         meta.setDisplayName(name);
+         if (lore != null && !lore.isEmpty()) meta.setLore(lore);
+         if (glint) meta.setEnchantmentGlintOverride(true);
+         stack.setItemMeta(meta);
+      }
+      return stack;
+   }
+
+   private static String rankColor(int rank) {
+      if (rank == 1) return "§6§l";
+      if (rank == 2) return "§b§l";
+      if (rank == 3) return "§6";
+      if (rank <= 5) return "§a";
+      return "§7";
+   }
+
+   @EventHandler
+   public void onTopClick(InventoryClickEvent event) {
+      if (!(event.getView().getTopInventory().getHolder() instanceof TopHolder holder)) {
+         return;
+      }
+      event.setCancelled(true);
+      if (event.getClickedInventory() == null || !event.getClickedInventory().equals(event.getView().getTopInventory())) {
+         return;
+      }
+      Runnable action = holder.actions.get(event.getRawSlot());
+      if (action != null) {
+         action.run();
+      }
+   }
+
+   @EventHandler
+   public void onTopDrag(InventoryDragEvent event) {
+      if (event.getView().getTopInventory().getHolder() instanceof TopHolder) {
+         event.setCancelled(true);
+      }
+   }
+
+   // ------------------------------------------------------------------ Befehle & Tab-Complete
+
+   @Override
+   public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+      if (!this.isEnabled()) {
+         this.send(sender, "&cDas Parkour-System ist derzeit deaktiviert.");
+         return true;
+      }
+      String cmd = command.getName().toLowerCase(Locale.ROOT);
+      if (cmd.equals("parkouradmin")) {
+         this.handleAdmin(sender, args);
+         return true;
+      }
+      if (!this.hasFeaturePermission(sender, USE_PERMISSION)) {
+         this.send(sender, "&cDazu hast du keine Rechte.");
+         return true;
+      }
+
+      String sub = args.length == 0 ? "start" : args[0].toLowerCase(Locale.ROOT);
+      switch (sub) {
+         case "start":
+         case "join":
+         case "play": {
+            if (!(sender instanceof Player p)) {
+               this.send(sender, "&cNur Spieler können Parkour starten.");
+               return true;
+            }
+            this.startRun(p, true);
+            return true;
+         }
+         case "leave":
+         case "stop":
+         case "quit": {
+            if (!(sender instanceof Player p)) {
+               this.send(sender, "&cNur Spieler können Parkour verlassen.");
+               return true;
+            }
+            if (!this.activeRuns.containsKey(p.getUniqueId())) {
+               this.send(p, "&7Du bist derzeit in keinem Parkour-Lauf.");
+            } else {
+               this.endRun(p, true, true, "&eDu hast den Parkour verlassen.");
+            }
+            return true;
+         }
+         case "top": {
+            SortMode mode = args.length >= 2 ? SortMode.parse(args[1]) : SortMode.BEST;
+            if (sender instanceof Player p) {
+               this.openTopGui(p, mode, 1);
+            } else {
+               List<RankedEntry> ranked = this.getRanked(mode);
+               this.send(sender, "&a&lParkour-Rangliste &8(&e" + mode.label + "&8):");
+               if (ranked.isEmpty()) {
+                  this.send(sender, "&7Noch keine Rekorde.");
+               } else {
+                  for (int i = 0; i < Math.min(10, ranked.size()); i++) {
+                     RankedEntry re = ranked.get(i);
+                     int val = mode == SortMode.WEEK ? re.weekBest() : re.bestScore();
+                     this.send(sender, "&e" + re.rank() + ". &f" + re.name() + " &8- &a" + ParkourEngine.formatInt(val) + " Sprünge");
+                  }
+               }
+            }
+            return true;
+         }
+         case "stats": {
+            OfflinePlayer target;
+            if (args.length >= 2) {
+               target = Bukkit.getPlayerExact(args[1]);
+               if (target == null) target = Bukkit.getOfflinePlayer(args[1]);
+            } else if (sender instanceof Player p) {
+               target = p;
+            } else {
+               this.send(sender, "&7Verwendung: &f/parkour stats <Spieler>");
+               return true;
+            }
+            ScoreEntry entry = this.scores.get(target.getUniqueId());
+            String tName = target.getName() != null ? target.getName() : (args.length >= 2 ? args[1] : "Spieler");
+            int best = entry == null ? 0 : entry.bestScore();
+            int week = ParkourEngine.effectiveWeekBest(entry, ParkourEngine.currentWeekId());
+            long total = entry == null ? 0L : entry.totalJumps();
+            int rank = this.getRank(target.getUniqueId(), SortMode.BEST);
+            this.send(sender, "&a&lParkour-Statistik von &f" + tName + "&8:");
+            this.send(sender, "&7Rekord (Gesamt): &a" + ParkourEngine.formatInt(best) + " Sprünge &8| &7Rang: &e" + (rank > 0 ? rank + "." : "-"));
+            this.send(sender, "&7Diese Woche: &b" + ParkourEngine.formatInt(week) + " Sprünge &8| &7Sprünge gesamt: &f" + ParkourEngine.formatInt(total));
+            return true;
+         }
+         default:
+            this.send(sender, "&7Verwendung: &f/parkour <start|leave|top [gesamt|woche]|stats [Spieler]>");
+            return true;
+      }
+   }
+
+   private void handleAdmin(CommandSender sender, String[] args) {
+      if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+         this.send(sender, "&cDazu hast du keine Rechte.");
+         return;
+      }
+      if (args.length == 0) {
+         this.send(sender, "&7Verwendung: &f/parkouradmin <setstart|setarea <pos1|pos2|clear>|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>");
+         return;
+      }
+      String sub = args[0].toLowerCase(Locale.ROOT);
+      switch (sub) {
+         case "setstart": {
+            if (!(sender instanceof Player p)) {
+               this.send(sender, "&cNur Spieler können den Startpunkt setzen.");
+               return;
+            }
+            Location loc = p.getLocation();
+            this.config.set("start.world", loc.getWorld().getName());
+            this.config.set("start.x", loc.getBlockX() + 0.5);
+            this.config.set("start.y", (double) loc.getBlockY());
+            this.config.set("start.z", loc.getBlockZ() + 0.5);
+            this.config.set("start.yaw", (double) loc.getYaw());
+            this.config.set("start.pitch", (double) loc.getPitch());
+            this.save();
+            this.spawnStartHologram();
+            this.send(p, "&aParkour-Startpunkt gesetzt auf &f" + loc.getWorld().getName()
+               + " &8(" + loc.getBlockX() + ", " + loc.getBlockY() + ", " + loc.getBlockZ() + ")&a!");
+            return;
+         }
+         case "setarea": {
+            if (args.length < 2) {
+               this.send(sender, "&7Verwendung: &f/parkouradmin setarea <pos1|pos2|clear>");
+               return;
+            }
+            String mode = args[1].toLowerCase(Locale.ROOT);
+            if (mode.equals("clear")) {
+               this.config.set("area.enabled", false);
+               this.save();
+               this.send(sender, "&aEigener Parkour-Bereich entfernt (Standard-Radius um Startpunkt aktiv).");
+               return;
+            }
+            if (!(sender instanceof Player p)) {
+               this.send(sender, "&cNur Spieler können Bereichspunkte setzen.");
+               return;
+            }
+            if (!mode.equals("pos1") && !mode.equals("pos2")) {
+               this.send(sender, "&7Verwendung: &f/parkouradmin setarea <pos1|pos2|clear>");
+               return;
+            }
+            Location loc = p.getLocation();
+            this.config.set("area." + mode + ".world", loc.getWorld().getName());
+            this.config.set("area." + mode + ".x", loc.getBlockX());
+            this.config.set("area." + mode + ".y", loc.getBlockY());
+            this.config.set("area." + mode + ".z", loc.getBlockZ());
+            boolean bothSet = !this.config.getString("area.pos1.world", "").isBlank()
+               && !this.config.getString("area.pos2.world", "").isBlank();
+            this.config.set("area.enabled", bothSet);
+            this.save();
+            this.send(p, "&aParkour-Bereich &e" + mode.toUpperCase(Locale.ROOT) + " &agesetzt auf &f"
+               + loc.getBlockX() + ", " + loc.getBlockY() + ", " + loc.getBlockZ()
+               + (bothSet ? " &8(&aBereich aktiv&8)" : " &8(&7setze noch den zweiten Punkt&8)"));
+            return;
+         }
+         case "setscore": {
+            if (args.length < 3) {
+               this.send(sender, "&7Verwendung: &f/parkouradmin setscore <Spieler> <Sprünge>");
+               return;
+            }
+            int score;
+            try {
+               score = Integer.parseInt(args[2]);
+            } catch (NumberFormatException ex) {
+               this.send(sender, "&cUngültige Zahl: &f" + args[2]);
+               return;
+            }
+            if (score < 0) {
+               this.send(sender, "&cDie Zahl darf nicht negativ sein.");
+               return;
+            }
+            OfflinePlayer target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) target = Bukkit.getOfflinePlayer(args[1]);
+            String tName = target.getName() != null ? target.getName() : args[1];
+            this.adminSetScore(target.getUniqueId(), tName, score);
+            this.send(sender, "&aParkour-Rekord von &e" + tName + " &agesetzt auf &a" + score + " Sprünge&a.");
+            return;
+         }
+         case "reset": {
+            if (args.length < 2) {
+               this.send(sender, "&7Verwendung: &f/parkouradmin reset <Spieler|all>");
+               return;
+            }
+            if (args[1].equalsIgnoreCase("all")) {
+               this.adminResetAll();
+               this.send(sender, "&aAlle Parkour-Rekorde wurden zurückgesetzt.");
+               return;
+            }
+            OfflinePlayer target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) target = Bukkit.getOfflinePlayer(args[1]);
+            String tName = target.getName() != null ? target.getName() : args[1];
+            this.adminSetScore(target.getUniqueId(), tName, 0);
+            this.send(sender, "&aParkour-Rekord von &e" + tName + " &azurückgesetzt.");
+            return;
+         }
+         case "info": {
+            Location start = this.getStartLocation();
+            this.send(sender, "&a&lParkour-Status:");
+            this.send(sender, "&7Startpunkt: " + (start == null ? "&cNicht gesetzt" : "&f" + start.getWorld().getName()
+               + " (" + start.getBlockX() + ", " + start.getBlockY() + ", " + start.getBlockZ() + ")"));
+            this.send(sender, "&7Bereich: " + (this.config.getBoolean("area.enabled", false) ? "&aEigener 3D-Bereich" : "&7Standard-Radius (" + this.config.getInt("area.default-radius", 35) + " Blöcke)"));
+            this.send(sender, "&7Speicher: " + (this.dbActive && this.dbCfg != null ? "&aDatenbank &8(" + this.dbCfg.shown() + ")" : "&7Lokal (scores.yml)"));
+            this.send(sender, "&7Aktive Läufe: &e" + this.activeRuns.size() + " &8| &7Spieler mit Rekord: &f" + this.scores.size());
+            return;
+         }
+         case "reload": {
+            this.reloadFeature();
+            this.send(sender, "&aParkour-Konfiguration neu geladen.");
+            return;
+         }
+         default:
+            this.send(sender, "&7Verwendung: &f/parkouradmin <setstart|setarea <pos1|pos2|clear>|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>");
+      }
+   }
+
+   @Override
+   public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+      if (!this.isEnabled()) {
+         return List.of();
+      }
+      String cmd = command.getName().toLowerCase(Locale.ROOT);
+      String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
+      List<String> out = new ArrayList<>();
+      if (cmd.equals("parkouradmin")) {
+         if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+            return List.of();
+         }
+         if (args.length == 1) {
+            out.addAll(Arrays.asList("setstart", "setarea", "setscore", "reset", "info", "reload"));
+         } else if (args.length == 2 && args[0].equalsIgnoreCase("setarea")) {
+            out.addAll(Arrays.asList("pos1", "pos2", "clear"));
+         } else if (args.length == 2 && (args[0].equalsIgnoreCase("setscore") || args[0].equalsIgnoreCase("reset"))) {
+            if (args[0].equalsIgnoreCase("reset")) out.add("all");
+            for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
+         } else if (args.length == 3 && args[0].equalsIgnoreCase("setscore")) {
+            out.addAll(Arrays.asList("10", "25", "50", "100"));
+         }
+      } else {
+         if (!this.hasFeaturePermission(sender, USE_PERMISSION)) {
+            return List.of();
+         }
+         if (args.length == 1) {
+            out.addAll(Arrays.asList("start", "leave", "top", "stats"));
+         } else if (args.length == 2 && args[0].equalsIgnoreCase("top")) {
+            out.addAll(Arrays.asList("gesamt", "woche"));
+         } else if (args.length == 2 && args[0].equalsIgnoreCase("stats")) {
+            for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
+         }
+      }
+      out.removeIf(s -> !s.toLowerCase(Locale.ROOT).startsWith(prefix));
+      return out;
+   }
+}

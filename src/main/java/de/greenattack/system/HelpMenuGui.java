@@ -6,6 +6,7 @@ import de.greenattack.system.features.DiscordSyncFeature;
 import de.greenattack.system.features.FeatureModule;
 import de.greenattack.system.features.GeldMetaFeature;
 import de.greenattack.system.features.KontoFeature;
+import de.greenattack.system.features.ParkourFeature;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -977,6 +978,11 @@ public final class HelpMenuGui implements Listener {
                 () -> this.isFeatureEnabled(this.plugin.getCookieClickerFeature()),
                 perm(CookieClickerFeature.USE_PERMISSION)));
 
+        list.add(new CommandEntry("parkour", "parkour", Category.UTILITY, Material.FEATHER,
+                "Startet den Endlos-Parkour & öffnet /parkour top.", "/parkour [start|leave|top|stats]", List.of("pk"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getParkourFeature()),
+                perm(ParkourFeature.USE_PERMISSION)));
+
         // ==================== ADMIN & TEAM ====================
         list.add(new CommandEntry("greenattack", "ga", Category.ADMIN, Material.EMERALD_ORE,
                 "Hilfemenü, Reload & Server-Slots.", "/ga <help|reload|slots <Anzahl>>", List.of("greenattack"), false, true,
@@ -1073,6 +1079,11 @@ public final class HelpMenuGui implements Listener {
                 "Verwaltet Cookie-Clicker Honigblöcke & Cookies.", "/cookieclicker <giveblock|set|remove|list|give|reload>", List.of("cc"), false, true,
                 () -> this.isFeatureEnabled(this.plugin.getCookieClickerFeature()),
                 perm(CookieClickerFeature.ADMIN_PERMISSION)));
+
+        list.add(new CommandEntry("parkouradmin", "parkouradmin", Category.ADMIN, Material.GOLDEN_BOOTS,
+                "Konfiguriert Endlos-Parkour Start, Bereich & Scores.", "/parkouradmin <setstart|setarea|setscore|reset|info|reload>", List.of("pkadmin"), false, true,
+                () -> this.isFeatureEnabled(this.plugin.getParkourFeature()),
+                perm(ParkourFeature.ADMIN_PERMISSION)));
 
         return List.copyOf(list);
     }
