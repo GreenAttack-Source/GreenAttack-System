@@ -1153,6 +1153,26 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
    }
 
+   private void adminDeleteScore(UUID playerId) {
+      this.scores.remove(playerId);
+      if (this.dbActive && this.dbCfg != null) {
+         final DbCfg activeDb = this.dbCfg;
+         this.dbExecutor.submit(() -> {
+            try (Connection c = this.openDb(activeDb)) {
+               this.ensureDbTable(c, activeDb.table());
+               try (PreparedStatement ps = c.prepareStatement("DELETE FROM `" + activeDb.table() + "` WHERE player_uuid = ?")) {
+                  ps.setString(1, playerId.toString());
+                  ps.executeUpdate();
+               }
+            } catch (Exception ex) {
+               this.plugin.getLogger().warning("Parkour DB-Löschen fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+            }
+         });
+      } else {
+         this.saveAllToYaml();
+      }
+   }
+
    private void adminResetAll() {
       this.scores.clear();
       if (this.dbActive && this.dbCfg != null) {
@@ -1684,7 +1704,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
       if (args.length == 0) {
-         this.send(sender, "&7Verwendung: &f/parkouradmin <giveplate [Spieler] [Menge]|setarea <pos1|pos2|clear>|setstart|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>");
+         this.send(sender, "&7Verwendung: &f/parkouradmin <giveplate|setarea|setstart|remove <start|area|plate|score|all>|setscore|reset|info|reload>");
          return;
       }
       String sub = args[0].toLowerCase(Locale.ROOT);
@@ -1807,6 +1827,12 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             this.send(sender, "&aParkour-Rekord von &e" + tName + " &agesetzt auf &a" + score + " Sprünge&a.");
             return;
          }
+         case "remove":
+         case "delete":
+         case "clear": {
+            this.handleAdminRemove(sender, args);
+            return;
+         }
          case "reset": {
             if (args.length < 2) {
                this.send(sender, "&7Verwendung: &f/parkouradmin reset <Spieler|all>");
@@ -1820,8 +1846,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             OfflinePlayer target = Bukkit.getPlayerExact(args[1]);
             if (target == null) target = Bukkit.getOfflinePlayer(args[1]);
             String tName = target.getName() != null ? target.getName() : args[1];
-            this.adminSetScore(target.getUniqueId(), tName, 0);
-            this.send(sender, "&aParkour-Rekord von &e" + tName + " &azurückgesetzt.");
+            this.adminDeleteScore(target.getUniqueId());
+            this.send(sender, "&aParkour-Rekord von &e" + tName + " &agelöscht.");
             return;
          }
          case "info": {
@@ -1847,8 +1873,152 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             return;
          }
          default:
-            this.send(sender, "&7Verwendung: &f/parkouradmin <giveplate [Spieler] [Menge]|setarea <pos1|pos2|clear>|setstart|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>");
+            this.send(sender, "&7Verwendung: &f/parkouradmin <giveplate|setarea|setstart|remove <start|area|plate|score|all>|setscore|reset|info|reload>");
       }
+   }
+
+   private void handleAdminRemove(CommandSender sender, String[] args) {
+      if (args.length < 2) {
+         this.send(sender, "&7Verwendung: &f/parkouradmin remove <start|area|plate [here|all|Koordinaten]|score <Spieler|all>|all>");
+         return;
+      }
+      String target = args[1].toLowerCase(Locale.ROOT);
+      switch (target) {
+         case "start":
+         case "startpunkt": {
+            this.config.set("start.world", "");
+            this.save();
+            this.spawnStartHolograms();
+            this.send(sender, "&aParkour-Start-/Rückkehrpunkt wurde entfernt.");
+            return;
+         }
+         case "area":
+         case "bereich": {
+            this.config.set("area.enabled", false);
+            this.config.set("area.pos1.world", "");
+            this.config.set("area.pos2.world", "");
+            this.save();
+            this.send(sender, "&aParkour-Luftbereich (POS1 & POS2) wurde entfernt.");
+            return;
+         }
+         case "plate":
+         case "platte":
+         case "plates":
+         case "platten": {
+            String mode = args.length >= 3 ? args[2] : "here";
+            if (mode.equalsIgnoreCase("all") || mode.equalsIgnoreCase("alle")) {
+               int count = this.startPlateKeys.size();
+               for (String key : new ArrayList<>(this.startPlateKeys)) {
+                  Location loc = this.parsePlateKeyLocation(key);
+                  if (loc != null && loc.getBlock().getType() == Material.LIGHT_WEIGHTED_PRESSURE_PLATE) {
+                     loc.getBlock().setType(Material.AIR, false);
+                  }
+               }
+               this.startPlateKeys.clear();
+               this.saveStartPlatesToConfig();
+               this.spawnStartHolograms();
+               this.send(sender, "&aAlle &6" + count + " &agoldenen Parkour-Start-Druckplatten wurden entfernt.");
+               return;
+            }
+            if (this.startPlateKeys.contains(mode)) {
+               this.removePlateByKey(mode);
+               this.send(sender, "&aParkour-Start-Druckplatte &f" + mode + " &awurde entfernt.");
+               return;
+            }
+            if (!(sender instanceof Player p)) {
+               this.send(sender, "&7Verwendung: &f/parkouradmin remove plate <all|Welt:X:Y:Z>");
+               return;
+            }
+            String foundKey = this.findNearestPlateKey(p);
+            if (foundKey == null) {
+               this.send(p, "&cKeine registrierte Start-Druckplatte an deiner Position oder im Blickfeld gefunden. &8(Alle löschen: &f/pkadmin remove plate all&8)");
+               return;
+            }
+            this.removePlateByKey(foundKey);
+            this.send(p, "&aParkour-Start-Druckplatte &f" + foundKey + " &awurde entfernt.");
+            return;
+         }
+         case "score":
+         case "rekord":
+         case "scores": {
+            if (args.length < 3) {
+               this.send(sender, "&7Verwendung: &f/parkouradmin remove score <Spieler|all>");
+               return;
+            }
+            if (args[2].equalsIgnoreCase("all") || args[2].equalsIgnoreCase("alle")) {
+               this.adminResetAll();
+               this.send(sender, "&aAlle Parkour-Rekorde wurden vollständig gelöscht.");
+               return;
+            }
+            OfflinePlayer op = Bukkit.getPlayerExact(args[2]);
+            if (op == null) op = Bukkit.getOfflinePlayer(args[2]);
+            String tName = op.getName() != null ? op.getName() : args[2];
+            this.adminDeleteScore(op.getUniqueId());
+            this.send(sender, "&aParkour-Rekord von &e" + tName + " &awurde gelöscht.");
+            return;
+         }
+         case "all":
+         case "alle": {
+            int plates = this.startPlateKeys.size();
+            for (String key : new ArrayList<>(this.startPlateKeys)) {
+               Location loc = this.parsePlateKeyLocation(key);
+               if (loc != null && loc.getBlock().getType() == Material.LIGHT_WEIGHTED_PRESSURE_PLATE) {
+                  loc.getBlock().setType(Material.AIR, false);
+               }
+            }
+            this.startPlateKeys.clear();
+            this.config.set("start-plates", List.of());
+            this.config.set("start.world", "");
+            this.config.set("area.enabled", false);
+            this.config.set("area.pos1.world", "");
+            this.config.set("area.pos2.world", "");
+            this.save();
+            this.spawnStartHolograms();
+            this.send(sender, "&aStartpunkt, Luftbereich (POS1/POS2) und &6" + plates + " &aStart-Druckplatte(n) wurden entfernt. &8(Highscores bleiben erhalten.)");
+            return;
+         }
+         default:
+            this.send(sender, "&7Verwendung: &f/parkouradmin remove <start|area|plate [here|all|Koordinaten]|score <Spieler|all>|all>");
+      }
+   }
+
+   private void removePlateByKey(String key) {
+      this.startPlateKeys.remove(key);
+      Location loc = this.parsePlateKeyLocation(key);
+      if (loc != null && loc.getBlock().getType() == Material.LIGHT_WEIGHTED_PRESSURE_PLATE) {
+         loc.getBlock().setType(Material.AIR, false);
+      }
+      this.saveStartPlatesToConfig();
+      this.spawnStartHolograms();
+   }
+
+   private String findNearestPlateKey(Player player) {
+      Block feet = player.getLocation().getBlock();
+      String feetKey = new BlockPos(feet.getX(), feet.getY(), feet.getZ()).key(feet.getWorld().getName());
+      if (this.startPlateKeys.contains(feetKey)) {
+         return feetKey;
+      }
+      Block target = player.getTargetBlockExact(6);
+      if (target != null) {
+         String targetKey = new BlockPos(target.getX(), target.getY(), target.getZ()).key(target.getWorld().getName());
+         if (this.startPlateKeys.contains(targetKey)) {
+            return targetKey;
+         }
+      }
+      String bestKey = null;
+      double bestDistSq = 25.0; // max 5 Blöcke Radius
+      Location pLoc = player.getLocation();
+      for (String key : this.startPlateKeys) {
+         Location loc = this.parsePlateKeyLocation(key);
+         if (loc != null && loc.getWorld().equals(pLoc.getWorld())) {
+            double dSq = loc.distanceSquared(pLoc);
+            if (dSq <= bestDistSq) {
+               bestDistSq = dSq;
+               bestKey = key;
+            }
+         }
+      }
+      return bestKey;
    }
 
    @Override
@@ -1864,9 +2034,21 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             return List.of();
          }
          if (args.length == 1) {
-            out.addAll(Arrays.asList("giveplate", "setarea", "setstart", "setscore", "reset", "info", "reload"));
+            out.addAll(Arrays.asList("giveplate", "setarea", "setstart", "remove", "setscore", "reset", "info", "reload"));
          } else if (args.length == 2 && args[0].equalsIgnoreCase("setarea")) {
             out.addAll(Arrays.asList("pos1", "pos2", "clear"));
+         } else if (args.length == 2 && (args[0].equalsIgnoreCase("remove") || args[0].equalsIgnoreCase("delete") || args[0].equalsIgnoreCase("clear"))) {
+            out.addAll(Arrays.asList("start", "area", "plate", "score", "all"));
+         } else if (args.length == 3 && (args[0].equalsIgnoreCase("remove") || args[0].equalsIgnoreCase("delete") || args[0].equalsIgnoreCase("clear"))) {
+            String sub = args[1].toLowerCase(Locale.ROOT);
+            if (sub.equals("plate") || sub.equals("platte") || sub.equals("plates")) {
+               out.add("here");
+               out.add("all");
+               out.addAll(this.startPlateKeys);
+            } else if (sub.equals("score") || sub.equals("rekord") || sub.equals("scores")) {
+               out.add("all");
+               for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
+            }
          } else if (args.length == 2 && (args[0].equalsIgnoreCase("giveplate") || args[0].equalsIgnoreCase("giveplatte"))) {
             for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
          } else if (args.length == 2 && (args[0].equalsIgnoreCase("setscore") || args[0].equalsIgnoreCase("reset"))) {

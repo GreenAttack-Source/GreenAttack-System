@@ -261,9 +261,9 @@ commands:
     aliases: [pk]
     usage: /parkour [start|leave|top [gesamt|woche]|stats [Spieler]]
   parkouradmin:
-    description: Konfiguriert Luft-Bereich, goldene Start-Druckplatte, Rückkehrpunkt, Highscores und Reload für den Endlos-Parkour.
+    description: Konfiguriert Luft-Bereich, goldene Start-Druckplatte, Rückkehrpunkt, Entfernen, Highscores und Reload für den Endlos-Parkour.
     aliases: [pkadmin]
-    usage: /parkouradmin <giveplate [Spieler] [Menge]|setarea <pos1|pos2|clear>|setstart|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>
+    usage: /parkouradmin <giveplate|setarea|setstart|remove <start|area|plate|score|all>|setscore|reset|info|reload>
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
