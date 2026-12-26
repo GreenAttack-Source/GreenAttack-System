@@ -645,9 +645,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       this.placeSpecificParkourBlock(world, startBlock, Material.GOLD_BLOCK);
       this.placeParkourBlock(world, firstJump, 1);
 
-      // Zweiten Sprungblock direkt als 2-Blöcke-Vorschau vorausplanen & spawnen
+      // Zweiten Sprungblock direkt als 2-Blöcke-Vorschau vorausplanen (nie vor der Nase / im Sprungweg!)
       BlockPos secondJump = ParkourEngine.pickNextJump(
-         firstJump, 1, area.bounds(), pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current()
+         firstJump, startBlock, 1, area.bounds(), pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current()
       );
       if (secondJump != null) {
          this.placeParkourBlock(world, secondJump, 2);
@@ -704,7 +704,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          run.nextBlock = null;
          run.previewBlock = null;
          run.currentTemporary = true;
-         run.score += 2;
+         run.score++;
       } else {
          run.currentBlock = run.nextBlock;
          run.nextBlock = run.previewBlock;
@@ -732,8 +732,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          this.placeParkourBlock(world, next, run.score + 1);
       }
 
-      // 2. Übernächsten Vorschau-Block (2 Blöcke voraus) direkt spawnen
-      BlockPos nextPreview = ParkourEngine.pickNextJump(run.nextBlock, run.score + 1, bounds, pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
+      // 2. Übernächsten Vorschau-Block (2 Blöcke voraus) sicher mit Abstand zu currentBlock spawnen
+      BlockPos nextPreview = ParkourEngine.pickNextJump(run.nextBlock, run.currentBlock, run.score + 1, bounds, pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
       if (nextPreview != null) {
          run.previewBlock = nextPreview;
          this.placeParkourBlock(world, nextPreview, run.score + 2);

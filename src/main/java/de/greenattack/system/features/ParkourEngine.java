@@ -216,53 +216,112 @@ public final class ParkourEngine {
          return false;
       }
       if (dy == 1) {
-         return horiz <= 3.5;
+         return horiz <= 3.4;
       }
       if (dy == 0) {
-         return horiz <= 4.1;
+         return horiz <= 4.15;
       }
       return horiz <= 4.5;
    }
 
    /**
-    * Wählt den nächsten dynamischen Parkour-Block innerhalb der Grenzen mit steigender Schwierigkeit
+    * Prüft, ob der 2. Vorschau-Block (preview) sauber liegt und dem Spieler auf current
+    * beim Sprung zu next niemals vor der Nase oder im Sprungweg hängt.
+    */
+   public static boolean isSafePreviewBlock(BlockPos current, BlockPos next, BlockPos preview) {
+      if (current == null || next == null || preview == null) {
+         return true;
+      }
+      if (preview.equals(current) || preview.equals(next)) {
+         return false;
+      }
+      // Mindestens 3.0 Blöcke horizontaler Abstand zum Block, auf dem der Spieler steht (kein Headhitter / nicht vor der Nase!)
+      double distFromCurrent = Math.hypot(preview.x() - current.x(), preview.z() - current.z());
+      if (distFromCurrent < 3.0) {
+         return false;
+      }
+      // Prüfen, ob preview den Sprungkorridor zwischen current und next blockiert
+      double vx = next.x() - current.x();
+      double vz = next.z() - current.z();
+      double segLenSq = vx * vx + vz * vz;
+      if (segLenSq > 0.0001) {
+         double t = ((preview.x() - current.x()) * vx + (preview.z() - current.z()) * vz) / segLenSq;
+         if (t >= -0.15 && t <= 0.95) {
+            double projX = current.x() + t * vx;
+            double projZ = current.z() + t * vz;
+            double perpDist = Math.hypot(preview.x() - projX, preview.z() - projZ);
+            if (perpDist < 1.65) {
+               return false;
+            }
+         }
+      }
+      return true;
+   }
+
+   /**
+    * Wählt den nächsten dynamischen Parkour-Block innerhalb der Grenzen mit 5-stufig steigender Schwierigkeit
     * und sanfter Lenkung zur Mitte, damit ein Spieler nie in eine Ecke gedrängt wird.
     */
    public static BlockPos pickNextJump(BlockPos current, int currentScore, Bounds bounds,
+                                       Predicate<BlockPos> isFreeWithHeadroom, Random rng) {
+      return pickNextJump(current, null, currentScore, bounds, isFreeWithHeadroom, rng);
+   }
+
+   /**
+    * Wie pickNextJump, berücksichtigt aber zusätzlich den vorherigen Block (previous),
+    * sodass ein 2. Vorschau-Block weder vor der Nase des Spielers noch im Sprungweg spawnt
+    * und der Parcours flüssig nach vorne/seitlich weiterläuft.
+    */
+   public static BlockPos pickNextJump(BlockPos current, BlockPos previous, int currentScore, Bounds bounds,
                                        Predicate<BlockPos> isFreeWithHeadroom, Random rng) {
       if (current == null || bounds == null || isFreeWithHeadroom == null) {
          return null;
       }
       Random random = rng == null ? new Random() : rng;
 
-      // Schwierigkeit skaliert progressiv mit den erreichten Sprüngen
+      // 5-stufige Schwierigkeit – skaliert spürbar mit den erreichten Sprüngen
       double minDist;
       double maxDist;
+      double targetDist;
       boolean allowDown;
-      if (currentScore < 10) {
+      if (currentScore < 8) {
          minDist = 2.0;
-         maxDist = 3.1;
+         maxDist = 3.0;
+         targetDist = 2.5;
          allowDown = false;
-      } else if (currentScore < 25) {
-         minDist = 2.4;
-         maxDist = 3.5;
+      } else if (currentScore < 20) {
+         minDist = 2.6;
+         maxDist = 3.6;
+         targetDist = 3.2;
          allowDown = true;
-      } else if (currentScore < 50) {
-         minDist = 2.7;
-         maxDist = 3.9;
+      } else if (currentScore < 35) {
+         minDist = 3.1;
+         maxDist = 4.05;
+         targetDist = 3.65;
+         allowDown = true;
+      } else if (currentScore < 60) {
+         minDist = 3.5;
+         maxDist = 4.35;
+         targetDist = 4.0;
          allowDown = true;
       } else {
-         minDist = 2.9;
-         maxDist = 4.2;
+         minDist = 3.8;
+         maxDist = 4.5;
+         targetDist = 4.15;
          allowDown = true;
       }
 
       List<BlockPos> preferred = new ArrayList<>();
+      List<BlockPos> secondary = new ArrayList<>();
       List<BlockPos> fallback = new ArrayList<>();
 
       double curDistToCenter = Math.hypot(current.x() - bounds.centerX(), current.z() - bounds.centerZ());
       boolean nearEdge = (current.x() - bounds.minX() <= 5) || (bounds.maxX() - current.x() <= 5)
          || (current.z() - bounds.minZ() <= 5) || (bounds.maxZ() - current.z() <= 5);
+
+      double prevDirX = previous == null ? 0.0 : (current.x() - previous.x());
+      double prevDirZ = previous == null ? 0.0 : (current.z() - previous.z());
+      double prevDirLen = Math.hypot(prevDirX, prevDirZ);
 
       for (int dx = -4; dx <= 4; dx++) {
          for (int dz = -4; dz <= 4; dz++) {
@@ -284,13 +343,26 @@ public final class ParkourEngine {
                if (!isJumpable(current, cand)) {
                   continue;
                }
+               if (previous != null && !isSafePreviewBlock(previous, current, cand)) {
+                  continue;
+               }
                if (!isFreeWithHeadroom.test(cand)) {
                   continue;
                }
-               boolean inBand = h >= minDist && h <= maxDist;
+               // Bei +1 hoch gelten effektiv +0.5 Blöcke Schwierigkeit (ein 3-Block +1 Sprung ist schwer wie ein 3.5er flach)
+               double effectiveDist = h + (dy == 1 ? 0.55 : (dy == -1 ? -0.25 : 0.0));
+               boolean inBand = effectiveDist >= minDist && h <= maxDist;
                boolean movesInward = !nearEdge || Math.hypot(nx - bounds.centerX(), nz - bounds.centerZ()) < curDistToCenter;
-               if (inBand && movesInward) {
+               boolean flowsForward = true;
+               if (prevDirLen > 0.001) {
+                  double dot = (dx * prevDirX + dz * prevDirZ) / (h * prevDirLen);
+                  flowsForward = dot >= -0.15;
+               }
+
+               if (inBand && movesInward && flowsForward) {
                   preferred.add(cand);
+               } else if (inBand && (movesInward || flowsForward)) {
+                  secondary.add(cand);
                } else {
                   fallback.add(cand);
                }
@@ -301,8 +373,20 @@ public final class ParkourEngine {
       if (!preferred.isEmpty()) {
          return preferred.get(random.nextInt(preferred.size()));
       }
+      if (!secondary.isEmpty()) {
+         return secondary.get(random.nextInt(secondary.size()));
+      }
       if (!fallback.isEmpty()) {
-         return fallback.get(random.nextInt(fallback.size()));
+         // Im Fallback gezielt die schwierigsten passenden Kandidaten bevorzugen statt zurück auf winzige 2er-Sprünge zu fallen
+         fallback.sort(Comparator.comparingDouble(c -> {
+            int ddx = c.x() - current.x();
+            int ddy = c.y() - current.y();
+            int ddz = c.z() - current.z();
+            double eff = Math.hypot(ddx, ddz) + (ddy == 1 ? 0.55 : (ddy == -1 ? -0.25 : 0.0));
+            return Math.abs(eff - targetDist);
+         }));
+         int topPool = Math.min(4, fallback.size());
+         return fallback.get(random.nextInt(topPool));
       }
       return null;
    }

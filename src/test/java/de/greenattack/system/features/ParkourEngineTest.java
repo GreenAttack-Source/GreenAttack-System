@@ -80,6 +80,46 @@ final class ParkourEngineTest {
    }
 
    @Test
+   void previewBlockNeverSpawnsInFrontOfPlayersNoseAndDifficultyScalesUp() {
+      Bounds airBox = Bounds.normalized(-20, 60, -20, 20, 85, 20);
+      Random rng = new Random(2026L);
+      BlockPos current = new BlockPos(0, 70, 0);
+      BlockPos next = ParkourEngine.pickNextJump(current, null, 0, airBox, pos -> true, rng);
+      assertNotNull(next);
+
+      double earlyDistSum = 0.0;
+      int earlyCount = 0;
+      double lateDistSum = 0.0;
+      int lateCount = 0;
+
+      for (int score = 0; score < 70; score++) {
+         BlockPos preview = ParkourEngine.pickNextJump(next, current, score + 1, airBox, pos -> true, rng);
+         assertNotNull(preview, "Vorschau-Block bei Sprung " + score + " darf nicht null sein");
+         assertTrue(ParkourEngine.isSafePreviewBlock(current, next, preview),
+            "Vorschau-Block darf nie vor der Nase oder im Sprungweg liegen: cur=" + current + " next=" + next + " prev=" + preview);
+         double distFromPlayer = Math.hypot(preview.x() - current.x(), preview.z() - current.z());
+         assertTrue(distFromPlayer >= 3.0, "Mindestabstand 3.0 vom Spielerblock verletzt: " + distFromPlayer);
+
+         double jumpDist = Math.hypot(preview.x() - next.x(), preview.z() - next.z())
+            + (preview.y() - next.y() == 1 ? 0.55 : 0.0);
+         if (score < 7) {
+            earlyDistSum += jumpDist;
+            earlyCount++;
+         } else if (score >= 45) {
+            lateDistSum += jumpDist;
+            lateCount++;
+         }
+         current = next;
+         next = preview;
+      }
+
+      double avgEarly = earlyDistSum / earlyCount;
+      double avgLate = lateDistSum / lateCount;
+      assertTrue(avgLate > avgEarly + 0.8,
+         "Späte Sprünge müssen deutlich schwerer sein als frühe: early=" + avgEarly + " late=" + avgLate);
+   }
+
+   @Test
    void rankingSortsBestAndWeeklyWithIsoWeekReset() {
       UUID a = UUID.randomUUID();
       UUID b = UUID.randomUUID();
