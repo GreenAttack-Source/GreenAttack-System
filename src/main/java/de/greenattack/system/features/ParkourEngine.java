@@ -363,6 +363,12 @@ public final class ParkourEngine {
             return entry == null ? "0" : formatInt(entry.totalJumps());
          case "title":
             return formatRankTitle(entry, rank1Based);
+         case "place":
+         case "platz":
+            return formatPlaceLabel(rank1Based);
+         case "display":
+         case "label":
+            return formatPlayerDisplay(entry);
          case "badge":
             return formatJumpBadge(val);
          case "full":
@@ -374,13 +380,35 @@ public final class ParkourEngine {
       }
    }
 
-   /** Sauberer NPC-Titel ohne "#" und ohne Symbole/Sterne: "1. SpielerName" bzw. "5. Freier Platz". */
+   /** Sauberer NPC-Titel ohne "#" und ohne Symbole/Sterne: "1. Platz - SpielerName" bzw. "5. Platz - Freier Platz". */
    public static String formatRankTitle(RankedEntry entry, int rank) {
-      String prefix = formatRankNumber(rank);
+      return formatPlaceLabel(rank) + " §8- " + formatPlayerDisplay(entry);
+   }
+
+   /** Nur der Spielername (oder "Freier Platz" wenn unbesetzt) – ideal für 3-Zeilen-NPCs unter %parkour_top_X_place%. */
+   public static String formatPlayerDisplay(RankedEntry entry) {
       if (entry == null) {
-         return prefix + " §7Freier Platz";
+         return "§7Freier Platz";
       }
-      return prefix + " §f§l" + entry.name();
+      return "§f§l" + entry.name();
+   }
+
+   /** Klare Platz-Zeile im RGB-Verlauf ("1. Platz" .. "5. Platz") ohne "#" und ohne Symbole. */
+   public static String formatPlaceLabel(int rank) {
+      String label = rank + ". Platz";
+      if (rank == 1) {
+         return ClanTopRanking.hexGradient(label, true, "#ffe259", "#ffa751");
+      }
+      if (rank == 2) {
+         return ClanTopRanking.hexGradient(label, true, "#e0f7ff", "#7ad7ff");
+      }
+      if (rank == 3) {
+         return ClanTopRanking.hexGradient(label, true, "#ffbe76", "#e67e22");
+      }
+      if (rank <= 5) {
+         return ClanTopRanking.hexGradient(label, true, "#a8ff78", "#46f2da");
+      }
+      return "§7" + label;
    }
 
    /** Farbiges Sprung-Badge ("✦ 84 Sprünge", Stern ausschließlich im Badge). */
@@ -400,23 +428,6 @@ public final class ParkourEngine {
          return ClanTopRanking.hexGradient(label, true, "#7dff5a", "#46f2da");
       }
       return ClanTopRanking.hexGradient(label, true, "#cbd5e1", "#94a3b8");
-   }
-
-   private static String formatRankNumber(int rank) {
-      String label = rank + ".";
-      if (rank == 1) {
-         return ClanTopRanking.hexGradient(label, true, "#ffe259", "#ffa751");
-      }
-      if (rank == 2) {
-         return ClanTopRanking.hexGradient(label, true, "#e0f7ff", "#7ad7ff");
-      }
-      if (rank == 3) {
-         return ClanTopRanking.hexGradient(label, true, "#ffbe76", "#e67e22");
-      }
-      if (rank <= 5) {
-         return ClanTopRanking.hexGradient(label, true, "#a8ff78", "#46f2da");
-      }
-      return "§7" + label;
    }
 
    private static Integer tryParseRank(String token) {

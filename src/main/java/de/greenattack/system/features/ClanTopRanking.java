@@ -262,6 +262,12 @@ final class ClanTopRanking {
             return entry == null ? "0" : formatInt(entry.upgradeLevel());
          case "title":
             return formatTopRankTitle(entry, rank1Based);
+         case "place":
+         case "platz":
+            return formatPlaceLabel(rank1Based);
+         case "display":
+         case "label":
+            return formatClanDisplay(entry);
          case "badge":
             return formatUpgradeBadge(entry == null ? 0 : entry.upgradeLevel());
          default:
@@ -271,7 +277,7 @@ final class ClanTopRanking {
 
    /**
     * Saubere RGB-Gradient-Anzeige für NPC-Podeste & Hologramme ohne unlesbare Symbole im Titel:
-    * z. B. "1. [WATER] - ✦ 5 Upgrades" bzw. "5. Freier Platz - ✦ 0 Upgrades"
+    * z. B. "1. Platz - [WATER] - ✦ 5 Upgrades" bzw. "5. Platz - Freier Platz - ✦ 0 Upgrades"
     */
    static String formatTopUpgradeShowcase(RankedClan entry, int rank1Based) {
       String titlePart = formatTopRankTitle(entry, rank1Based);
@@ -280,16 +286,37 @@ final class ClanTopRanking {
    }
 
    /**
-    * Reiner Rang-Titel ohne Symbole, ohne "#" und ohne Clan-Namen (nur Rang + Clan-Tag):
-    * z. B. "1. [WATER]" bzw. "5. Freier Platz"
+    * Reiner Rang-Titel ohne Symbole, ohne "#" und ohne Clan-Namen (nur Platz + Clan-Tag):
+    * z. B. "1. Platz - [WATER]" bzw. "5. Platz - Freier Platz"
     */
    static String formatTopRankTitle(RankedClan entry, int rank1Based) {
-      String rankPrefix = formatRankPrefix(rank1Based);
+      return formatPlaceLabel(rank1Based) + " §8- " + formatClanDisplay(entry);
+   }
+
+   /** Nur der farbige Clan-Tag (oder "Freier Platz" wenn unbesetzt) – ideal für 3-Zeilen-NPCs unter %..._place%. */
+   static String formatClanDisplay(RankedClan entry) {
       if (entry == null) {
-         return rankPrefix + " §7Freier Platz";
+         return "§7Freier Platz";
       }
-      String tagPart = (entry.formattedTag() != null && !entry.formattedTag().isBlank()) ? entry.formattedTag() : "§f[" + entry.tagPlain() + "]";
-      return rankPrefix + " " + tagPart;
+      return (entry.formattedTag() != null && !entry.formattedTag().isBlank()) ? entry.formattedTag() : "§f[" + entry.tagPlain() + "]";
+   }
+
+   /** Klare Platz-Zeile im RGB-Verlauf ("1. Platz" .. "5. Platz") ohne "#" und ohne Symbole. */
+   static String formatPlaceLabel(int rank) {
+      String label = rank + ". Platz";
+      if (rank == 1) {
+         return hexGradient(label, true, "#ffe259", "#ffa751");
+      }
+      if (rank == 2) {
+         return hexGradient(label, true, "#e0f7ff", "#7ad7ff");
+      }
+      if (rank == 3) {
+         return hexGradient(label, true, "#ffbe76", "#e67e22");
+      }
+      if (rank <= 5) {
+         return hexGradient(label, true, "#a8ff78", "#46f2da");
+      }
+      return "§7" + label;
    }
 
    static String formatUpgradeBadge(int level) {
@@ -305,23 +332,6 @@ final class ClanTopRanking {
          return hexGradient(label, true, "#c084fc", "#60a5fa", "#46f2da");
       }
       return hexGradient(label, true, "#cbd5e1", "#94a3b8");
-   }
-
-   private static String formatRankPrefix(int rank) {
-      String label = rank + ".";
-      if (rank == 1) {
-         return hexGradient(label, true, "#ffe259", "#ffa751");
-      }
-      if (rank == 2) {
-         return hexGradient(label, true, "#e0f7ff", "#7ad7ff");
-      }
-      if (rank == 3) {
-         return hexGradient(label, true, "#ffbe76", "#e67e22");
-      }
-      if (rank <= 5) {
-         return hexGradient(label, true, "#a8ff78", "#46f2da");
-      }
-      return "§7" + label;
    }
 
    static String hexGradient(String text, boolean bold, String... hexStops) {

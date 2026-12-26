@@ -97,17 +97,23 @@ final class ClanTopRankingTest {
       String richShowcase = ClanTopRanking.resolveTopField(ranked, 1, "upgrades");
       assertTrue(richShowcase.contains("§x"), "Soll RGB-Hex-Farbverlauf enthalten");
       String strippedShowcase = richShowcase.replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
-      assertEquals("1. [WATER] - ✦ 5 Upgrades", strippedShowcase);
+      assertEquals("1. Platz - [WATER] - ✦ 5 Upgrades", strippedShowcase);
       String strippedTitle = ClanTopRanking.resolveTopField(ranked, 1, "title").replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
-      assertEquals("1. [WATER]", strippedTitle);
+      assertEquals("1. Platz - [WATER]", strippedTitle);
+      String strippedPlace = ClanTopRanking.resolveTopField(ranked, 1, "place").replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
+      assertEquals("1. Platz", strippedPlace);
+      String strippedDisplay = ClanTopRanking.resolveTopField(ranked, 1, "display").replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
+      assertEquals("[WATER]", strippedDisplay);
       assertEquals("6", ClanTopRanking.resolveTopField(ranked, 1, "members"));
       assertEquals("15", ClanTopRanking.resolveTopField(ranked, 1, "chunks"));
       assertEquals("---", ClanTopRanking.resolveTopField(ranked, 5, "owner"));
       assertEquals("0", ClanTopRanking.resolveTopField(ranked, 5, "upgrades_raw"));
       String emptyTitle = ClanTopRanking.resolveTopField(ranked, 5, "title").replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
-      assertEquals("5. Freier Platz", emptyTitle);
+      assertEquals("5. Platz - Freier Platz", emptyTitle);
+      String emptyDisplay = ClanTopRanking.resolveTopField(ranked, 5, "display").replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
+      assertEquals("Freier Platz", emptyDisplay);
       String emptyShowcase = ClanTopRanking.resolveTopField(ranked, 5, "upgrades").replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
-      assertEquals("5. Freier Platz - ✦ 0 Upgrades", emptyShowcase);
+      assertEquals("5. Platz - Freier Platz - ✦ 0 Upgrades", emptyShowcase);
    }
 
    private static RankedClan clan(String key, String name, String tag, String owner, int members, int online,

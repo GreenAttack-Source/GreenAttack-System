@@ -110,8 +110,13 @@ final class ParkourEngineTest {
       assertEquals(1, qTitle.rank());
       assertEquals("title", qTitle.field());
 
+      String place1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "place"));
+      assertEquals("1. Platz", place1);
+      String display1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "display"));
+      assertEquals("AQUVEX_THUNDER", display1);
+
       String title1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "title"));
-      assertEquals("1. AQUVEX_THUNDER", title1);
+      assertEquals("1. Platz - AQUVEX_THUNDER", title1);
       assertFalse(title1.contains("#"));
       assertFalse(title1.contains("✦"));
 
@@ -119,9 +124,11 @@ final class ParkourEngineTest {
       assertEquals("✦ 84 Sprünge", badge1);
 
       String emptyTitle = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "title"));
-      assertEquals("5. Freier Platz", emptyTitle);
+      assertEquals("5. Platz - Freier Platz", emptyTitle);
       assertFalse(emptyTitle.contains("✦"));
       assertFalse(emptyTitle.contains("#"));
+      assertEquals("5. Platz", stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "place")));
+      assertEquals("Freier Platz", stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "display")));
 
       String emptyBadge = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "badge"));
       assertEquals("✦ 0 Sprünge", emptyBadge);
