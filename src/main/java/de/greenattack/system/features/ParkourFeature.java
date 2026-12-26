@@ -121,12 +121,14 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       BlockPos currentBlock;
       boolean currentTemporary;
       BlockPos nextBlock;
+      BlockPos previewBlock;
       int score;
       boolean announcedNewRecord;
       boolean internalTeleport;
 
       ActiveRun(UUID playerId, String worldName, long startedAtMs, boolean prevAllowFlight,
-                int initialBest, Location returnLocation, BlockPos currentBlock, boolean currentTemporary, BlockPos nextBlock) {
+                int initialBest, Location returnLocation, BlockPos currentBlock, boolean currentTemporary,
+                BlockPos nextBlock, BlockPos previewBlock) {
          this.playerId = playerId;
          this.worldName = worldName;
          this.startedAtMs = startedAtMs;
@@ -137,6 +139,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          this.currentBlock = currentBlock;
          this.currentTemporary = currentTemporary;
          this.nextBlock = nextBlock;
+         this.previewBlock = previewBlock;
       }
    }
 
@@ -642,13 +645,21 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       this.placeSpecificParkourBlock(world, startBlock, Material.GOLD_BLOCK);
       this.placeParkourBlock(world, firstJump, 1);
 
+      // Zweiten Sprungblock direkt als 2-Blöcke-Vorschau vorausplanen & spawnen
+      BlockPos secondJump = ParkourEngine.pickNextJump(
+         firstJump, 1, area.bounds(), pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current()
+      );
+      if (secondJump != null) {
+         this.placeParkourBlock(world, secondJump, 2);
+      }
+
       Location returnLoc = returnLocOverride != null ? returnLocOverride.clone()
          : (carriedReturn != null ? carriedReturn.clone() : player.getLocation().clone());
 
       int bestBefore = this.getBestScore(player.getUniqueId());
       ActiveRun run = new ActiveRun(
          player.getUniqueId(), world.getName(), System.currentTimeMillis(), prevFly, bestBefore,
-         returnLoc, startBlock, true, firstJump
+         returnLoc, startBlock, true, firstJump, secondJump
       );
       this.activeRuns.put(player.getUniqueId(), run);
 
@@ -673,7 +684,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       this.send(player, "&aEndlos-Parkour in der Luft gestartet! &7Spring auf den leuchtenden Block – &f/parkour leave &7zum Beenden.");
    }
 
-   private void advanceJump(Player player, ActiveRun run) {
+   private void advanceJump(Player player, ActiveRun run, boolean skippedToPreview) {
       World world = Bukkit.getWorld(run.worldName);
       if (world == null) {
          this.endRun(player, false, false, null);
@@ -685,9 +696,22 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          this.clearParkourBlock(world, run.currentBlock);
       }
 
-      run.currentBlock = run.nextBlock;
-      run.currentTemporary = true;
-      run.score++;
+      if (skippedToPreview && run.previewBlock != null) {
+         if (run.nextBlock != null) {
+            this.clearParkourBlock(world, run.nextBlock);
+         }
+         run.currentBlock = run.previewBlock;
+         run.nextBlock = null;
+         run.previewBlock = null;
+         run.currentTemporary = true;
+         run.score += 2;
+      } else {
+         run.currentBlock = run.nextBlock;
+         run.nextBlock = run.previewBlock;
+         run.previewBlock = null;
+         run.currentTemporary = true;
+         run.score++;
+      }
       run.lastJumpAtMs = System.currentTimeMillis();
 
       AreaContext area = this.resolveAreaContext(run.returnLocation);
@@ -697,14 +721,23 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             run.currentBlock.x() - 30, Math.max(world.getMinHeight() + 2, run.currentBlock.y() - 5), run.currentBlock.z() - 30,
             run.currentBlock.x() + 30, Math.min(world.getMaxHeight() - 4, run.currentBlock.y() + 25), run.currentBlock.z() + 30);
 
-      BlockPos next = ParkourEngine.pickNextJump(run.currentBlock, run.score, bounds, pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
-      if (next == null) {
-         this.endRun(player, true, true, "&eKein weiterer freier Block im Bereich – starker Lauf!");
-         return;
+      // 1. Nächsten Zielblock sicherstellen (falls nicht bereits aus Vorschau aufgerückt)
+      if (run.nextBlock == null) {
+         BlockPos next = ParkourEngine.pickNextJump(run.currentBlock, run.score, bounds, pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
+         if (next == null) {
+            this.endRun(player, true, true, "&eKein weiterer freier Block im Bereich – starker Lauf!");
+            return;
+         }
+         run.nextBlock = next;
+         this.placeParkourBlock(world, next, run.score + 1);
       }
 
-      run.nextBlock = next;
-      this.placeParkourBlock(world, next, run.score + 1);
+      // 2. Übernächsten Vorschau-Block (2 Blöcke voraus) direkt spawnen
+      BlockPos nextPreview = ParkourEngine.pickNextJump(run.nextBlock, run.score + 1, bounds, pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
+      if (nextPreview != null) {
+         run.previewBlock = nextPreview;
+         this.placeParkourBlock(world, nextPreview, run.score + 2);
+      }
 
       boolean isNewBest = run.score > run.initialBest;
       if (this.config.getBoolean("gameplay.sounds", true)) {
@@ -715,7 +748,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          }
       }
       if (this.config.getBoolean("gameplay.particles", true)) {
-         Location nextCenter = new Location(world, next.x() + 0.5, next.y() + 1.15, next.z() + 0.5);
+         Location nextCenter = new Location(world, run.nextBlock.x() + 0.5, run.nextBlock.y() + 1.15, run.nextBlock.z() + 0.5);
          world.spawnParticle(Particle.HAPPY_VILLAGER, nextCenter, 6, 0.25, 0.15, 0.25, 0.0);
          if (run.score % 10 == 0) {
             world.spawnParticle(Particle.END_ROD, player.getLocation().clone().add(0, 1.0, 0), 14, 0.4, 0.4, 0.4, 0.05);
@@ -744,12 +777,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
       World world = Bukkit.getWorld(run.worldName);
       if (world != null) {
-         if (run.currentTemporary && run.currentBlock != null) {
-            this.clearParkourBlock(world, run.currentBlock);
-         }
-         if (run.nextBlock != null) {
-            this.clearParkourBlock(world, run.nextBlock);
-         }
+         this.clearRunBlocks(world, run);
       }
 
       if (player.isOnline()) {
@@ -809,8 +837,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             if (run != null) {
                World w = Bukkit.getWorld(run.worldName);
                if (w != null) {
-                  if (run.currentTemporary && run.currentBlock != null) this.clearParkourBlock(w, run.currentBlock);
-                  if (run.nextBlock != null) this.clearParkourBlock(w, run.nextBlock);
+                  this.clearRunBlocks(w, run);
                }
             }
          }
@@ -830,8 +857,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             this.activeRuns.remove(e.getKey());
             World w = Bukkit.getWorld(run.worldName);
             if (w != null) {
-               if (run.currentTemporary && run.currentBlock != null) this.clearParkourBlock(w, run.currentBlock);
-               if (run.nextBlock != null) this.clearParkourBlock(w, run.nextBlock);
+               this.clearRunBlocks(w, run);
             }
             continue;
          }
@@ -894,6 +920,21 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       this.activeBlockKeys.add(pos.key(world.getName()));
    }
 
+   private void clearRunBlocks(World world, ActiveRun run) {
+      if (world == null || run == null) {
+         return;
+      }
+      if (run.currentTemporary && run.currentBlock != null) {
+         this.clearParkourBlock(world, run.currentBlock);
+      }
+      if (run.nextBlock != null) {
+         this.clearParkourBlock(world, run.nextBlock);
+      }
+      if (run.previewBlock != null) {
+         this.clearParkourBlock(world, run.previewBlock);
+      }
+   }
+
    private void clearParkourBlock(World world, BlockPos pos) {
       String key = pos.key(world.getName());
       if (this.activeBlockKeys.remove(key)) {
@@ -929,7 +970,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       ActiveRun run = this.activeRuns.get(player.getUniqueId());
       if (run != null) {
          if (this.isStandingOn(to, run.nextBlock)) {
-            this.advanceJump(player, run);
+            this.advanceJump(player, run, false);
+         } else if (run.previewBlock != null && this.isStandingOn(to, run.previewBlock)) {
+            this.advanceJump(player, run, true);
          } else {
             double fallThreshold = this.config == null ? 3.5 : Math.max(1.5, this.config.getDouble("gameplay.fall-threshold", 3.5));
             if (to.getY() < run.currentBlock.y() - fallThreshold) {

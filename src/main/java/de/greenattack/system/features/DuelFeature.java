@@ -953,7 +953,9 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
 
       Location center = new Location(duelWorld, targetDuel.centerX + 0.5, ARENA_FLOOR_Y + 4.0, targetDuel.centerZ + 0.5, 0.0F, 25.0F);
       spectator.closeInventory();
-      spectator.setSpectatorTarget(null);
+      if (spectator.getGameMode() == GameMode.SPECTATOR) {
+         spectator.setSpectatorTarget(null);
+      }
       spectator.setGameMode(GameMode.SPECTATOR);
       spectator.teleport(center);
 
