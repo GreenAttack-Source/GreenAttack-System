@@ -75,6 +75,7 @@ import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -175,9 +176,10 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
    private volatile DbCfg dbCfg;
    private volatile boolean dbActive;
-   private final List<TextDisplay> startHolograms = new ArrayList<>();
+   private final Map<String, TextDisplay> startHologramsByKey = new ConcurrentHashMap<>();
    private BukkitTask tickTask;
    private BukkitTask dbSyncTask;
+   private BukkitTask hologramWatchdogTask;
    private Object placeholderExpansion;
 
    public ParkourFeature(GreenAttackSystemPlugin plugin) {
@@ -220,7 +222,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
 
       this.tickTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickActiveRuns, 2L, 2L);
-      Bukkit.getScheduler().runTaskLater(this.plugin, this::spawnStartHolograms, 20L);
+      this.hologramWatchdogTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::ensureStartHolograms, 20L, 60L);
       this.registerPlaceholderExpansion();
    }
 
@@ -248,6 +250,10 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       if (this.dbSyncTask != null) {
          this.dbSyncTask.cancel();
          this.dbSyncTask = null;
+      }
+      if (this.hologramWatchdogTask != null) {
+         this.hologramWatchdogTask.cancel();
+         this.hologramWatchdogTask = null;
       }
    }
 
@@ -462,30 +468,97 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
    private void spawnStartHolograms() {
       this.removeStartHolograms();
+      this.ensureStartHolograms();
+   }
+
+   private void ensureStartHolograms() {
       if (!this.isEnabled() || this.config == null || !this.config.getBoolean("start-hologram.enabled", true)) {
+         this.removeStartHolograms();
          return;
       }
       double offset = this.config.getDouble("start-hologram.height-offset", 1.75);
       String title = ClanTopRanking.hexGradient("✦ ENDLOS-PARKOUR ✦", true, "#7dff5a", "#46f2da", "#56ccf2");
 
+      Map<String, Location> expectedLocs = new HashMap<>();
+      Map<String, String> expectedTexts = new HashMap<>();
+
       for (String key : new ArrayList<>(this.startPlateKeys)) {
          Location plateLoc = this.parsePlateKeyLocation(key);
          if (plateLoc != null && plateLoc.getWorld() != null) {
-            this.spawnHologramAt(plateLoc, offset, title + "\n§eBetrete die Druckplatte zum Starten!\n§8Befehl: §a/parkour §8| Top: §e/parkour top");
+            expectedLocs.put(key, plateLoc);
+            expectedTexts.put(key, title + "\n§eBetrete die Druckplatte zum Starten!\n§8Befehl: §a/parkour §8| Top: §e/parkour top");
          }
       }
 
       Location start = this.getStartLocation();
       if (start != null && start.getWorld() != null) {
          String startKey = new BlockPos(start.getBlockX(), start.getBlockY(), start.getBlockZ()).key(start.getWorld().getName());
-         if (!this.startPlateKeys.contains(startKey)) {
-            this.spawnHologramAt(start, offset, title + "\n§7Betrete den Start oder nutze §a/parkour\n§8Top-Liste: §e/parkour top");
+         if (!expectedLocs.containsKey(startKey)) {
+            expectedLocs.put(startKey, start);
+            expectedTexts.put(startKey, title + "\n§7Betrete den Start oder nutze §a/parkour\n§8Top-Liste: §e/parkour top");
+         }
+      }
+
+      // Nicht mehr konfigurierte Hologramme sauber entfernen
+      for (String existingKey : new ArrayList<>(this.startHologramsByKey.keySet())) {
+         if (!expectedLocs.containsKey(existingKey)) {
+            TextDisplay old = this.startHologramsByKey.remove(existingKey);
+            if (old != null && old.isValid()) {
+               old.remove();
+            }
+         }
+      }
+
+      // Fehlende oder durch Chunk-Unload entfernte Hologramme automatisch neu spawnen (ohne entladene Chunks zu laden)
+      for (Map.Entry<String, Location> entry : expectedLocs.entrySet()) {
+         String key = entry.getKey();
+         Location base = entry.getValue();
+         World world = base.getWorld();
+         if (world == null || !world.isChunkLoaded(base.getBlockX() >> 4, base.getBlockZ() >> 4)) {
+            continue;
+         }
+         TextDisplay current = this.startHologramsByKey.get(key);
+         if (current != null && current.isValid() && !current.isDead()) {
+            continue;
+         }
+         TextDisplay spawned = this.spawnHologramAt(base, offset, expectedTexts.get(key));
+         if (spawned != null) {
+            this.startHologramsByKey.put(key, spawned);
          }
       }
    }
 
-   private void spawnHologramAt(Location base, double offset, String legacyLines) {
-      for (Entity e : base.getWorld().getNearbyEntities(base, 3.5, 4.5, 3.5)) {
+   @EventHandler
+   public void onChunkLoad(ChunkLoadEvent event) {
+      if (!this.isEnabled() || this.config == null || !this.config.getBoolean("start-hologram.enabled", true)) {
+         return;
+      }
+      String worldName = event.getWorld().getName();
+      int cx = event.getChunk().getX();
+      int cz = event.getChunk().getZ();
+      boolean matches = false;
+      for (String key : this.startPlateKeys) {
+         Location loc = this.parsePlateKeyLocation(key);
+         if (loc != null && loc.getWorld() != null && loc.getWorld().getName().equals(worldName)
+            && (loc.getBlockX() >> 4) == cx && (loc.getBlockZ() >> 4) == cz) {
+            matches = true;
+            break;
+         }
+      }
+      if (!matches) {
+         Location start = this.getStartLocation();
+         if (start != null && start.getWorld() != null && start.getWorld().getName().equals(worldName)
+            && (start.getBlockX() >> 4) == cx && (start.getBlockZ() >> 4) == cz) {
+            matches = true;
+         }
+      }
+      if (matches) {
+         Bukkit.getScheduler().runTaskLater(this.plugin, this::ensureStartHolograms, 2L);
+      }
+   }
+
+   private TextDisplay spawnHologramAt(Location base, double offset, String legacyLines) {
+      for (Entity e : base.getWorld().getNearbyEntities(base, 2.5, 4.5, 2.5)) {
          if (e.getScoreboardTags().contains(START_HOLO_TAG)) {
             e.remove();
          }
@@ -498,20 +571,22 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          display.setBillboard(Display.Billboard.CENTER);
          display.setShadowed(true);
          display.setSeeThrough(false);
+         display.setLineWidth(300);
          display.setBackgroundColor(Color.fromARGB(130, 12, 16, 26));
          display.text(LEGACY.deserialize(legacyLines));
-         this.startHolograms.add(display);
+         return display;
       } catch (Throwable ignored) {
+         return null;
       }
    }
 
    private void removeStartHolograms() {
-      for (TextDisplay display : this.startHolograms) {
+      for (TextDisplay display : this.startHologramsByKey.values()) {
          if (display != null && display.isValid()) {
             display.remove();
          }
       }
-      this.startHolograms.clear();
+      this.startHologramsByKey.clear();
    }
 
    // ------------------------------------------------------------------ Endlos-Parkour Lauf-Engine
