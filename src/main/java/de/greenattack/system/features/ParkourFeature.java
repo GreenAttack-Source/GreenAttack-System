@@ -613,8 +613,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
 
-      // Falls schon ein Run läuft, sauber beenden und neu starten
-      if (this.activeRuns.containsKey(player.getUniqueId())) {
+      // Falls schon ein Run läuft, ursprüngliche Rückkehr-Position sichern und sauber neu starten
+      Location carriedReturn = null;
+      ActiveRun existingRun = this.activeRuns.get(player.getUniqueId());
+      if (existingRun != null) {
+         carriedReturn = existingRun.returnLocation;
          this.endRun(player, false, false, null);
       }
 
@@ -640,7 +643,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       this.placeParkourBlock(world, firstJump, 1);
 
       Location returnLoc = returnLocOverride != null ? returnLocOverride.clone()
-         : (configuredStart != null ? configuredStart.clone() : player.getLocation().clone());
+         : (carriedReturn != null ? carriedReturn.clone() : player.getLocation().clone());
 
       int bestBefore = this.getBestScore(player.getUniqueId());
       ActiveRun run = new ActiveRun(
@@ -1603,10 +1606,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
    private ItemStack buildHead(RankedEntry re, SortMode mode, boolean glint) {
       int activeVal = mode == SortMode.WEEK ? re.weekBest() : re.bestScore();
-      boolean online = Bukkit.getPlayer(re.uuid()) != null;
       List<String> lore = new ArrayList<>(List.of(
          "§8§m────────────────────────",
-         "§7Status: " + (online ? "§aOnline" : "§7Offline"),
          "§7Rekord (Gesamt): §a§l" + ParkourEngine.formatInt(re.bestScore()) + " Sprünge",
          "§7Diese Woche: §b" + ParkourEngine.formatInt(re.weekBest()) + " Sprünge",
          "§7Sprünge gesamt: §f" + ParkourEngine.formatInt(re.totalJumps())
