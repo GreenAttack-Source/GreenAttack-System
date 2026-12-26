@@ -116,6 +116,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       final String worldName;
       final boolean prevAllowFlight;
       final int initialBest;
+      final int fixedDifficultyLevel; // 0 = Dynamisch (1->10), 1..10 = Feste Wunsch-Stufe
       final Location returnLocation;
       long timerStartedAtMs;
       long lastJumpAtMs;
@@ -128,12 +129,13 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       boolean internalTeleport;
 
       ActiveRun(UUID playerId, String worldName, boolean prevAllowFlight,
-                int initialBest, Location returnLocation, BlockPos currentBlock, boolean currentTemporary,
-                BlockPos nextBlock, BlockPos previewBlock) {
+                int initialBest, int fixedDifficultyLevel, Location returnLocation, BlockPos currentBlock,
+                boolean currentTemporary, BlockPos nextBlock, BlockPos previewBlock) {
          this.playerId = playerId;
          this.worldName = worldName;
          this.prevAllowFlight = prevAllowFlight;
          this.initialBest = initialBest;
+         this.fixedDifficultyLevel = fixedDifficultyLevel;
          this.returnLocation = returnLocation;
          this.timerStartedAtMs = 0L;
          this.lastJumpAtMs = 0L;
@@ -600,9 +602,15 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    }
 
    private void startRun(Player player, Location returnLocOverride) {
+      this.startRun(player, returnLocOverride, 0);
+   }
+
+   private void startRun(Player player, Location returnLocOverride, int rawFixedDifficultyLevel) {
       if (player == null || !player.isOnline()) {
          return;
       }
+      int fixedLevel = (rawFixedDifficultyLevel >= 1 && rawFixedDifficultyLevel <= ParkourEngine.MAX_DIFFICULTY_LEVEL)
+         ? rawFixedDifficultyLevel : 0;
 
       boolean hasCustomArea = this.config != null && this.config.getBoolean("area.enabled", false);
       Location configuredStart = this.getStartLocation();
@@ -629,11 +637,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       UUID selfId = player.getUniqueId();
       // Bevorzugt weit weg (min. 6 Blöcke) von aktiven Blöcken anderer Spieler starten, damit sich Bahnen nie vermischen!
       AirStart airStart = ParkourEngine.pickAirStart(
-         area.bounds(), pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 6.0), ThreadLocalRandom.current()
+         area.bounds(), fixedLevel, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 6.0), ThreadLocalRandom.current()
       );
       if (airStart == null) {
          airStart = ParkourEngine.pickAirStart(
-            area.bounds(), pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 4.8), ThreadLocalRandom.current()
+            area.bounds(), fixedLevel, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 4.8), ThreadLocalRandom.current()
          );
       }
       if (airStart == null) {
@@ -653,19 +661,19 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       BlockPos startBlock = airStart.startBlock();
       BlockPos firstJump = airStart.firstJump();
       this.placeSpecificParkourBlock(world, startBlock, Material.GOLD_BLOCK, selfId);
-      this.placeParkourBlock(world, firstJump, 1, selfId);
+      this.placeParkourBlock(world, firstJump, 1, fixedLevel, selfId);
 
       // Zweiten Sprungblock direkt als 2-Blöcke-Vorschau vorausplanen (nie vor der Nase & mit Abstand zu anderen Spielern!)
       BlockPos secondJump = ParkourEngine.pickNextJump(
-         firstJump, startBlock, 1, area.bounds(), pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 6.0), ThreadLocalRandom.current()
+         firstJump, startBlock, 1, fixedLevel, area.bounds(), pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 6.0), ThreadLocalRandom.current()
       );
       if (secondJump == null) {
          secondJump = ParkourEngine.pickNextJump(
-            firstJump, startBlock, 1, area.bounds(), pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 4.8), ThreadLocalRandom.current()
+            firstJump, startBlock, 1, fixedLevel, area.bounds(), pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 4.8), ThreadLocalRandom.current()
          );
       }
       if (secondJump != null) {
-         this.placeParkourBlock(world, secondJump, 2, selfId);
+         this.placeParkourBlock(world, secondJump, 2, fixedLevel, selfId);
       }
 
       Location returnLoc = returnLocOverride != null ? returnLocOverride.clone()
@@ -673,7 +681,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
       int bestBefore = this.getBestScore(player.getUniqueId());
       ActiveRun run = new ActiveRun(
-         player.getUniqueId(), world.getName(), prevFly, bestBefore,
+         player.getUniqueId(), world.getName(), prevFly, bestBefore, fixedLevel,
          returnLoc, startBlock, true, firstJump, secondJump
       );
       this.activeRuns.put(player.getUniqueId(), run);
@@ -695,8 +703,12 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       if (this.config.getBoolean("gameplay.particles", true)) {
          player.spawnParticle(Particle.HAPPY_VILLAGER, new Location(world, firstJump.x() + 0.5, firstJump.y() + 1.15, firstJump.z() + 0.5), 8, 0.25, 0.15, 0.25, 0.0);
       }
+      ParkourEngine.DifficultyTier startTier = ParkourEngine.resolveTier(0, fixedLevel);
+      String modeLabel = fixedLevel > 0
+         ? startTier.colorCode() + "Stufe " + fixedLevel + "/10 (" + startTier.name() + ")"
+         : "&aDynamisch (Stufe 1 → 10)";
       this.sendActionBar(player, "§a§l✦ PARKOUR GESTARTET! §8| §7Rekord: §e" + ParkourEngine.formatInt(bestBefore));
-      this.send(player, "&aEndlos-Parkour in der Luft gestartet! &7Spring auf den leuchtenden Block – &f/parkour leave &7zum Beenden.");
+      this.send(player, "&aEndlos-Parkour gestartet! &8[" + modeLabel + "&8] &7Timer startet bei Sprung 1 – &f/parkour leave &7zum Beenden.");
    }
 
    private void advanceJump(Player player, ActiveRun run, boolean skippedToPreview) {
@@ -711,6 +723,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          this.clearParkourBlock(world, run.currentBlock);
       }
 
+      int prevTierLevel = ParkourEngine.resolveTier(run.score, run.fixedDifficultyLevel).level();
       if (skippedToPreview && run.previewBlock != null) {
          if (run.nextBlock != null) {
             this.clearParkourBlock(world, run.nextBlock);
@@ -743,42 +756,48 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       // 1. Nächsten Zielblock sicherstellen (falls nicht bereits aus Vorschau aufgerückt)
       UUID selfId = player.getUniqueId();
       if (run.nextBlock == null) {
-         BlockPos next = ParkourEngine.pickNextJump(run.currentBlock, run.score, bounds, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 6.0), ThreadLocalRandom.current());
+         BlockPos next = ParkourEngine.pickNextJump(run.currentBlock, null, run.score, run.fixedDifficultyLevel, bounds, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 6.0), ThreadLocalRandom.current());
          if (next == null) {
-            next = ParkourEngine.pickNextJump(run.currentBlock, run.score, bounds, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 4.8), ThreadLocalRandom.current());
+            next = ParkourEngine.pickNextJump(run.currentBlock, null, run.score, run.fixedDifficultyLevel, bounds, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 4.8), ThreadLocalRandom.current());
          }
          if (next == null) {
             this.endRun(player, true, true, "&eKein weiterer freier Block im Bereich – starker Lauf!");
             return;
          }
          run.nextBlock = next;
-         this.placeParkourBlock(world, next, run.score + 1, selfId);
+         this.placeParkourBlock(world, next, run.score + 1, run.fixedDifficultyLevel, selfId);
       }
 
       // 2. Übernächsten Vorschau-Block (2 Blöcke voraus) sicher mit Abstand zu currentBlock & anderen Spielern spawnen
-      BlockPos nextPreview = ParkourEngine.pickNextJump(run.nextBlock, run.currentBlock, run.score + 1, bounds, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 6.0), ThreadLocalRandom.current());
+      BlockPos nextPreview = ParkourEngine.pickNextJump(run.nextBlock, run.currentBlock, run.score + 1, run.fixedDifficultyLevel, bounds, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 6.0), ThreadLocalRandom.current());
       if (nextPreview == null) {
-         nextPreview = ParkourEngine.pickNextJump(run.nextBlock, run.currentBlock, run.score + 1, bounds, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 4.8), ThreadLocalRandom.current());
+         nextPreview = ParkourEngine.pickNextJump(run.nextBlock, run.currentBlock, run.score + 1, run.fixedDifficultyLevel, bounds, pos -> this.isFreeWithHeadroomFor(world, pos, selfId, 4.8), ThreadLocalRandom.current());
       }
       if (nextPreview != null) {
          run.previewBlock = nextPreview;
-         this.placeParkourBlock(world, nextPreview, run.score + 2, selfId);
+         this.placeParkourBlock(world, nextPreview, run.score + 2, run.fixedDifficultyLevel, selfId);
       }
 
+      ParkourEngine.DifficultyTier newTier = ParkourEngine.resolveTier(run.score, run.fixedDifficultyLevel);
+      boolean tierUp = run.fixedDifficultyLevel == 0 && newTier.level() > prevTierLevel;
       boolean isNewBest = run.score > run.initialBest;
       if (this.config.getBoolean("gameplay.sounds", true)) {
          float pitch = Math.min(2.0f, 0.7f + (run.score % 12) * 0.1f);
          player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.75f, pitch);
-         if (run.score % 10 == 0) {
-            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.65f, 1.35f);
+         if (tierUp) {
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.75f, 1.0f + newTier.level() * 0.08f);
          }
       }
       if (this.config.getBoolean("gameplay.particles", true)) {
          Location nextCenter = new Location(world, run.nextBlock.x() + 0.5, run.nextBlock.y() + 1.15, run.nextBlock.z() + 0.5);
          player.spawnParticle(Particle.HAPPY_VILLAGER, nextCenter, 6, 0.25, 0.15, 0.25, 0.0);
-         if (run.score % 10 == 0) {
-            player.spawnParticle(Particle.END_ROD, player.getLocation().clone().add(0, 1.0, 0), 14, 0.4, 0.4, 0.4, 0.05);
+         if (tierUp) {
+            player.spawnParticle(Particle.END_ROD, player.getLocation().clone().add(0, 1.0, 0), 16, 0.45, 0.45, 0.45, 0.05);
          }
+      }
+      if (tierUp) {
+         this.send(player, "&a&l⬆ STUFE " + newTier.level() + "/" + ParkourEngine.MAX_DIFFICULTY_LEVEL
+            + " ERREICHT! &8» " + newTier.colorCode() + newTier.name());
       }
 
       if (isNewBest && !run.announcedNewRecord && run.initialBest > 0) {
@@ -911,9 +930,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    private void updateRunActionBar(Player player, ActiveRun run) {
       long elapsed = run.timerStartedAtMs > 0L ? (System.currentTimeMillis() - run.timerStartedAtMs) : 0L;
       int displayedBest = Math.max(run.initialBest, run.score);
+      ParkourEngine.DifficultyTier tier = ParkourEngine.resolveTier(run.score, run.fixedDifficultyLevel);
+      String tierLabel = tier.colorCode() + "Stufe " + tier.level() + "/" + ParkourEngine.MAX_DIFFICULTY_LEVEL;
       String msg = (run.score > run.initialBest && run.score > 0)
-         ? "§6§l★ NEUER REKORD! §e" + run.score + " Sprünge §8| §b" + ParkourEngine.formatDurationMs(elapsed)
-         : "§a✦ Sprünge: §f§l" + run.score + " §8| §eRekord: §f" + displayedBest + " §8| §b" + ParkourEngine.formatDurationMs(elapsed);
+         ? "§6§l★ REKORD! §e" + run.score + " §8| " + tierLabel + " §8| §b" + ParkourEngine.formatDurationMs(elapsed)
+         : "§a✦ Sprünge: §f§l" + run.score + " §8| " + tierLabel + " §8| §eRekord: §f" + displayedBest + " §8| §b" + ParkourEngine.formatDurationMs(elapsed);
       this.sendActionBar(player, msg);
    }
 
@@ -972,8 +993,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       return (dx * dx + dz * dz) < minDistSq;
    }
 
-   private void placeParkourBlock(World world, BlockPos pos, int jumpNum, UUID ownerId) {
-      String matName = ParkourEngine.pickBlockMaterialName(jumpNum, ThreadLocalRandom.current());
+   private void placeParkourBlock(World world, BlockPos pos, int jumpNum, int fixedDifficultyLevel, UUID ownerId) {
+      String matName = ParkourEngine.pickBlockMaterialName(jumpNum, fixedDifficultyLevel, ThreadLocalRandom.current());
       Material mat = Material.matchMaterial(matName);
       if (mat == null || !mat.isBlock()) {
          mat = Material.LIME_CONCRETE;
@@ -1705,9 +1726,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
       this.putSortBtn(holder, 48, Material.FEATHER, SortMode.BEST, mode, player);
       this.putSortBtn(holder, 49, Material.CLOCK, SortMode.WEEK, mode, player);
-      putGui(holder, 50, guiItem(Material.LIME_DYE, "§a§lParkour starten", List.of("§7Teleportiert dich in die Luft", "§7und beginnt direkt einen Lauf!"), true), () -> {
-         player.closeInventory();
-         this.startRun(player, null);
+      putGui(holder, 50, guiItem(Material.LIME_DYE, "§a§lParkour starten", List.of("§7Öffnet die Schwierigkeits-Auswahl", "§7(Dynamisch oder Stufe 1–10)!"), true), () -> {
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+         this.openDifficultyGui(player, null);
       });
       putGui(holder, 52, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
 
@@ -1718,6 +1739,84 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             this.openTopGui(player, mode, next);
          });
       }
+
+      player.openInventory(inv);
+   }
+
+   // ------------------------------------------------------------------ 4-Reihen Schwierigkeits-Auswahl-GUI (/pk start)
+
+   private static final int[] DIFFICULTY_SLOTS = {
+      11, 12, 13, 14, 15,
+      20, 21, 22, 23, 24
+   };
+
+   private void openDifficultyGui(Player player, Location returnLocOverride) {
+      TopHolder holder = new TopHolder();
+      Inventory inv = Bukkit.createInventory(holder, 36, "§8✦ §a§lParkour-Schwierigkeit wählen");
+      holder.inventory = inv;
+
+      ItemStack darkPane = guiItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of(), false);
+      ItemStack greenPane = guiItem(Material.LIME_STAINED_GLASS_PANE, " ", List.of(), false);
+      for (int i = 0; i < 36; i++) inv.setItem(i, darkPane);
+      inv.setItem(3, greenPane);
+      inv.setItem(5, greenPane);
+
+      ScoreEntry own = this.scores.get(player.getUniqueId());
+      int best = own == null ? 0 : own.bestScore();
+      String bestTime = (own == null || own.bestTimeMs() <= 0L) ? "00:00.0" : ParkourEngine.formatDurationMs(own.bestTimeMs());
+      inv.setItem(4, guiItem(Material.NETHER_STAR, "§a§l✦ ENDLOS-PARKOUR STARTEN ✦", List.of(
+         "§8§m────────────────────────",
+         "§7Wähle deine Wunsch-Stufe (§f1§7–§f10§7)",
+         "§7oder starte im §aDynamisch-Modus§7!",
+         "",
+         "§7Dein Rekord: §a" + ParkourEngine.formatInt(best) + " Sprünge §8| §e" + bestTime,
+         "§8§m────────────────────────"
+      ), true));
+
+      List<ParkourEngine.DifficultyTier> tiers = ParkourEngine.allTiers();
+      for (int i = 0; i < tiers.size() && i < DIFFICULTY_SLOTS.length; i++) {
+         ParkourEngine.DifficultyTier tier = tiers.get(i);
+         int level = tier.level();
+         Material iconMat = Material.matchMaterial(tier.palette()[0]);
+         if (iconMat == null || !iconMat.isItem()) iconMat = Material.LIME_CONCRETE;
+         String distText = String.format(Locale.GERMANY, "%.1f – %.1f Blöcke", tier.minDist(), tier.maxDist());
+         String verticalInfo = tier.allowDown()
+            ? (tier.preferHardAngles() ? "§eHoch, runter & knackige Diagonalen" : "§bFlach, hoch & runter")
+            : "§aFlach & +1 hoch (einsteigerfreundlich)";
+         ItemStack btn = guiItem(iconMat, tier.colorCode() + "§lStufe " + level + " §8» " + tier.colorCode() + tier.name(), List.of(
+            "§8§m────────────────────────",
+            "§7Sprungweite: §f" + distText,
+            "§7Sprung-Art: " + verticalInfo,
+            "§7Modus: §eFeste Stufe " + level + "/10",
+            "§8§m────────────────────────",
+            "§a▸ Klick zum Starten auf Stufe " + level + "!"
+         ), level == ParkourEngine.MAX_DIFFICULTY_LEVEL);
+         putGui(holder, DIFFICULTY_SLOTS[i], btn, () -> {
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f + level * 0.08f);
+            player.closeInventory();
+            this.startRun(player, returnLocOverride, level);
+         });
+      }
+
+      putGui(holder, 30, guiItem(Material.EXPERIENCE_BOTTLE, "§a§l★ Dynamisch §8(§eStufe 1 → 10§8)", List.of(
+         "§8§m────────────────────────",
+         "§7Startet entspannt auf §aStufe 1",
+         "§7und steigert sich automatisch",
+         "§7bis §4§lStufe 10 (Legende)§7!",
+         "§8§m────────────────────────",
+         "§a▸ Klick zum Starten!"
+      ), true), () -> {
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.75f, 1.3f);
+         player.closeInventory();
+         this.startRun(player, returnLocOverride, 0);
+      });
+
+      putGui(holder, 31, guiItem(Material.GOLD_BLOCK, "§6§lTop-Rangliste", List.of("§7Öffnet das §e/parkour top §7Podium-GUI"), false), () -> {
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+         this.openTopGui(player, SortMode.BEST, 1);
+      });
+
+      putGui(holder, 32, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
 
       player.openInventory(inv);
    }
@@ -1851,7 +1950,26 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
                this.send(sender, "&cNur Spieler können Parkour starten.");
                return true;
             }
-            this.startRun(p, null);
+            if (args.length >= 2) {
+               String arg = args[1].trim().toLowerCase(Locale.ROOT);
+               if (arg.equals("auto") || arg.equals("dynamisch") || arg.equals("dynamic")) {
+                  this.startRun(p, null, 0);
+                  return true;
+               }
+               try {
+                  int lvl = Integer.parseInt(arg);
+                  if (lvl < 1 || lvl > ParkourEngine.MAX_DIFFICULTY_LEVEL) {
+                     this.send(p, "&cBitte wähle eine Stufe zwischen &f1 &cund &f" + ParkourEngine.MAX_DIFFICULTY_LEVEL + " &coder &fauto&c.");
+                     return true;
+                  }
+                  this.startRun(p, null, lvl);
+                  return true;
+               } catch (NumberFormatException ex) {
+                  this.send(p, "&cUngültige Stufe: &f" + args[1] + " &8(1-" + ParkourEngine.MAX_DIFFICULTY_LEVEL + " oder auto)");
+                  return true;
+               }
+            }
+            this.openDifficultyGui(p, null);
             return true;
          }
          case "leave":
@@ -2280,6 +2398,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          }
          if (args.length == 1) {
             out.addAll(Arrays.asList("start", "leave", "top", "stats"));
+         } else if (args.length == 2 && (args[0].equalsIgnoreCase("start") || args[0].equalsIgnoreCase("join") || args[0].equalsIgnoreCase("play"))) {
+            out.add("auto");
+            for (int lvl = 1; lvl <= ParkourEngine.MAX_DIFFICULTY_LEVEL; lvl++) {
+               out.add(Integer.toString(lvl));
+            }
          } else if (args.length == 2 && args[0].equalsIgnoreCase("top")) {
             out.addAll(Arrays.asList("gesamt", "woche"));
          } else if (args.length == 2 && args[0].equalsIgnoreCase("stats")) {

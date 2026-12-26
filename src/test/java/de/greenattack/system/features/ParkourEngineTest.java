@@ -120,6 +120,26 @@ final class ParkourEngineTest {
    }
 
    @Test
+   void allTenDifficultyTiersScaleMonotonically() {
+      int[] checkpoints = {0, 5, 10, 16, 23, 31, 41, 53, 68, 85};
+      double prevMin = 0.0;
+      double prevTarget = 0.0;
+      for (int i = 0; i < checkpoints.length; i++) {
+         ParkourEngine.DifficultyTier tier = ParkourEngine.tierForScore(checkpoints[i]);
+         assertEquals(i + 1, tier.level(), "Erwartete Stufe " + (i + 1) + " bei Sprung " + checkpoints[i]);
+         assertTrue(tier.minDist() > prevMin, "minDist muss bei jeder Stufe steigen");
+         assertTrue(tier.targetDist() > prevTarget, "targetDist muss bei jeder Stufe steigen");
+         assertTrue(tier.palette() != null && tier.palette().length >= 3, "Jede Stufe braucht Block-Palette");
+         prevMin = tier.minDist();
+         prevTarget = tier.targetDist();
+      }
+      assertEquals(10, ParkourEngine.tierForScore(500).level());
+      assertEquals(10, ParkourEngine.allTiers().size());
+      assertEquals(7, ParkourEngine.resolveTier(0, 7).level(), "Feste Stufe 7 muss direkt Stufe 7 liefern");
+      assertEquals(1, ParkourEngine.resolveTier(0, 0).level(), "Dynamisch (0) bei Score 0 muss Stufe 1 liefern");
+   }
+
+   @Test
    void rankingSortsBestAndWeeklyWithIsoWeekReset() {
       UUID a = UUID.randomUUID();
       UUID b = UUID.randomUUID();

@@ -111,6 +111,75 @@ public final class ParkourEngine {
    public record AirStart(BlockPos startBlock, BlockPos firstJump) {
    }
 
+   public record DifficultyTier(
+      int level,
+      String name,
+      String colorCode,
+      double minDist,
+      double maxDist,
+      double targetDist,
+      boolean allowDown,
+      boolean preferHardAngles,
+      String[] palette
+   ) {
+   }
+
+   public static final int MAX_DIFFICULTY_LEVEL = 10;
+
+   private static final DifficultyTier[] TIERS = {
+      new DifficultyTier(1, "Anfänger", "§a", 2.0, 2.8, 2.3, false, false,
+         new String[] {"LIME_CONCRETE", "MOSS_BLOCK", "LIME_WOOL", "LIME_STAINED_GLASS"}),
+      new DifficultyTier(2, "Leicht", "§2", 2.3, 3.1, 2.7, false, false,
+         new String[] {"EMERALD_BLOCK", "GREEN_CONCRETE", "BAMBOO_MOSAIC", "MELON"}),
+      new DifficultyTier(3, "Normal", "§b", 2.6, 3.4, 3.0, true, false,
+         new String[] {"LIGHT_BLUE_CONCRETE", "PRISMARINE_BRICKS", "PACKED_ICE", "LIGHT_BLUE_WOOL"}),
+      new DifficultyTier(4, "Fortgeschritten", "§3", 2.8, 3.6, 3.25, true, false,
+         new String[] {"CYAN_CONCRETE", "DIAMOND_BLOCK", "WARPED_PLANKS", "DARK_PRISMARINE"}),
+      new DifficultyTier(5, "Knifflig", "§e", 3.0, 3.85, 3.45, true, false,
+         new String[] {"YELLOW_CONCRETE", "GOLD_BLOCK", "HONEYCOMB_BLOCK", "SPONGE"}),
+      new DifficultyTier(6, "Schwer", "§6", 3.2, 4.0, 3.65, true, true,
+         new String[] {"ORANGE_CONCRETE", "COPPER_BLOCK", "SMOOTH_RED_SANDSTONE", "PUMPKIN"}),
+      new DifficultyTier(7, "Profi", "§d", 3.45, 4.15, 3.85, true, true,
+         new String[] {"MAGENTA_CONCRETE", "PINK_CONCRETE", "PURPUR_BLOCK", "CHERRY_PLANKS"}),
+      new DifficultyTier(8, "Experte", "§5", 3.65, 4.3, 4.0, true, true,
+         new String[] {"PURPLE_CONCRETE", "AMETHYST_BLOCK", "CRYING_OBSIDIAN", "SHROOMLIGHT"}),
+      new DifficultyTier(9, "Meister", "§c", 3.85, 4.42, 4.15, true, true,
+         new String[] {"RED_CONCRETE", "REDSTONE_BLOCK", "RED_NETHER_BRICKS", "MAGMA_BLOCK"}),
+      new DifficultyTier(10, "Legende", "§4§l", 4.0, 4.5, 4.3, true, true,
+         new String[] {"NETHERITE_BLOCK", "GILDED_BLACKSTONE", "OBSIDIAN", "CRIMSON_HYPHAE"})
+   };
+
+   /** Liefert alle 10 Schwierigkeitsstufen (1..10) in Reihenfolge. */
+   public static List<DifficultyTier> allTiers() {
+      return List.of(TIERS);
+   }
+
+   /** Liefert eine feste Schwierigkeitsstufe anhand der Stufennummer (1..10). */
+   public static DifficultyTier tierByLevel(int level) {
+      int idx = Math.max(1, Math.min(MAX_DIFFICULTY_LEVEL, level)) - 1;
+      return TIERS[idx];
+   }
+
+   /** Liefert die effektive Schwierigkeitsstufe: bei fixedLevel 1..10 fest, sonst dynamisch nach Score. */
+   public static DifficultyTier resolveTier(int score, int fixedLevel) {
+      return fixedLevel >= 1 && fixedLevel <= MAX_DIFFICULTY_LEVEL ? tierByLevel(fixedLevel) : tierForScore(score);
+   }
+
+   /** Liefert die passende Schwierigkeitsstufe (1 bis 10) anhand der erreichten Sprünge. */
+   public static DifficultyTier tierForScore(int score) {
+      int s = Math.max(0, score);
+      if (s < 5) return TIERS[0];
+      if (s < 10) return TIERS[1];
+      if (s < 16) return TIERS[2];
+      if (s < 23) return TIERS[3];
+      if (s < 31) return TIERS[4];
+      if (s < 41) return TIERS[5];
+      if (s < 53) return TIERS[6];
+      if (s < 68) return TIERS[7];
+      if (s < 85) return TIERS[8];
+      return TIERS[9];
+   }
+
    private ParkourEngine() {
    }
 
@@ -119,6 +188,11 @@ public final class ParkourEngine {
     * direkt ein garantierter erster Sprungblock innerhalb von bounds erreichbar ist.
     */
    public static AirStart pickAirStart(Bounds bounds, Predicate<BlockPos> isFreeWithHeadroom, Random rng) {
+      return pickAirStart(bounds, 0, isFreeWithHeadroom, rng);
+   }
+
+   public static AirStart pickAirStart(Bounds bounds, int fixedDifficultyLevel,
+                                       Predicate<BlockPos> isFreeWithHeadroom, Random rng) {
       if (bounds == null || isFreeWithHeadroom == null) {
          return null;
       }
@@ -143,7 +217,7 @@ public final class ParkourEngine {
          int x = prefMinX + (prefMaxX > prefMinX ? random.nextInt(prefMaxX - prefMinX + 1) : 0);
          int y = prefMinY + (prefMaxY > prefMinY ? random.nextInt(prefMaxY - prefMinY + 1) : 0);
          int z = prefMinZ + (prefMaxZ > prefMinZ ? random.nextInt(prefMaxZ - prefMinZ + 1) : 0);
-         AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, isFreeWithHeadroom, random);
+         AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, fixedDifficultyLevel, isFreeWithHeadroom, random);
          if (found != null) {
             return found;
          }
@@ -154,7 +228,7 @@ public final class ParkourEngine {
          int x = bounds.minX() + (spanX > 0 ? random.nextInt(spanX + 1) : 0);
          int y = bounds.minY() + (spanY > 0 ? random.nextInt(spanY + 1) : 0);
          int z = bounds.minZ() + (spanZ > 0 ? random.nextInt(spanZ + 1) : 0);
-         AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, isFreeWithHeadroom, random);
+         AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, fixedDifficultyLevel, isFreeWithHeadroom, random);
          if (found != null) {
             return found;
          }
@@ -167,7 +241,7 @@ public final class ParkourEngine {
       for (int y = bounds.minY(); y <= bounds.maxY(); y += stepY) {
          for (int x = bounds.minX(); x <= bounds.maxX(); x += stepX) {
             for (int z = bounds.minZ(); z <= bounds.maxZ(); z += stepZ) {
-               AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, isFreeWithHeadroom, random);
+               AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, fixedDifficultyLevel, isFreeWithHeadroom, random);
                if (found != null) {
                   return found;
                }
@@ -177,7 +251,7 @@ public final class ParkourEngine {
       return null;
    }
 
-   private static AirStart tryAirStartAt(BlockPos startBlock, Bounds bounds,
+   private static AirStart tryAirStartAt(BlockPos startBlock, Bounds bounds, int fixedDifficultyLevel,
                                          Predicate<BlockPos> isFreeWithHeadroom, Random random) {
       if (!bounds.contains(startBlock.x(), startBlock.y(), startBlock.z())) {
          return null;
@@ -187,7 +261,9 @@ public final class ParkourEngine {
       }
       BlockPos firstJump = pickNextJump(
          startBlock,
+         null,
          0,
+         fixedDifficultyLevel,
          bounds,
          pos -> !pos.equals(startBlock) && isFreeWithHeadroom.test(pos),
          random
@@ -274,42 +350,23 @@ public final class ParkourEngine {
     */
    public static BlockPos pickNextJump(BlockPos current, BlockPos previous, int currentScore, Bounds bounds,
                                        Predicate<BlockPos> isFreeWithHeadroom, Random rng) {
+      return pickNextJump(current, previous, currentScore, 0, bounds, isFreeWithHeadroom, rng);
+   }
+
+   public static BlockPos pickNextJump(BlockPos current, BlockPos previous, int currentScore, int fixedDifficultyLevel,
+                                       Bounds bounds, Predicate<BlockPos> isFreeWithHeadroom, Random rng) {
       if (current == null || bounds == null || isFreeWithHeadroom == null) {
          return null;
       }
       Random random = rng == null ? new Random() : rng;
 
-      // 5-stufige Schwierigkeit – skaliert spürbar mit den erreichten Sprüngen
-      double minDist;
-      double maxDist;
-      double targetDist;
-      boolean allowDown;
-      if (currentScore < 8) {
-         minDist = 2.0;
-         maxDist = 3.0;
-         targetDist = 2.5;
-         allowDown = false;
-      } else if (currentScore < 20) {
-         minDist = 2.6;
-         maxDist = 3.6;
-         targetDist = 3.2;
-         allowDown = true;
-      } else if (currentScore < 35) {
-         minDist = 3.1;
-         maxDist = 4.05;
-         targetDist = 3.65;
-         allowDown = true;
-      } else if (currentScore < 60) {
-         minDist = 3.5;
-         maxDist = 4.35;
-         targetDist = 4.0;
-         allowDown = true;
-      } else {
-         minDist = 3.8;
-         maxDist = 4.5;
-         targetDist = 4.15;
-         allowDown = true;
-      }
+      // 10-stufige Schwierigkeit – fest gewählt (1..10) oder dynamisch nach erreichten Sprüngen
+      DifficultyTier tier = resolveTier(currentScore, fixedDifficultyLevel);
+      double minDist = tier.minDist();
+      double maxDist = tier.maxDist();
+      double targetDist = tier.targetDist();
+      boolean allowDown = tier.allowDown();
+      boolean preferHardAngles = tier.preferHardAngles();
 
       List<BlockPos> preferred = new ArrayList<>();
       List<BlockPos> secondary = new ArrayList<>();
@@ -349,8 +406,12 @@ public final class ParkourEngine {
                if (!isFreeWithHeadroom.test(cand)) {
                   continue;
                }
-               // Bei +1 hoch gelten effektiv +0.5 Blöcke Schwierigkeit (ein 3-Block +1 Sprung ist schwer wie ein 3.5er flach)
+               // Bei +1 hoch gelten effektiv +0.55 Blöcke Schwierigkeit (ein 3-Block +1 Sprung ist schwer wie ein 3.55er flach)
                double effectiveDist = h + (dy == 1 ? 0.55 : (dy == -1 ? -0.25 : 0.0));
+               boolean diagonal = dx != 0 && dz != 0;
+               if (preferHardAngles && diagonal) {
+                  effectiveDist += 0.15;
+               }
                boolean inBand = effectiveDist >= minDist && h <= maxDist;
                boolean movesInward = !nearEdge || Math.hypot(nx - bounds.centerX(), nz - bounds.centerZ()) < curDistToCenter;
                boolean flowsForward = true;
@@ -391,21 +452,14 @@ public final class ParkourEngine {
       return null;
    }
 
-   /** Liefert den Material-Namen passend zur Schwierigkeitsstufe (grün -> aqua -> gold -> lila -> mythisch). */
+   /** Liefert den Material-Namen passend zur jeweiligen der 10 Schwierigkeitsstufen. */
    public static String pickBlockMaterialName(int nextJumpNumber, Random rng) {
+      return pickBlockMaterialName(nextJumpNumber, 0, rng);
+   }
+
+   public static String pickBlockMaterialName(int nextJumpNumber, int fixedDifficultyLevel, Random rng) {
       Random random = rng == null ? new Random() : rng;
-      String[] palette;
-      if (nextJumpNumber < 10) {
-         palette = new String[] {"LIME_CONCRETE", "EMERALD_BLOCK", "LIME_STAINED_GLASS", "MOSS_BLOCK"};
-      } else if (nextJumpNumber < 25) {
-         palette = new String[] {"LIGHT_BLUE_CONCRETE", "CYAN_CONCRETE", "DIAMOND_BLOCK", "PRISMARINE_BRICKS"};
-      } else if (nextJumpNumber < 50) {
-         palette = new String[] {"YELLOW_CONCRETE", "ORANGE_CONCRETE", "GOLD_BLOCK", "HONEYCOMB_BLOCK"};
-      } else if (nextJumpNumber < 100) {
-         palette = new String[] {"MAGENTA_CONCRETE", "PURPLE_CONCRETE", "AMETHYST_BLOCK", "PURPUR_BLOCK"};
-      } else {
-         palette = new String[] {"RED_CONCRETE", "CRYING_OBSIDIAN", "NETHERITE_BLOCK", "GILDED_BLACKSTONE"};
-      }
+      String[] palette = resolveTier(nextJumpNumber, fixedDifficultyLevel).palette();
       return palette[random.nextInt(palette.length)];
    }
 
