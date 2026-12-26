@@ -127,6 +127,8 @@ final class ParkourEngineTest {
       String display1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "display"));
       assertEquals("AQUVEX_THUNDER", display1);
 
+      String fullRaw = ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "full");
+      assertTrue(fullRaw.length() <= 200, "Parkour _full muss unter dem Citizens-256-Zeichen-Limit bleiben, war " + fullRaw.length());
       String title1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "title"));
       assertEquals("1. Platz - AQUVEX_THUNDER", title1);
       assertFalse(title1.contains("#"));

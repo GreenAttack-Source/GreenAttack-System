@@ -96,6 +96,7 @@ final class ClanTopRankingTest {
       assertEquals("5", ClanTopRanking.resolveTopField(ranked, 1, "upgrades_raw"));
       String richShowcase = ClanTopRanking.resolveTopField(ranked, 1, "upgrades");
       assertTrue(richShowcase.contains("§x"), "Soll RGB-Hex-Farbverlauf enthalten");
+      assertTrue(richShowcase.length() <= 200, "Muss unter dem Citizens-256-Zeichen-Limit bleiben, war " + richShowcase.length());
       String strippedShowcase = richShowcase.replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");
       assertEquals("1. Platz - [WATER] - ✦ 5 Upgrades", strippedShowcase);
       String strippedTitle = ClanTopRanking.resolveTopField(ranked, 1, "title").replaceAll("(?i)§x(§[0-9a-f]){6}|§[0-9a-fk-or]", "");

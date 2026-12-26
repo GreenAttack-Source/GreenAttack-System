@@ -301,37 +301,55 @@ final class ClanTopRanking {
       return (entry.formattedTag() != null && !entry.formattedTag().isBlank()) ? entry.formattedTag() : "§f[" + entry.tagPlain() + "]";
    }
 
-   /** Klare Platz-Zeile im RGB-Verlauf ("1. Platz" .. "5. Platz") ohne "#" und ohne Symbole. */
+   /** Klare Platz-Zeile im kompakten 2-Stufen-RGB-Verlauf ("1. Platz" .. "5. Platz", Citizens-256-Zeichen-sicher). */
    static String formatPlaceLabel(int rank) {
-      String label = rank + ". Platz";
+      String num = rank + ".";
       if (rank == 1) {
-         return hexGradient(label, true, "#ffe259", "#ffa751");
+         return rgbBold("#ffe259", num + " ") + rgbBold("#ffa751", "Platz") + "§r";
       }
       if (rank == 2) {
-         return hexGradient(label, true, "#e0f7ff", "#7ad7ff");
+         return rgbBold("#e0f7ff", num + " ") + rgbBold("#7ad7ff", "Platz") + "§r";
       }
       if (rank == 3) {
-         return hexGradient(label, true, "#ffbe76", "#e67e22");
+         return rgbBold("#ffbe76", num + " ") + rgbBold("#e67e22", "Platz") + "§r";
       }
       if (rank <= 5) {
-         return hexGradient(label, true, "#a8ff78", "#46f2da");
+         return rgbBold("#a8ff78", num + " ") + rgbBold("#46f2da", "Platz") + "§r";
       }
-      return "§7" + label;
+      return "§7" + num + " Platz";
    }
 
    static String formatUpgradeBadge(int level) {
       int safe = Math.max(0, level);
-      String label = "✦ " + formatInt(safe) + (safe == 1 ? " Upgrade" : " Upgrades");
+      String num = formatInt(safe);
+      String unit = safe == 1 ? "Upgrade" : "Upgrades";
       if (safe >= 10) {
-         return hexGradient(label, true, "#ff4d8d", "#ffd166", "#56ccf2");
+         return rgbBold("#ff4d8d", "✦ ") + rgbBold("#ffd166", num + " ") + rgbBold("#56ccf2", unit) + "§r";
       }
       if (safe >= 5) {
-         return hexGradient(label, true, "#ff6bcb", "#b388ff", "#56ccf2");
+         return rgbBold("#ff6bcb", "✦ ") + rgbBold("#b388ff", num + " ") + rgbBold("#56ccf2", unit) + "§r";
       }
       if (safe >= 1) {
-         return hexGradient(label, true, "#c084fc", "#60a5fa", "#46f2da");
+         return rgbBold("#c084fc", "✦ ") + rgbBold("#60a5fa", num + " ") + rgbBold("#46f2da", unit) + "§r";
       }
-      return hexGradient(label, true, "#cbd5e1", "#94a3b8");
+      return rgbBold("#cbd5e1", "✦ ") + rgbBold("#94a3b8", num + " " + unit) + "§r";
+   }
+
+   static String rgbBold(String hex, String text) {
+      if (text == null || text.isEmpty()) {
+         return "";
+      }
+      String h = hex == null ? "ffffff" : hex.trim().replace("#", "");
+      if (h.length() != 6) {
+         h = "ffffff";
+      }
+      StringBuilder out = new StringBuilder(16 + text.length());
+      out.append("§x");
+      for (int i = 0; i < 6; i++) {
+         out.append('§').append(Character.toLowerCase(h.charAt(i)));
+      }
+      out.append("§l").append(text);
+      return out.toString();
    }
 
    static String hexGradient(String text, boolean bold, String... hexStops) {

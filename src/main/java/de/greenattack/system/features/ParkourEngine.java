@@ -480,41 +480,29 @@ public final class ParkourEngine {
       return "§f§l" + entry.name();
    }
 
-   /** Klare Platz-Zeile im RGB-Verlauf ("1. Platz" .. "5. Platz") ohne "#" und ohne Symbole. */
+   /** Klare Platz-Zeile im kompakten 2-Stufen-RGB-Verlauf ("1. Platz" .. "5. Platz", Citizens-256-Zeichen-sicher). */
    public static String formatPlaceLabel(int rank) {
-      String label = rank + ". Platz";
-      if (rank == 1) {
-         return ClanTopRanking.hexGradient(label, true, "#ffe259", "#ffa751");
-      }
-      if (rank == 2) {
-         return ClanTopRanking.hexGradient(label, true, "#e0f7ff", "#7ad7ff");
-      }
-      if (rank == 3) {
-         return ClanTopRanking.hexGradient(label, true, "#ffbe76", "#e67e22");
-      }
-      if (rank <= 5) {
-         return ClanTopRanking.hexGradient(label, true, "#a8ff78", "#46f2da");
-      }
-      return "§7" + label;
+      return ClanTopRanking.formatPlaceLabel(rank);
    }
 
-   /** Farbiges Sprung-Badge ("✦ 84 Sprünge", Stern ausschließlich im Badge). */
+   /** Farbiges Sprung-Badge im kompakten 3-Stufen-RGB-Verlauf ("✦ 84 Sprünge", Stern ausschließlich im Badge). */
    public static String formatJumpBadge(int jumps) {
       int safe = Math.max(0, jumps);
-      String label = "✦ " + formatInt(safe) + (safe == 1 ? " Sprung" : " Sprünge");
+      String num = formatInt(safe);
+      String unit = safe == 1 ? "Sprung" : "Sprünge";
       if (safe >= 100) {
-         return ClanTopRanking.hexGradient(label, true, "#ff4d8d", "#ffd166", "#56ccf2");
+         return ClanTopRanking.rgbBold("#ff4d8d", "✦ ") + ClanTopRanking.rgbBold("#ffd166", num + " ") + ClanTopRanking.rgbBold("#56ccf2", unit) + "§r";
       }
       if (safe >= 50) {
-         return ClanTopRanking.hexGradient(label, true, "#ff6bcb", "#b388ff", "#56ccf2");
+         return ClanTopRanking.rgbBold("#ff6bcb", "✦ ") + ClanTopRanking.rgbBold("#b388ff", num + " ") + ClanTopRanking.rgbBold("#56ccf2", unit) + "§r";
       }
       if (safe >= 25) {
-         return ClanTopRanking.hexGradient(label, true, "#ffd166", "#ff922b");
+         return ClanTopRanking.rgbBold("#ffe259", "✦ ") + ClanTopRanking.rgbBold("#ffaa33", num + " ") + ClanTopRanking.rgbBold("#ff7b29", unit) + "§r";
       }
       if (safe >= 1) {
-         return ClanTopRanking.hexGradient(label, true, "#7dff5a", "#46f2da");
+         return ClanTopRanking.rgbBold("#7dff5a", "✦ ") + ClanTopRanking.rgbBold("#46f2da", num + " ") + ClanTopRanking.rgbBold("#60a5fa", unit) + "§r";
       }
-      return ClanTopRanking.hexGradient(label, true, "#cbd5e1", "#94a3b8");
+      return ClanTopRanking.rgbBold("#cbd5e1", "✦ ") + ClanTopRanking.rgbBold("#94a3b8", num + " " + unit) + "§r";
    }
 
    private static Integer tryParseRank(String token) {
