@@ -62,6 +62,7 @@ gameplay:
   restart-cooldown-ms: 1500
   block-fly: true
   block-teleports: true
+  block-item-drop: true
   sounds: true
   particles: true
 
