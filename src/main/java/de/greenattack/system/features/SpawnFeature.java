@@ -8,9 +8,13 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.command.Command;
@@ -23,10 +27,14 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.util.Vector;
 
 public final class SpawnFeature extends FeatureModule implements CommandExecutor, TabCompleter, Listener {
    private static final String SPAWN_PERMISSION = "system.spawn";
@@ -34,6 +42,7 @@ public final class SpawnFeature extends FeatureModule implements CommandExecutor
    private static final String SET_PERMISSION = "system.spawn.set";
    private static final String SET_GROUP_PERMISSION = "system.spawn.set.group";
    private final File spawnsFile = this.featureFile("spawns.yml");
+   private final Map<UUID, Long> lastVoidRescueMs = new ConcurrentHashMap<>();
    private FileConfiguration spawns;
    private boolean luckPermsWarningLogged;
 
@@ -387,6 +396,114 @@ public final class SpawnFeature extends FeatureModule implements CommandExecutor
       Location spawn = this.findSpawn(event.getPlayer());
       if (spawn != null) {
          event.setRespawnLocation(spawn);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+   public void onPlayerMove(PlayerMoveEvent event) {
+      Location to = event.getTo();
+      Location from = event.getFrom();
+      if (to == null || from == null || to.getY() >= from.getY()) {
+         return;
+      }
+      Player player = event.getPlayer();
+      if (!this.isEligibleForRegionFallRescue(player)) {
+         return;
+      }
+      if (this.shouldRescueFromRegionFall(player, from, to)) {
+         this.rescuePlayerToSpawn(player);
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onEntityDamage(EntityDamageEvent event) {
+      if (!(event.getEntity() instanceof Player player)) {
+         return;
+      }
+      if (event.getCause() == EntityDamageEvent.DamageCause.FALL) {
+         long lastRescue = this.lastVoidRescueMs.getOrDefault(player.getUniqueId(), 0L);
+         if (System.currentTimeMillis() - lastRescue < 1500L) {
+            event.setCancelled(true);
+            player.setFallDistance(0.0f);
+         }
+         return;
+      }
+      if (event.getCause() == EntityDamageEvent.DamageCause.VOID && this.isEligibleForRegionFallRescue(player)) {
+         Location loc = player.getLocation();
+         if (this.shouldRescueFromRegionFall(player, loc, loc)) {
+            event.setCancelled(true);
+            this.rescuePlayerToSpawn(player);
+         }
+      }
+   }
+
+   @EventHandler
+   public void onPlayerQuit(PlayerQuitEvent event) {
+      this.lastVoidRescueMs.remove(event.getPlayer().getUniqueId());
+   }
+
+   private boolean isEligibleForRegionFallRescue(Player player) {
+      if (player == null || !player.isOnline() || !this.isEnabled()) {
+         return false;
+      }
+      if (!this.config.getBoolean("region-spawn-protection.enabled", true)) {
+         return false;
+      }
+      GameMode gm = player.getGameMode();
+      if (gm == GameMode.CREATIVE && !this.config.getBoolean("region-spawn-protection.affect-creative", false)) {
+         return false;
+      }
+      if (gm == GameMode.SPECTATOR && !this.config.getBoolean("region-spawn-protection.affect-spectator", false)) {
+         return false;
+      }
+      if (!this.config.getBoolean("region-spawn-protection.affect-admins", true)
+         && this.hasFeaturePermission(player, "system.spawn.admin")) {
+         return false;
+      }
+      ParkourFeature parkour = this.plugin.getParkourFeature();
+      if (parkour != null && parkour.isInParkour(player)) {
+         return false;
+      }
+      long now = System.currentTimeMillis();
+      long last = this.lastVoidRescueMs.getOrDefault(player.getUniqueId(), 0L);
+      return (now - last) >= 500L;
+   }
+
+   private boolean shouldRescueFromRegionFall(Player player, Location from, Location to) {
+      String regionName = SpawnRegionProtection.normalizeRegionName(
+         this.config.getString("region-spawn-protection.region", SpawnRegionProtection.DEFAULT_REGION_NAME)
+      );
+      Optional<SpawnRegionProtection.RegionEvaluation> evalOpt = SpawnRegionProtection.evaluateWorldGuardRegion(
+         to.getWorld(), regionName, from, to
+      );
+      if (evalOpt.isEmpty()) {
+         return false;
+      }
+      SpawnRegionProtection.RegionEvaluation eval = evalOpt.get();
+      double yOffset = this.config.getDouble("region-spawn-protection.y-offset", 0.0);
+      return SpawnRegionProtection.shouldRescueOnFall(
+         to.getY(), eval.minY(), yOffset, eval.fromInsideRegion(), eval.toHorizontallyInsideRegion()
+      );
+   }
+
+   private void rescuePlayerToSpawn(Player player) {
+      Location spawn = this.findSpawn(player);
+      if (spawn == null || spawn.getWorld() == null) {
+         return;
+      }
+      this.lastVoidRescueMs.put(player.getUniqueId(), System.currentTimeMillis());
+      player.setFallDistance(0.0f);
+      player.setVelocity(new Vector(0.0, 0.0, 0.0));
+      if (player.teleport(spawn, TeleportCause.PLUGIN)) {
+         player.setFallDistance(0.0f);
+         player.setVelocity(new Vector(0.0, 0.0, 0.0));
+         String msg = this.config.getString(
+            "region-spawn-protection.message",
+            "&aDu bist heruntergefallen und wurdest zum &eSpawn &azurückgebracht."
+         );
+         if (msg != null && !msg.isBlank()) {
+            this.send(player, msg);
+         }
       }
    }
 

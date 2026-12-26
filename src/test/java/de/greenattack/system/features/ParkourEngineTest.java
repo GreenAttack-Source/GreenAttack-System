@@ -225,6 +225,30 @@ final class ParkourEngineTest {
       assertEquals("41", ParkourEngine.resolveTopField(ranked, SortMode.WEEK, 1, "score"));
    }
 
+   @Test
+   void flyCommandDetectionCoversPlainAliasesAndNamespaces() {
+      assertTrue(ParkourEngine.isFlyCommand("/fly"));
+      assertTrue(ParkourEngine.isFlyCommand("  /FLY  "));
+      assertTrue(ParkourEngine.isFlyCommand("/fly AdminUser"));
+      assertTrue(ParkourEngine.isFlyCommand("/greenattack-system:fly"));
+      assertTrue(ParkourEngine.isFlyCommand("/ga-system:fly TestPlayer"));
+      assertTrue(ParkourEngine.isFlyCommand("/essentials:fly TestPlayer"));
+      assertTrue(ParkourEngine.isFlyCommand("/efly"));
+      assertTrue(ParkourEngine.isFlyCommand("/cmi:flight SomeAdmin"));
+
+      assertFalse(ParkourEngine.isFlyCommand("/flyspeed 2"));
+      assertFalse(ParkourEngine.isFlyCommand("/flying"));
+      assertFalse(ParkourEngine.isFlyCommand("/parkour start"));
+      assertFalse(ParkourEngine.isFlyCommand("fly"));
+      assertFalse(ParkourEngine.isFlyCommand(""));
+      assertFalse(ParkourEngine.isFlyCommand(null));
+
+      assertNull(ParkourEngine.extractFlyCommandTarget("/fly"));
+      assertEquals("AdminUser", ParkourEngine.extractFlyCommandTarget("/fly AdminUser"));
+      assertEquals("TestPlayer", ParkourEngine.extractFlyCommandTarget("/essentials:fly   TestPlayer  on"));
+      assertNull(ParkourEngine.extractFlyCommandTarget("/tp AdminUser"));
+   }
+
    private static String stripColors(String s) {
       if (s == null) return "";
       return s.replaceAll("§x(§[0-9A-Fa-f]){6}", "").replaceAll("§[0-9A-Fa-fk-orK-OR]", "");

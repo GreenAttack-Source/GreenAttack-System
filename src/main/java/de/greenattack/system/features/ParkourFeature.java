@@ -650,11 +650,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
 
       boolean prevFly = player.getAllowFlight();
-      if (this.config.getBoolean("gameplay.block-fly", true)) {
-         player.setFlying(false);
-         player.setAllowFlight(false);
-      }
-      if (player.isGliding()) {
+      if (this.isFlyBlockedInParkour()) {
+         this.enforceNoFlight(player);
+      } else if (player.isGliding()) {
          player.setGliding(false);
       }
 
@@ -696,6 +694,14 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       player.setFallDistance(0.0f);
       player.teleport(tp);
       run.internalTeleport = false;
+      if (this.isFlyBlockedInParkour()) {
+         this.enforceNoFlight(player);
+         this.plugin.getServer().getScheduler().runTask(this.plugin, () -> {
+            if (player.isOnline() && this.isFlyBlockedFor(player)) {
+               this.enforceNoFlight(player);
+            }
+         });
+      }
 
       if (this.config.getBoolean("gameplay.sounds", true)) {
          player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, 1.2f);
@@ -911,6 +917,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             this.endRun(p, false, false, null);
             continue;
          }
+         if (this.isFlyBlockedInParkour() && (p.isFlying() || p.getAllowFlight())) {
+            this.enforceNoFlight(p);
+         }
          if (this.isStandingOn(p, p.getLocation(), run.nextBlock)) {
             this.advanceJump(p, run, false);
             continue;
@@ -1110,13 +1119,13 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
    }
 
-   @EventHandler(ignoreCancelled = true)
+   @EventHandler(priority = EventPriority.HIGHEST)
    public void onToggleFlight(PlayerToggleFlightEvent event) {
-      if (this.activeRuns.containsKey(event.getPlayer().getUniqueId())
-         && this.config != null && this.config.getBoolean("gameplay.block-fly", true)) {
+      Player p = event.getPlayer();
+      if (this.isFlyBlockedFor(p)) {
          event.setCancelled(true);
-         event.getPlayer().setFlying(false);
-         event.getPlayer().setAllowFlight(false);
+         this.enforceNoFlight(p);
+         this.send(p, "&cFliegen ist während des Parkours komplett deaktiviert!");
       }
    }
 
@@ -1200,16 +1209,63 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
    }
 
-   @EventHandler(ignoreCancelled = true)
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onCommandDuringRun(PlayerCommandPreprocessEvent event) {
       Player p = event.getPlayer();
+      String rawMsg = event.getMessage();
+      if (this.isFlyBlockedInParkour() && ParkourEngine.isFlyCommand(rawMsg)) {
+         if (this.activeRuns.containsKey(p.getUniqueId())) {
+            event.setCancelled(true);
+            this.enforceNoFlight(p);
+            this.send(p, "&c/fly ist während des Parkours komplett deaktiviert! &7(Beende zuerst mit &f/parkour leave&7)");
+            return;
+         }
+         String targetName = ParkourEngine.extractFlyCommandTarget(rawMsg);
+         if (targetName != null) {
+            Player target = Bukkit.getPlayerExact(targetName);
+            if (target != null && this.activeRuns.containsKey(target.getUniqueId())) {
+               event.setCancelled(true);
+               this.enforceNoFlight(target);
+               this.send(p, "&c/fly ist für &e" + target.getName() + " &cwährend des Parkours komplett deaktiviert!");
+               return;
+            }
+         }
+      }
       if (!this.activeRuns.containsKey(p.getUniqueId())) {
          return;
       }
-      String lower = event.getMessage().trim().toLowerCase(Locale.ROOT);
-      if (lower.startsWith("/fly") || lower.startsWith("/tp") || lower.startsWith("/home") || lower.startsWith("/h ")
+      String lower = rawMsg.trim().toLowerCase(Locale.ROOT);
+      if (lower.startsWith("/tp") || lower.startsWith("/home") || lower.startsWith("/h ")
          || lower.startsWith("/spawn") || lower.startsWith("/rtp")) {
          this.endRun(p, false, true, "&eParkour durch Befehl beendet.");
+      }
+   }
+
+   public boolean isInParkour(Player player) {
+      return player != null && this.isInParkour(player.getUniqueId());
+   }
+
+   public boolean isFlyBlockedInParkour() {
+      return this.config == null || this.config.getBoolean("gameplay.block-fly", true);
+   }
+
+   public boolean isFlyBlockedFor(Player player) {
+      return this.isEnabled() && this.isFlyBlockedInParkour() && this.isInParkour(player);
+   }
+
+   private void enforceNoFlight(Player player) {
+      if (player == null) {
+         return;
+      }
+      if (player.isFlying()) {
+         player.setFlying(false);
+         player.setFallDistance(0.0f);
+      }
+      if (player.getAllowFlight()) {
+         player.setAllowFlight(false);
+      }
+      if (player.isGliding()) {
+         player.setGliding(false);
       }
    }
 

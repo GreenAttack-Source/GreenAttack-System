@@ -39,8 +39,8 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
          if (!this.isAllowedGameMode(player.getGameMode())) {
             continue;
          }
-         if (!this.isEnabled() || this.isWorldBlocked(player)) {
-            if (player.getPersistentDataContainer().has(this.personalFlightKey, PersistentDataType.BYTE)) {
+         if (!this.isEnabled() || this.isWorldBlocked(player) || this.isBlockedByParkour(player)) {
+            if (this.isBlockedByParkour(player) || player.getPersistentDataContainer().has(this.personalFlightKey, PersistentDataType.BYTE)) {
                if (player.isFlying()) {
                   player.setFlying(false);
                   player.setFallDistance(0.0F);
@@ -101,6 +101,20 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
    }
 
    private void toggleFly(CommandSender sender, Player target, boolean otherPlayer) {
+      if (this.isBlockedByParkour(target)) {
+         if (target.isFlying()) {
+            target.setFlying(false);
+            target.setFallDistance(0.0F);
+         }
+         target.setAllowFlight(false);
+         if (otherPlayer && !sender.equals(target)) {
+            this.send(sender, "&c/fly ist für &e" + target.getName() + " &cwährend des Parkours komplett deaktiviert!");
+         } else {
+            this.send(sender, "&c/fly ist während des Parkours komplett deaktiviert!");
+         }
+         return;
+      }
+
       if (this.isWorldBlocked(target) && !this.isPersonalFlyEnabled(target)) {
          this.sendPath(sender, "messages.world-blocked", "&cFliegen ist in dieser Welt deaktiviert.");
          if (otherPlayer && !sender.equals(target)) {
@@ -171,7 +185,13 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
    private void restoreFlightAfterJoin(Player player) {
       this.plugin.getServer().getScheduler().runTask(this.plugin, () -> {
          if (player.isOnline() && this.isEnabled() && this.isAllowedGameMode(player.getGameMode())) {
-            if (this.isWorldBlocked(player)) {
+            if (this.isBlockedByParkour(player)) {
+               if (player.isFlying()) {
+                  player.setFlying(false);
+                  player.setFallDistance(0.0F);
+               }
+               player.setAllowFlight(false);
+            } else if (this.isWorldBlocked(player)) {
                boolean hadFlight = player.getAllowFlight() || player.isFlying();
                if (player.isFlying()) {
                   player.setFlying(false);
@@ -186,6 +206,11 @@ public final class FlyFeature extends FeatureModule implements CommandExecutor, 
             }
          }
       });
+   }
+
+   private boolean isBlockedByParkour(Player player) {
+      ParkourFeature parkour = this.plugin.getParkourFeature();
+      return parkour != null && parkour.isFlyBlockedFor(player);
    }
 
    private boolean isWorldBlocked(Player player) {

@@ -15,6 +15,19 @@ respawn-at-spawn: true
 
 notify-target: true
 
+# WorldGuard Region-Spawn-Schutz (ideal für Sky-Lobbys / Air-Worlds):
+# Fällt ein Spieler nach unten unter die Untergrenze (minY) der WorldGuard-Region (Standard: "spawn"),
+# wird er automatisch sicher zum /spawn zurückteleportiert.
+# Verlassen nach oben, links, rechts, vorne oder hinten löst KEINEN Teleport aus.
+region-spawn-protection:
+  enabled: true
+  region: "spawn"
+  y-offset: 0.0
+  affect-admins: true
+  affect-creative: false
+  affect-spectator: false
+  message: "&aDu bist heruntergefallen und wurdest zum &eSpawn &azurückgebracht."
+
 messages:
   disabled: "&cDas Spawn-Feature ist deaktiviert."
   no-permission: "&cDazu hast du keine Rechte."

@@ -657,6 +657,38 @@ public final class ParkourEngine {
       return jumpsPart + " §8| " + timePart;
    }
 
+   /**
+    * Erkennt jeden Fly-Befehl (inkl. Aliase und Plugin-Namespaces wie /essentials:fly oder /ga-system:fly),
+    * damit /fly während eines Parkour-Laufs für alle Spieler – einschließlich Admins – vollständig blockiert wird.
+    */
+   public static boolean isFlyCommand(String rawMessage) {
+      if (rawMessage == null) {
+         return false;
+      }
+      String trimmed = rawMessage.trim();
+      if (!trimmed.startsWith("/") || trimmed.length() < 2) {
+         return false;
+      }
+      int spaceIdx = trimmed.indexOf(' ');
+      String commandToken = (spaceIdx < 0 ? trimmed.substring(1) : trimmed.substring(1, spaceIdx))
+         .toLowerCase(Locale.ROOT);
+      int colonIdx = commandToken.lastIndexOf(':');
+      String baseName = colonIdx >= 0 ? commandToken.substring(colonIdx + 1) : commandToken;
+      return baseName.equals("fly") || baseName.equals("efly") || baseName.equals("flight");
+   }
+
+   /** Extrahiert bei "/fly <Spieler>" das erste Argument (Zielspieler), sonst null. */
+   public static String extractFlyCommandTarget(String rawMessage) {
+      if (!isFlyCommand(rawMessage)) {
+         return null;
+      }
+      String[] parts = rawMessage.trim().split("\\s+");
+      if (parts.length < 2 || parts[1].isBlank()) {
+         return null;
+      }
+      return parts[1].trim();
+   }
+
    private static Integer tryParseRank(String token) {
       if (token == null || token.isEmpty()) {
          return null;

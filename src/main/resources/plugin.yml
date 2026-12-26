@@ -4,7 +4,7 @@ main: de.greenattack.system.GreenAttackSystemPlugin
 api-version: '1.21'
 description: GreenAttack utility features and permission-based full-server join bypass.
 author: GreenAttack
-softdepend: [LuckPerms, Vault, Essentials, EssentialsSpawn, PlaceholderAPI, TAB, NBTAPI]
+softdepend: [LuckPerms, Vault, Essentials, EssentialsSpawn, PlaceholderAPI, TAB, NBTAPI, WorldGuard]
 libraries:
   - com.mysql:mysql-connector-j:8.4.0
   - org.mariadb.jdbc:mariadb-java-client:3.5.3
