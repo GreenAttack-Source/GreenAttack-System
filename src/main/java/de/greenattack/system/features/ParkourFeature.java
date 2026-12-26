@@ -2,6 +2,7 @@ package de.greenattack.system.features;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
 import de.greenattack.system.GreenAttackSystemPlugin;
+import de.greenattack.system.features.ParkourEngine.AirStart;
 import de.greenattack.system.features.ParkourEngine.BlockPos;
 import de.greenattack.system.features.ParkourEngine.Bounds;
 import de.greenattack.system.features.ParkourEngine.RankedEntry;
@@ -35,6 +36,7 @@ import org.bukkit.Color;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -54,10 +56,12 @@ import org.bukkit.entity.TextDisplay;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityToggleGlideEvent;
@@ -76,6 +80,7 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
@@ -110,6 +115,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       final long startedAtMs;
       final boolean prevAllowFlight;
       final int initialBest;
+      final Location returnLocation;
       BlockPos currentBlock;
       boolean currentTemporary;
       BlockPos nextBlock;
@@ -118,16 +124,20 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       boolean internalTeleport;
 
       ActiveRun(UUID playerId, String worldName, long startedAtMs, boolean prevAllowFlight,
-                int initialBest, BlockPos currentBlock, boolean currentTemporary, BlockPos nextBlock) {
+                int initialBest, Location returnLocation, BlockPos currentBlock, boolean currentTemporary, BlockPos nextBlock) {
          this.playerId = playerId;
          this.worldName = worldName;
          this.startedAtMs = startedAtMs;
          this.prevAllowFlight = prevAllowFlight;
          this.initialBest = initialBest;
+         this.returnLocation = returnLocation;
          this.currentBlock = currentBlock;
          this.currentTemporary = currentTemporary;
          this.nextBlock = nextBlock;
       }
+   }
+
+   private record AreaContext(World world, Bounds bounds) {
    }
 
    private static final class TopHolder implements InventoryHolder {
@@ -147,9 +157,12 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    }
 
    private final File scoresFile;
+   private final NamespacedKey startPlateKey;
    private final Map<UUID, ScoreEntry> scores = new ConcurrentHashMap<>();
    private final Map<UUID, ActiveRun> activeRuns = new ConcurrentHashMap<>();
    private final Set<String> activeBlockKeys = ConcurrentHashMap.newKeySet();
+   private final Set<String> startPlateKeys = ConcurrentHashMap.newKeySet();
+   private final Set<UUID> waitingToLeavePlate = ConcurrentHashMap.newKeySet();
    private final Map<UUID, Long> restartCooldowns = new ConcurrentHashMap<>();
    private final Map<UUID, PlayerProfile> profileCache = new ConcurrentHashMap<>();
    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -160,7 +173,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
    private volatile DbCfg dbCfg;
    private volatile boolean dbActive;
-   private TextDisplay startHologram;
+   private final List<TextDisplay> startHolograms = new ArrayList<>();
    private BukkitTask tickTask;
    private BukkitTask dbSyncTask;
    private Object placeholderExpansion;
@@ -168,6 +181,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    public ParkourFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "parkour");
       this.scoresFile = this.featureFile("scores.yml");
+      this.startPlateKey = new NamespacedKey(plugin, "parkour_start_plate");
       Bukkit.getPluginManager().registerEvents(this, plugin);
       this.reloadFeature();
    }
@@ -180,7 +194,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
       this.endAllActiveRuns(false);
       this.stopTasks();
-      this.removeStartHologram();
+      this.removeStartHolograms();
+      this.loadStartPlatesFromConfig();
 
       if (!this.isEnabled()) {
          this.unregisterPlaceholderExpansion();
@@ -203,14 +218,14 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
 
       this.tickTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickActiveRuns, 2L, 2L);
-      Bukkit.getScheduler().runTaskLater(this.plugin, this::spawnStartHologram, 20L);
+      Bukkit.getScheduler().runTaskLater(this.plugin, this::spawnStartHolograms, 20L);
       this.registerPlaceholderExpansion();
    }
 
    public void shutdown() {
       this.endAllActiveRuns(false);
       this.stopTasks();
-      this.removeStartHologram();
+      this.removeStartHolograms();
       this.unregisterPlaceholderExpansion();
       if (!this.dbActive) {
          this.saveAllToYaml();
@@ -325,69 +340,172 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       return new Location(world, x, y, z, yaw, pitch);
    }
 
-   private Bounds resolveBounds(Location startLoc) {
+   private AreaContext resolveAreaContext(Location fallbackOrigin) {
       if (this.config != null && this.config.getBoolean("area.enabled", false)) {
          String w1 = this.config.getString("area.pos1.world", "");
          String w2 = this.config.getString("area.pos2.world", "");
-         if (startLoc.getWorld().getName().equalsIgnoreCase(w1) && startLoc.getWorld().getName().equalsIgnoreCase(w2)) {
-            int x1 = this.config.getInt("area.pos1.x", 0);
-            int y1 = this.config.getInt("area.pos1.y", 64);
-            int z1 = this.config.getInt("area.pos1.z", 0);
-            int x2 = this.config.getInt("area.pos2.x", 0);
-            int y2 = this.config.getInt("area.pos2.y", 64);
-            int z2 = this.config.getInt("area.pos2.z", 0);
-            return Bounds.normalized(x1, y1, z1, x2, y2, z2);
+         if (!w1.isBlank() && w1.equalsIgnoreCase(w2)) {
+            World world = Bukkit.getWorld(w1);
+            if (world != null) {
+               int x1 = this.config.getInt("area.pos1.x", 0);
+               int y1 = this.config.getInt("area.pos1.y", 64);
+               int z1 = this.config.getInt("area.pos1.z", 0);
+               int x2 = this.config.getInt("area.pos2.x", 0);
+               int y2 = this.config.getInt("area.pos2.y", 64);
+               int z2 = this.config.getInt("area.pos2.z", 0);
+               return new AreaContext(world, Bounds.normalized(x1, y1, z1, x2, y2, z2));
+            }
          }
       }
+      Location anchor = this.getStartLocation();
+      if (anchor == null) {
+         anchor = fallbackOrigin;
+      }
+      if (anchor == null || anchor.getWorld() == null) {
+         return null;
+      }
       int radius = Math.max(8, this.config == null ? 35 : this.config.getInt("area.default-radius", 35));
-      int minYOff = this.config == null ? -3 : this.config.getInt("area.min-y-offset", -3);
-      int maxYOff = this.config == null ? 25 : this.config.getInt("area.max-y-offset", 25);
-      World w = startLoc.getWorld();
-      int minY = Math.max(w.getMinHeight() + 2, startLoc.getBlockY() + minYOff);
-      int maxY = Math.min(w.getMaxHeight() - 4, startLoc.getBlockY() + maxYOff);
-      return Bounds.normalized(
-         startLoc.getBlockX() - radius, minY, startLoc.getBlockZ() - radius,
-         startLoc.getBlockX() + radius, maxY, startLoc.getBlockZ() + radius
-      );
+      int minYOff = this.config == null ? 4 : this.config.getInt("area.min-y-offset", 4);
+      int maxYOff = this.config == null ? 28 : this.config.getInt("area.max-y-offset", 28);
+      World w = anchor.getWorld();
+      int minY = Math.max(w.getMinHeight() + 2, anchor.getBlockY() + minYOff);
+      int maxY = Math.min(w.getMaxHeight() - 4, anchor.getBlockY() + Math.max(minYOff + 4, maxYOff));
+      return new AreaContext(w, Bounds.normalized(
+         anchor.getBlockX() - radius, minY, anchor.getBlockZ() - radius,
+         anchor.getBlockX() + radius, maxY, anchor.getBlockZ() + radius
+      ));
    }
 
-   private void spawnStartHologram() {
-      this.removeStartHologram();
+   private void loadStartPlatesFromConfig() {
+      this.startPlateKeys.clear();
+      if (this.config == null) {
+         return;
+      }
+      for (String raw : this.config.getStringList("start-plates")) {
+         if (raw != null && !raw.isBlank()) {
+            this.startPlateKeys.add(raw.trim());
+         }
+      }
+   }
+
+   private void saveStartPlatesToConfig() {
+      List<String> sorted = new ArrayList<>(this.startPlateKeys);
+      sorted.sort(String::compareToIgnoreCase);
+      this.config.set("start-plates", sorted);
+      this.save();
+   }
+
+   private ItemStack createStartPlateItem(int amount) {
+      int safeAmt = Math.max(1, Math.min(64, amount));
+      ItemStack item = new ItemStack(Material.LIGHT_WEIGHTED_PRESSURE_PLATE, safeAmt);
+      ItemMeta meta = item.getItemMeta();
+      if (meta != null) {
+         meta.setDisplayName("§6§l✦ Parkour-Start-Druckplatte ✦");
+         meta.setLore(List.of(
+            "§8§m────────────────────────",
+            "§7Platziere diese goldene Druckplatte,",
+            "§7um einen Endlos-Parkour-Start zu erstellen.",
+            "",
+            "§a▸ Betreten startet direkt in der Luft!",
+            "§8Abbauen (Admin) entfernt den Startpunkt.",
+            "§8§m────────────────────────"
+         ));
+         meta.setEnchantmentGlintOverride(true);
+         meta.getPersistentDataContainer().set(this.startPlateKey, PersistentDataType.BYTE, (byte) 1);
+         item.setItemMeta(meta);
+      }
+      return item;
+   }
+
+   private boolean isStartPlateItem(ItemStack item) {
+      if (item == null || item.getType() != Material.LIGHT_WEIGHTED_PRESSURE_PLATE) {
+         return false;
+      }
+      ItemMeta meta = item.getItemMeta();
+      return meta != null && meta.getPersistentDataContainer().has(this.startPlateKey, PersistentDataType.BYTE);
+   }
+
+   private boolean isRegisteredPlateBlock(Block block) {
+      if (block == null) {
+         return false;
+      }
+      return this.startPlateKeys.contains(new BlockPos(block.getX(), block.getY(), block.getZ()).key(block.getWorld().getName()));
+   }
+
+   private Location parsePlateKeyLocation(String key) {
+      if (key == null || key.isBlank()) {
+         return null;
+      }
+      String[] parts = key.split(":");
+      if (parts.length != 4) {
+         return null;
+      }
+      World w = Bukkit.getWorld(parts[0]);
+      if (w == null) {
+         return null;
+      }
+      try {
+         int x = Integer.parseInt(parts[1]);
+         int y = Integer.parseInt(parts[2]);
+         int z = Integer.parseInt(parts[3]);
+         return new Location(w, x + 0.5, y, z + 0.5);
+      } catch (NumberFormatException ex) {
+         return null;
+      }
+   }
+
+   private void spawnStartHolograms() {
+      this.removeStartHolograms();
       if (!this.isEnabled() || this.config == null || !this.config.getBoolean("start-hologram.enabled", true)) {
          return;
       }
-      Location start = this.getStartLocation();
-      if (start == null || start.getWorld() == null) {
-         return;
+      double offset = this.config.getDouble("start-hologram.height-offset", 1.75);
+      String title = ClanTopRanking.hexGradient("✦ ENDLOS-PARKOUR ✦", true, "#7dff5a", "#46f2da", "#56ccf2");
+
+      for (String key : new ArrayList<>(this.startPlateKeys)) {
+         Location plateLoc = this.parsePlateKeyLocation(key);
+         if (plateLoc != null && plateLoc.getWorld() != null) {
+            this.spawnHologramAt(plateLoc, offset, title + "\n§eBetrete die Druckplatte zum Starten!\n§8Befehl: §a/parkour §8| Top: §e/parkour top");
+         }
       }
-      // Alte verwaiste Hologramme in der Nähe bereinigen
-      for (Entity e : start.getWorld().getNearbyEntities(start, 4.0, 5.0, 4.0)) {
+
+      Location start = this.getStartLocation();
+      if (start != null && start.getWorld() != null) {
+         String startKey = new BlockPos(start.getBlockX(), start.getBlockY(), start.getBlockZ()).key(start.getWorld().getName());
+         if (!this.startPlateKeys.contains(startKey)) {
+            this.spawnHologramAt(start, offset, title + "\n§7Betrete den Start oder nutze §a/parkour\n§8Top-Liste: §e/parkour top");
+         }
+      }
+   }
+
+   private void spawnHologramAt(Location base, double offset, String legacyLines) {
+      for (Entity e : base.getWorld().getNearbyEntities(base, 3.5, 4.5, 3.5)) {
          if (e.getScoreboardTags().contains(START_HOLO_TAG)) {
             e.remove();
          }
       }
-      double offset = this.config.getDouble("start-hologram.height-offset", 1.75);
-      Location holoLoc = new Location(start.getWorld(), start.getBlockX() + 0.5, start.getBlockY() + offset, start.getBlockZ() + 0.5);
+      Location holoLoc = new Location(base.getWorld(), base.getBlockX() + 0.5, base.getBlockY() + offset, base.getBlockZ() + 0.5);
       try {
-         TextDisplay display = (TextDisplay) start.getWorld().spawnEntity(holoLoc, EntityType.TEXT_DISPLAY);
+         TextDisplay display = (TextDisplay) base.getWorld().spawnEntity(holoLoc, EntityType.TEXT_DISPLAY);
          display.setPersistent(false);
          display.addScoreboardTag(START_HOLO_TAG);
          display.setBillboard(Display.Billboard.CENTER);
          display.setShadowed(true);
          display.setSeeThrough(false);
          display.setBackgroundColor(Color.fromARGB(130, 12, 16, 26));
-         String title = ClanTopRanking.hexGradient("✦ ENDLOS-PARKOUR ✦", true, "#7dff5a", "#46f2da", "#56ccf2");
-         display.text(LEGACY.deserialize(title + "\n§7Betrete den Start oder nutze §a/parkour\n§8Top-Liste: §e/parkour top"));
-         this.startHologram = display;
+         display.text(LEGACY.deserialize(legacyLines));
+         this.startHolograms.add(display);
       } catch (Throwable ignored) {
       }
    }
 
-   private void removeStartHologram() {
-      if (this.startHologram != null && this.startHologram.isValid()) {
-         this.startHologram.remove();
+   private void removeStartHolograms() {
+      for (TextDisplay display : this.startHolograms) {
+         if (display != null && display.isValid()) {
+            display.remove();
+         }
       }
-      this.startHologram = null;
+      this.startHolograms.clear();
    }
 
    // ------------------------------------------------------------------ Endlos-Parkour Lauf-Engine
@@ -396,13 +514,21 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       return playerId != null && this.activeRuns.containsKey(playerId);
    }
 
-   private void startRun(Player player, boolean teleportToStart) {
+   private void startRun(Player player, Location returnLocOverride) {
       if (player == null || !player.isOnline()) {
          return;
       }
-      Location start = this.getStartLocation();
-      if (start == null || start.getWorld() == null) {
-         this.send(player, "&cDer Parkour-Startpunkt ist noch nicht eingerichtet! &8(Admin: &f/parkouradmin setstart&8)");
+
+      boolean hasCustomArea = this.config != null && this.config.getBoolean("area.enabled", false);
+      Location configuredStart = this.getStartLocation();
+      if (!hasCustomArea && configuredStart == null) {
+         this.send(player, "&cDer Parkour-Luftbereich ist noch nicht eingerichtet! &8(Admin: &f/parkouradmin setarea pos1 &8& &fpos2&8)");
+         return;
+      }
+
+      AreaContext area = this.resolveAreaContext(player.getLocation());
+      if (area == null || area.world() == null) {
+         this.send(player, "&cDie Parkour-Welt ist derzeit nicht geladen! Prüfe &f/parkouradmin info&c.");
          return;
       }
 
@@ -411,12 +537,10 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          this.endRun(player, false, false, null);
       }
 
-      World world = start.getWorld();
-      Bounds bounds = this.resolveBounds(start);
-      BlockPos startFloor = new BlockPos(start.getBlockX(), start.getBlockY() - 1, start.getBlockZ());
-      BlockPos firstJump = ParkourEngine.pickNextJump(startFloor, 0, bounds, pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
-      if (firstJump == null) {
-         this.send(player, "&cIm Parkour-Bereich ist kein freier Platz für den nächsten Block! Prüfe &f/parkouradmin setarea&c.");
+      World world = area.world();
+      AirStart airStart = ParkourEngine.pickAirStart(area.bounds(), pos -> this.isFreeWithHeadroom(world, pos), ThreadLocalRandom.current());
+      if (airStart == null) {
+         this.send(player, "&cIm Parkour-Luftbereich wurde kein freier Platz gefunden! Prüfe &f/parkouradmin setarea&c.");
          return;
       }
 
@@ -429,29 +553,40 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          player.setGliding(false);
       }
 
+      BlockPos startBlock = airStart.startBlock();
+      BlockPos firstJump = airStart.firstJump();
+      this.placeSpecificParkourBlock(world, startBlock, Material.GOLD_BLOCK);
       this.placeParkourBlock(world, firstJump, 1);
+
+      Location returnLoc = returnLocOverride != null ? returnLocOverride.clone()
+         : (configuredStart != null ? configuredStart.clone() : player.getLocation().clone());
+
       int bestBefore = this.getBestScore(player.getUniqueId());
-      ActiveRun run = new ActiveRun(player.getUniqueId(), world.getName(), System.currentTimeMillis(), prevFly, bestBefore, startFloor, false, firstJump);
+      ActiveRun run = new ActiveRun(
+         player.getUniqueId(), world.getName(), System.currentTimeMillis(), prevFly, bestBefore,
+         returnLoc, startBlock, true, firstJump
+      );
       this.activeRuns.put(player.getUniqueId(), run);
 
-      if (teleportToStart) {
-         Location tp = start.clone();
-         double dx = (firstJump.x() + 0.5) - tp.getX();
-         double dz = (firstJump.z() + 0.5) - tp.getZ();
-         float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-         tp.setYaw(yaw);
-         tp.setPitch(8.0f);
-         run.internalTeleport = true;
-         player.setFallDistance(0.0f);
-         player.teleport(tp);
-         run.internalTeleport = false;
-      }
+      Location tp = new Location(world, startBlock.x() + 0.5, startBlock.y() + 1.0, startBlock.z() + 0.5);
+      double dx = (firstJump.x() + 0.5) - tp.getX();
+      double dz = (firstJump.z() + 0.5) - tp.getZ();
+      float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+      tp.setYaw(yaw);
+      tp.setPitch(10.0f);
+      run.internalTeleport = true;
+      player.setFallDistance(0.0f);
+      player.teleport(tp);
+      run.internalTeleport = false;
 
       if (this.config.getBoolean("gameplay.sounds", true)) {
          player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, 1.2f);
       }
+      if (this.config.getBoolean("gameplay.particles", true)) {
+         world.spawnParticle(Particle.HAPPY_VILLAGER, new Location(world, firstJump.x() + 0.5, firstJump.y() + 1.15, firstJump.z() + 0.5), 8, 0.25, 0.15, 0.25, 0.0);
+      }
       this.sendActionBar(player, "§a§l✦ PARKOUR GESTARTET! §8| §7Rekord: §e" + ParkourEngine.formatInt(bestBefore));
-      this.send(player, "&aEndlos-Parkour gestartet! &7Spring auf den leuchtenden Block – &f/parkour leave &7zum Beenden.");
+      this.send(player, "&aEndlos-Parkour in der Luft gestartet! &7Spring auf den leuchtenden Block – &f/parkour leave &7zum Beenden.");
    }
 
    private void advanceJump(Player player, ActiveRun run) {
@@ -461,7 +596,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
 
-      // Vorherigen temporären Block sofort rückstandsfrei entfernen
+      // Vorherigen temporären Block (inkl. Luft-Startblock!) sofort rückstandsfrei entfernen
       if (run.currentTemporary && run.currentBlock != null) {
          this.clearParkourBlock(world, run.currentBlock);
       }
@@ -470,9 +605,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       run.currentTemporary = true;
       run.score++;
 
-      Location start = this.getStartLocation();
-      Bounds bounds = start != null && start.getWorld().equals(world)
-         ? this.resolveBounds(start)
+      AreaContext area = this.resolveAreaContext(run.returnLocation);
+      Bounds bounds = (area != null && area.world().equals(world))
+         ? area.bounds()
          : Bounds.normalized(
             run.currentBlock.x() - 30, Math.max(world.getMinHeight() + 2, run.currentBlock.y() - 5), run.currentBlock.z() - 30,
             run.currentBlock.x() + 30, Math.min(world.getMaxHeight() - 4, run.currentBlock.y() + 25), run.currentBlock.z() + 30);
@@ -549,10 +684,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       this.restartCooldowns.put(player.getUniqueId(), System.currentTimeMillis() + cooldownMs);
 
       if (teleportToStart && player.isOnline()) {
-         Location start = this.getStartLocation();
-         if (start != null && start.getWorld() != null) {
+         Location returnLoc = run.returnLocation != null ? run.returnLocation : this.getStartLocation();
+         if (returnLoc != null && returnLoc.getWorld() != null) {
             player.setFallDistance(0.0f);
-            player.teleport(start);
+            player.teleport(returnLoc);
+            this.waitingToLeavePlate.add(player.getUniqueId());
          }
       }
 
@@ -664,6 +800,10 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       if (mat == null || !mat.isBlock()) {
          mat = Material.LIME_CONCRETE;
       }
+      this.placeSpecificParkourBlock(world, pos, mat);
+   }
+
+   private void placeSpecificParkourBlock(World world, BlockPos pos, Material mat) {
       Block b = world.getBlockAt(pos.x(), pos.y(), pos.z());
       b.setType(mat, false);
       this.activeBlockKeys.add(pos.key(world.getName()));
@@ -714,20 +854,31 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
 
-      // Automatischer Start beim Betreten des Startpunkts
-      if (this.config != null && this.config.getBoolean("start-hologram.step-to-start", true)
+      // Prüfen ob Spieler noch auf Druckplatte/Startpunkt steht nach Rückkehr
+      Block feetBlock = to.getBlock();
+      boolean onPlate = this.isRegisteredPlateBlock(feetBlock);
+      Location start = this.getStartLocation();
+      boolean onStartPoint = start != null && start.getWorld().equals(to.getWorld())
+         && to.getBlockX() == start.getBlockX()
+         && Math.abs(to.getY() - start.getY()) <= 0.6
+         && to.getBlockZ() == start.getBlockZ();
+
+      if (!onPlate && !onStartPoint) {
+         this.waitingToLeavePlate.remove(player.getUniqueId());
+         return;
+      }
+      if (this.waitingToLeavePlate.contains(player.getUniqueId())) {
+         return;
+      }
+
+      // Automatischer Start beim Betreten einer goldenen Start-Druckplatte oder des Startpunkts
+      if ((onPlate || (this.config != null && this.config.getBoolean("start-hologram.step-to-start", true) && onStartPoint))
          && this.hasFeaturePermission(player, USE_PERMISSION)
          && player.getGameMode() != GameMode.SPECTATOR) {
-         Location start = this.getStartLocation();
-         if (start != null && start.getWorld().equals(to.getWorld())
-            && to.getBlockX() == start.getBlockX()
-            && Math.abs(to.getY() - start.getY()) <= 0.6
-            && to.getBlockZ() == start.getBlockZ()) {
-            long now = System.currentTimeMillis();
-            long until = this.restartCooldowns.getOrDefault(player.getUniqueId(), 0L);
-            if (now >= until) {
-               this.startRun(player, false);
-            }
+         long now = System.currentTimeMillis();
+         long until = this.restartCooldowns.getOrDefault(player.getUniqueId(), 0L);
+         if (now >= until) {
+            this.startRun(player, to.clone());
          }
       }
    }
@@ -765,6 +916,19 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    @EventHandler(ignoreCancelled = true)
    public void onInteract(PlayerInteractEvent event) {
       Player p = event.getPlayer();
+      if (event.getAction() == Action.PHYSICAL && event.getClickedBlock() != null && this.isRegisteredPlateBlock(event.getClickedBlock())) {
+         if (this.isEnabled() && !this.activeRuns.containsKey(p.getUniqueId())
+            && !this.waitingToLeavePlate.contains(p.getUniqueId())
+            && this.hasFeaturePermission(p, USE_PERMISSION)
+            && p.getGameMode() != GameMode.SPECTATOR) {
+            long now = System.currentTimeMillis();
+            long until = this.restartCooldowns.getOrDefault(p.getUniqueId(), 0L);
+            if (now >= until) {
+               this.startRun(p, p.getLocation().clone());
+            }
+         }
+         return;
+      }
       if (!this.activeRuns.containsKey(p.getUniqueId())) {
          return;
       }
@@ -777,6 +941,26 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          event.setCancelled(true);
          this.send(p, "&cDieses Item ist während des Parkours gesperrt!");
       }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onBlockPlace(BlockPlaceEvent event) {
+      if (!this.isStartPlateItem(event.getItemInHand())) {
+         return;
+      }
+      Player p = event.getPlayer();
+      if (!this.hasFeaturePermission(p, ADMIN_PERMISSION)) {
+         event.setCancelled(true);
+         this.send(p, "&cNur Admins dürfen Parkour-Start-Druckplatten platzieren.");
+         return;
+      }
+      Block b = event.getBlockPlaced();
+      String key = new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName());
+      this.startPlateKeys.add(key);
+      this.saveStartPlatesToConfig();
+      this.spawnStartHolograms();
+      this.send(p, "&aGoldene Parkour-Start-Druckplatte registriert auf &f" + b.getWorld().getName()
+         + " &8(" + b.getX() + ", " + b.getY() + ", " + b.getZ() + ")&a!");
    }
 
    @EventHandler(ignoreCancelled = true)
@@ -814,6 +998,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    public void onQuit(PlayerQuitEvent event) {
       this.endRun(event.getPlayer(), false, false, null);
       this.restartCooldowns.remove(event.getPlayer().getUniqueId());
+      this.waitingToLeavePlate.remove(event.getPlayer().getUniqueId());
    }
 
    @EventHandler
@@ -824,25 +1009,46 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onBlockBreak(BlockBreakEvent event) {
       Block b = event.getBlock();
-      if (this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName()))) {
+      String key = new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName());
+      if (this.activeBlockKeys.contains(key)) {
          event.setCancelled(true);
+         return;
+      }
+      if (this.startPlateKeys.contains(key)) {
+         Player p = event.getPlayer();
+         if (!this.hasFeaturePermission(p, ADMIN_PERMISSION)) {
+            event.setCancelled(true);
+            this.send(p, "&cDu kannst diese Parkour-Start-Druckplatte nicht abbauen.");
+            return;
+         }
+         this.startPlateKeys.remove(key);
+         this.saveStartPlatesToConfig();
+         this.spawnStartHolograms();
+         this.send(p, "&eGoldene Parkour-Start-Druckplatte entfernt.");
       }
    }
 
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onBlockExplode(BlockExplodeEvent event) {
-      event.blockList().removeIf(b -> this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName())));
+      event.blockList().removeIf(b -> {
+         String k = new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName());
+         return this.activeBlockKeys.contains(k) || this.startPlateKeys.contains(k);
+      });
    }
 
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onEntityExplode(EntityExplodeEvent event) {
-      event.blockList().removeIf(b -> this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName())));
+      event.blockList().removeIf(b -> {
+         String k = new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName());
+         return this.activeBlockKeys.contains(k) || this.startPlateKeys.contains(k);
+      });
    }
 
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onPistonExtend(BlockPistonExtendEvent event) {
       for (Block b : event.getBlocks()) {
-         if (this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName()))) {
+         String k = new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName());
+         if (this.activeBlockKeys.contains(k) || this.startPlateKeys.contains(k)) {
             event.setCancelled(true);
             return;
          }
@@ -852,7 +1058,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
    public void onPistonRetract(BlockPistonRetractEvent event) {
       for (Block b : event.getBlocks()) {
-         if (this.activeBlockKeys.contains(new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName()))) {
+         String k = new BlockPos(b.getX(), b.getY(), b.getZ()).key(b.getWorld().getName());
+         if (this.activeBlockKeys.contains(k) || this.startPlateKeys.contains(k)) {
             event.setCancelled(true);
             return;
          }
@@ -1259,9 +1466,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
       this.putSortBtn(holder, 48, Material.FEATHER, SortMode.BEST, mode, player);
       this.putSortBtn(holder, 49, Material.CLOCK, SortMode.WEEK, mode, player);
-      putGui(holder, 50, guiItem(Material.LIME_DYE, "§a§lParkour starten", List.of("§7Teleportiert dich zum Start", "§7und beginnt direkt einen Lauf!"), true), () -> {
+      putGui(holder, 50, guiItem(Material.LIME_DYE, "§a§lParkour starten", List.of("§7Teleportiert dich in die Luft", "§7und beginnt direkt einen Lauf!"), true), () -> {
          player.closeInventory();
-         this.startRun(player, true);
+         this.startRun(player, null);
       });
       putGui(holder, 52, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
 
@@ -1407,7 +1614,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
                this.send(sender, "&cNur Spieler können Parkour starten.");
                return true;
             }
-            this.startRun(p, true);
+            this.startRun(p, null);
             return true;
          }
          case "leave":
@@ -1477,11 +1684,54 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
       if (args.length == 0) {
-         this.send(sender, "&7Verwendung: &f/parkouradmin <setstart|setarea <pos1|pos2|clear>|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>");
+         this.send(sender, "&7Verwendung: &f/parkouradmin <giveplate [Spieler] [Menge]|setarea <pos1|pos2|clear>|setstart|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>");
          return;
       }
       String sub = args[0].toLowerCase(Locale.ROOT);
       switch (sub) {
+         case "giveplate":
+         case "giveplatte":
+         case "plate":
+         case "druckplatte": {
+            Player target;
+            int amount = 1;
+            if (args.length >= 2) {
+               target = Bukkit.getPlayerExact(args[1]);
+               if (target == null) {
+                  try {
+                     amount = Integer.parseInt(args[1]);
+                     target = sender instanceof Player p ? p : null;
+                  } catch (NumberFormatException ex) {
+                     this.send(sender, "&cSpieler nicht online: &f" + args[1]);
+                     return;
+                  }
+               } else if (args.length >= 3) {
+                  try {
+                     amount = Integer.parseInt(args[2]);
+                  } catch (NumberFormatException ex) {
+                     this.send(sender, "&cUngültige Menge: &f" + args[2]);
+                     return;
+                  }
+               }
+            } else if (sender instanceof Player p) {
+               target = p;
+            } else {
+               this.send(sender, "&7Verwendung: &f/parkouradmin giveplate <Spieler> [Menge]");
+               return;
+            }
+            if (target == null) {
+               this.send(sender, "&7Verwendung: &f/parkouradmin giveplate <Spieler> [Menge]");
+               return;
+            }
+            amount = Math.max(1, Math.min(64, amount));
+            ItemStack plate = this.createStartPlateItem(amount);
+            Map<Integer, ItemStack> leftover = target.getInventory().addItem(plate);
+            for (ItemStack drop : leftover.values()) {
+               target.getWorld().dropItemNaturally(target.getLocation(), drop);
+            }
+            this.send(sender, "&aDu hast &e" + target.getName() + " &6" + amount + "x Parkour-Start-Druckplatte &agegeben! &7Einfach platzieren zum Aktivieren.");
+            return;
+         }
          case "setstart": {
             if (!(sender instanceof Player p)) {
                this.send(sender, "&cNur Spieler können den Startpunkt setzen.");
@@ -1495,8 +1745,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             this.config.set("start.yaw", (double) loc.getYaw());
             this.config.set("start.pitch", (double) loc.getPitch());
             this.save();
-            this.spawnStartHologram();
-            this.send(p, "&aParkour-Startpunkt gesetzt auf &f" + loc.getWorld().getName()
+            this.spawnStartHolograms();
+            this.send(p, "&aParkour-Rückkehr-/Startpunkt gesetzt auf &f" + loc.getWorld().getName()
                + " &8(" + loc.getBlockX() + ", " + loc.getBlockY() + ", " + loc.getBlockZ() + ")&a!");
             return;
          }
@@ -1577,9 +1827,16 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          case "info": {
             Location start = this.getStartLocation();
             this.send(sender, "&a&lParkour-Status:");
-            this.send(sender, "&7Startpunkt: " + (start == null ? "&cNicht gesetzt" : "&f" + start.getWorld().getName()
+            if (this.config.getBoolean("area.enabled", false)) {
+               this.send(sender, "&7Luft-Bereich: &aAktiv &8(" + this.config.getString("area.pos1.world", "?") + ": "
+                  + this.config.getInt("area.pos1.x") + "," + this.config.getInt("area.pos1.y") + "," + this.config.getInt("area.pos1.z")
+                  + " bis " + this.config.getInt("area.pos2.x") + "," + this.config.getInt("area.pos2.y") + "," + this.config.getInt("area.pos2.z") + ")");
+            } else {
+               this.send(sender, "&7Luft-Bereich: &7Standard-Radius (" + this.config.getInt("area.default-radius", 35) + " Blöcke)");
+            }
+            this.send(sender, "&7Goldene Start-Druckplatten: &6" + this.startPlateKeys.size());
+            this.send(sender, "&7Rückkehr-/Startpunkt: " + (start == null ? "&7Dynamisch (Start-Position)" : "&f" + start.getWorld().getName()
                + " (" + start.getBlockX() + ", " + start.getBlockY() + ", " + start.getBlockZ() + ")"));
-            this.send(sender, "&7Bereich: " + (this.config.getBoolean("area.enabled", false) ? "&aEigener 3D-Bereich" : "&7Standard-Radius (" + this.config.getInt("area.default-radius", 35) + " Blöcke)"));
             this.send(sender, "&7Speicher: " + (this.dbActive && this.dbCfg != null ? "&aDatenbank &8(" + this.dbCfg.shown() + ")" : "&7Lokal (scores.yml)"));
             this.send(sender, "&7Aktive Läufe: &e" + this.activeRuns.size() + " &8| &7Spieler mit Rekord: &f" + this.scores.size());
             return;
@@ -1590,7 +1847,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             return;
          }
          default:
-            this.send(sender, "&7Verwendung: &f/parkouradmin <setstart|setarea <pos1|pos2|clear>|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>");
+            this.send(sender, "&7Verwendung: &f/parkouradmin <giveplate [Spieler] [Menge]|setarea <pos1|pos2|clear>|setstart|setscore <Spieler> <Sprünge>|reset <Spieler|all>|info|reload>");
       }
    }
 
@@ -1607,9 +1864,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             return List.of();
          }
          if (args.length == 1) {
-            out.addAll(Arrays.asList("setstart", "setarea", "setscore", "reset", "info", "reload"));
+            out.addAll(Arrays.asList("giveplate", "setarea", "setstart", "setscore", "reset", "info", "reload"));
          } else if (args.length == 2 && args[0].equalsIgnoreCase("setarea")) {
             out.addAll(Arrays.asList("pos1", "pos2", "clear"));
+         } else if (args.length == 2 && (args[0].equalsIgnoreCase("giveplate") || args[0].equalsIgnoreCase("giveplatte"))) {
+            for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());
          } else if (args.length == 2 && (args[0].equalsIgnoreCase("setscore") || args[0].equalsIgnoreCase("reset"))) {
             if (args[0].equalsIgnoreCase("reset")) out.add("all");
             for (Player p : Bukkit.getOnlinePlayers()) out.add(p.getName());

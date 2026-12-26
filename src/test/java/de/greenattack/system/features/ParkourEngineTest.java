@@ -68,6 +68,18 @@ final class ParkourEngineTest {
    }
 
    @Test
+   void pickAirStartFindsAirBlockAndJumpableFirstTargetInsideArea() {
+      Bounds airBox = Bounds.normalized(238, 188, 260, 280, 210, 301);
+      Random rng = new Random(99L);
+      ParkourEngine.AirStart start = ParkourEngine.pickAirStart(airBox, pos -> true, rng);
+      assertNotNull(start, "Muss freien Luft-Startblock + 1. Sprungblock im Bereich finden");
+      assertTrue(airBox.contains(start.startBlock().x(), start.startBlock().y(), start.startBlock().z()));
+      assertTrue(airBox.contains(start.firstJump().x(), start.firstJump().y(), start.firstJump().z()));
+      assertNotEquals(start.startBlock(), start.firstJump());
+      assertTrue(ParkourEngine.isJumpable(start.startBlock(), start.firstJump()));
+   }
+
+   @Test
    void rankingSortsBestAndWeeklyWithIsoWeekReset() {
       UUID a = UUID.randomUUID();
       UUID b = UUID.randomUUID();

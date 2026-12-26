@@ -108,7 +108,94 @@ public final class ParkourEngine {
    public record TopPlaceholderQuery(SortMode mode, int rank, String field) {
    }
 
+   public record AirStart(BlockPos startBlock, BlockPos firstJump) {
+   }
+
    private ParkourEngine() {
+   }
+
+   /**
+    * Sucht einen sicheren Start-Block mitten in freier Luft innerhalb von bounds, von dem aus
+    * direkt ein garantierter erster Sprungblock innerhalb von bounds erreichbar ist.
+    */
+   public static AirStart pickAirStart(Bounds bounds, Predicate<BlockPos> isFreeWithHeadroom, Random rng) {
+      if (bounds == null || isFreeWithHeadroom == null) {
+         return null;
+      }
+      Random random = rng == null ? new Random() : rng;
+
+      int spanX = Math.max(0, bounds.maxX() - bounds.minX());
+      int spanY = Math.max(0, bounds.maxY() - bounds.minY());
+      int spanZ = Math.max(0, bounds.maxZ() - bounds.minZ());
+
+      int marginX = spanX >= 8 ? 3 : (spanX >= 4 ? 1 : 0);
+      int marginZ = spanZ >= 8 ? 3 : (spanZ >= 4 ? 1 : 0);
+      int prefMinX = bounds.minX() + marginX;
+      int prefMaxX = bounds.maxX() - marginX;
+      int prefMinZ = bounds.minZ() + marginZ;
+      int prefMaxZ = bounds.maxZ() - marginZ;
+      // Bevorzugt im unteren bis mittleren Bereich der Luftbox starten, damit nach oben genug Platz bleibt
+      int prefMinY = bounds.minY() + Math.min(2, spanY / 4);
+      int prefMaxY = Math.max(prefMinY, bounds.minY() + Math.max(1, (spanY * 2) / 3));
+
+      // 1. Bevorzugter Innenbereich (Zufallsstichproben)
+      for (int attempt = 0; attempt < 80; attempt++) {
+         int x = prefMinX + (prefMaxX > prefMinX ? random.nextInt(prefMaxX - prefMinX + 1) : 0);
+         int y = prefMinY + (prefMaxY > prefMinY ? random.nextInt(prefMaxY - prefMinY + 1) : 0);
+         int z = prefMinZ + (prefMaxZ > prefMinZ ? random.nextInt(prefMaxZ - prefMinZ + 1) : 0);
+         AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, isFreeWithHeadroom, random);
+         if (found != null) {
+            return found;
+         }
+      }
+
+      // 2. Gesamte Box (Zufallsstichproben)
+      for (int attempt = 0; attempt < 100; attempt++) {
+         int x = bounds.minX() + (spanX > 0 ? random.nextInt(spanX + 1) : 0);
+         int y = bounds.minY() + (spanY > 0 ? random.nextInt(spanY + 1) : 0);
+         int z = bounds.minZ() + (spanZ > 0 ? random.nextInt(spanZ + 1) : 0);
+         AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, isFreeWithHeadroom, random);
+         if (found != null) {
+            return found;
+         }
+      }
+
+      // 3. Deterministischer Fallback-Scan (grobes Raster, dann fein)
+      int stepX = Math.max(1, spanX / 12);
+      int stepY = Math.max(1, spanY / 8);
+      int stepZ = Math.max(1, spanZ / 12);
+      for (int y = bounds.minY(); y <= bounds.maxY(); y += stepY) {
+         for (int x = bounds.minX(); x <= bounds.maxX(); x += stepX) {
+            for (int z = bounds.minZ(); z <= bounds.maxZ(); z += stepZ) {
+               AirStart found = tryAirStartAt(new BlockPos(x, y, z), bounds, isFreeWithHeadroom, random);
+               if (found != null) {
+                  return found;
+               }
+            }
+         }
+      }
+      return null;
+   }
+
+   private static AirStart tryAirStartAt(BlockPos startBlock, Bounds bounds,
+                                         Predicate<BlockPos> isFreeWithHeadroom, Random random) {
+      if (!bounds.contains(startBlock.x(), startBlock.y(), startBlock.z())) {
+         return null;
+      }
+      if (!isFreeWithHeadroom.test(startBlock)) {
+         return null;
+      }
+      BlockPos firstJump = pickNextJump(
+         startBlock,
+         0,
+         bounds,
+         pos -> !pos.equals(startBlock) && isFreeWithHeadroom.test(pos),
+         random
+      );
+      if (firstJump == null) {
+         return null;
+      }
+      return new AirStart(startBlock, firstJump);
    }
 
    /**

@@ -1081,7 +1081,7 @@ public final class HelpMenuGui implements Listener {
                 perm(CookieClickerFeature.ADMIN_PERMISSION)));
 
         list.add(new CommandEntry("parkouradmin", "parkouradmin", Category.ADMIN, Material.GOLDEN_BOOTS,
-                "Konfiguriert Endlos-Parkour Start, Bereich & Scores.", "/parkouradmin <setstart|setarea|setscore|reset|info|reload>", List.of("pkadmin"), false, true,
+                "Konfiguriert Parkour-Luftbereich, Druckplatte & Scores.", "/parkouradmin <giveplate|setarea|setstart|setscore|info>", List.of("pkadmin"), false, true,
                 () -> this.isFeatureEnabled(this.plugin.getParkourFeature()),
                 perm(ParkourFeature.ADMIN_PERMISSION)));
 
