@@ -285,9 +285,9 @@ commands:
     aliases: [quest, aufgaben]
     usage: /quests [daily|weekly|reload|reroll|reset]
   trade:
-    description: Startet einen sicheren Split-Screen-Handel für Items und Geld (freie Amboss-Eingabe).
+    description: Startet einen sicheren Split-Screen-Handel für Items und Geld inkl. Abholfach (/trade claim).
     aliases: [handeln]
-    usage: /trade <Spieler|accept|deny|toggle>
+    usage: /trade <Spieler|accept|deny|claim|toggle>
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.

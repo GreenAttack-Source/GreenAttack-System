@@ -805,7 +805,7 @@ public final class HelpMenuGui implements Listener {
                 perm(QuestFeature.USE_PERMISSION)));
 
         list.add(new CommandEntry("trade", "trade", Category.ECONOMY, Material.EMERALD,
-                "Sicherer Spieler-Handel für Items & Geld.", "/trade <Spieler|accept|deny|toggle>", List.of("handeln"), false, false,
+                "Sicherer Spieler-Handel für Items & Geld.", "/trade <Spieler|accept|deny|claim|toggle>", List.of("handeln"), false, false,
                 () -> this.isFeatureEnabled(this.plugin.getTradeFeature()),
                 perm(TradeFeature.USE_PERMISSION)));
 

@@ -2,6 +2,8 @@ package de.greenattack.system.features;
 
 import de.greenattack.system.GreenAttackSystemPlugin;
 import de.greenattack.system.economy.EconomyService;
+import java.io.File;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,6 +26,8 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -34,6 +38,7 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -140,8 +145,10 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
    }
 
    private final NamespacedKey anvilDummyKey;
+   private final File claimsFile;
    private final Map<UUID, PendingRequest> incomingRequests = new ConcurrentHashMap<>();
    private final Map<UUID, TradeSession> activeSessions = new HashMap<>();
+   private final Map<UUID, List<ItemStack>> pendingClaims = new ConcurrentHashMap<>();
    private final Map<UUID, Inventory> moneyAnvils = new ConcurrentHashMap<>();
    private final Set<UUID> switchingToAnvil = ConcurrentHashMap.newKeySet();
    private final Set<UUID> returningFromAnvil = ConcurrentHashMap.newKeySet();
@@ -150,9 +157,11 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
    public TradeFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "trade");
       this.anvilDummyKey = new NamespacedKey(plugin, "trade_anvil_dummy");
+      this.claimsFile = this.featureFile("claims.yml");
       if (ConfigDefaults.merge(plugin, this.config, "features/trade/config.yml")) {
          this.save();
       }
+      this.loadClaimsFromYaml();
       Bukkit.getPluginManager().registerEvents(this, plugin);
    }
 
@@ -161,6 +170,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       if (ConfigDefaults.merge(this.plugin, this.config, "features/trade/config.yml")) {
          this.save();
       }
+      this.loadClaimsFromYaml();
       if (!this.isEnabled()) {
          this.cancelAllSessions("&cHandelssystem wurde deaktiviert.");
       }
@@ -168,6 +178,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
 
    public void shutdownFeature() {
       this.cancelAllSessions("&cHandel durch Server-Neustart abgebrochen – alle Items wurden zurückgegeben.");
+      this.saveClaimsToYaml();
    }
 
    public static int leftSlotToIndex(int rawSlot) {
@@ -238,7 +249,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          return true;
       }
       if (args.length == 0) {
-         this.send(player, "&7Verwendung: &f/trade <Spieler> &8| &f/trade accept &8| &f/trade deny &8| &f/trade toggle");
+         this.send(player, "&7Verwendung: &f/trade <Spieler> &8| &f/trade accept &8| &f/trade deny &8| &f/trade claim &8| &f/trade toggle");
          return true;
       }
 
@@ -250,6 +261,10 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
             this.tradeDisabledPlayers.add(player.getUniqueId());
             this.send(player, "&eHandelsanfragen wurden für dich deaktiviert.");
          }
+         return true;
+      }
+      if (sub.equals("claim") || sub.equals("abholen") || sub.equals("collect") || sub.equals("items")) {
+         this.handleClaim(player);
          return true;
       }
       if (sub.equals("accept")) {
@@ -380,7 +395,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          return List.of();
       }
       String partial = args[0].toLowerCase(Locale.ROOT);
-      List<String> list = new ArrayList<>(List.of("accept", "deny", "toggle"));
+      List<String> list = new ArrayList<>(List.of("accept", "deny", "claim", "toggle"));
       for (Player p : Bukkit.getOnlinePlayers()) {
          if (!(sender instanceof Player self && self.getUniqueId().equals(p.getUniqueId()))) {
             list.add(p.getName());
@@ -771,21 +786,22 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       this.activeSessions.remove(session.playerA);
       this.activeSessions.remove(session.playerB);
 
-      this.cleanupPlayerOnCancel(Bukkit.getPlayer(session.playerA), session.itemsA, notice);
-      this.cleanupPlayerOnCancel(Bukkit.getPlayer(session.playerB), session.itemsB, notice);
+      this.cleanupPlayerOnCancel(session.playerA, Bukkit.getPlayer(session.playerA), session.itemsA, notice);
+      this.cleanupPlayerOnCancel(session.playerB, Bukkit.getPlayer(session.playerB), session.itemsB, notice);
    }
 
-   private void cleanupPlayerOnCancel(Player player, ItemStack[] returnItems, String notice) {
-      if (player == null) {
+   private void cleanupPlayerOnCancel(UUID playerId, Player player, ItemStack[] returnItems, String notice) {
+      this.switchingToAnvil.remove(playerId);
+      this.returningFromAnvil.remove(playerId);
+      if (player == null || !player.isOnline()) {
+         this.storeAllInClaimBox(playerId, returnItems);
+         this.moneyAnvils.remove(playerId);
          return;
       }
-      UUID id = player.getUniqueId();
-      Inventory trackedAnvil = this.moneyAnvils.remove(id);
+      Inventory trackedAnvil = this.moneyAnvils.remove(playerId);
       if (trackedAnvil != null) {
          this.clearAnvilSafely(trackedAnvil, player);
       }
-      this.switchingToAnvil.remove(id);
-      this.returningFromAnvil.remove(id);
       this.giveItemsSafely(player, returnItems);
 
       Inventory top = player.getOpenInventory().getTopInventory();
@@ -813,6 +829,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       if (player == null || items == null) {
          return;
       }
+      List<ItemStack> overflowItems = new ArrayList<>();
       for (int i = 0; i < items.length; i++) {
          ItemStack item = items[i];
          items[i] = null;
@@ -821,8 +838,177 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          }
          Map<Integer, ItemStack> overflow = player.getInventory().addItem(item);
          for (ItemStack extra : overflow.values()) {
-            player.getWorld().dropItemNaturally(player.getLocation(), extra);
+            if (extra != null && !extra.getType().isAir()) {
+               overflowItems.add(extra.clone());
+            }
          }
+      }
+      if (!overflowItems.isEmpty()) {
+         this.addToClaimBox(player.getUniqueId(), overflowItems);
+         this.sendClaimNotice(player, overflowItems.size(), true);
+      }
+   }
+
+   private void storeAllInClaimBox(UUID playerId, ItemStack[] items) {
+      if (playerId == null || items == null) {
+         return;
+      }
+      List<ItemStack> saved = new ArrayList<>();
+      for (int i = 0; i < items.length; i++) {
+         ItemStack item = items[i];
+         items[i] = null;
+         if (item != null && !item.getType().isAir()) {
+            saved.add(item.clone());
+         }
+      }
+      if (!saved.isEmpty()) {
+         this.addToClaimBox(playerId, saved);
+      }
+   }
+
+   private void addToClaimBox(UUID playerId, List<ItemStack> items) {
+      if (playerId == null || items == null || items.isEmpty()) {
+         return;
+      }
+      List<ItemStack> box = this.pendingClaims.computeIfAbsent(playerId, k -> new ArrayList<>());
+      synchronized (box) {
+         for (ItemStack item : items) {
+            if (item != null && !item.getType().isAir()) {
+               box.add(item.clone());
+            }
+         }
+      }
+      this.saveClaimsToYaml();
+   }
+
+   private void handleClaim(Player player) {
+      UUID id = player.getUniqueId();
+      List<ItemStack> box = this.pendingClaims.get(id);
+      if (box == null) {
+         this.send(player, "&7Du hast derzeit keine offenen Items im Trade-Abholfach.");
+         return;
+      }
+      List<ItemStack> snapshot;
+      synchronized (box) {
+         if (box.isEmpty()) {
+            this.pendingClaims.remove(id);
+            this.send(player, "&7Du hast derzeit keine offenen Items im Trade-Abholfach.");
+            return;
+         }
+         snapshot = new ArrayList<>(box);
+         box.clear();
+      }
+
+      List<ItemStack> remaining = new ArrayList<>();
+      int claimedStacks = 0;
+      for (ItemStack stack : snapshot) {
+         if (stack == null || stack.getType().isAir()) {
+            continue;
+         }
+         Map<Integer, ItemStack> overflow = player.getInventory().addItem(stack.clone());
+         if (overflow.isEmpty()) {
+            claimedStacks++;
+         } else {
+            for (ItemStack left : overflow.values()) {
+               if (left != null && !left.getType().isAir()) {
+                  remaining.add(left.clone());
+               }
+            }
+         }
+      }
+
+      if (remaining.isEmpty()) {
+         this.pendingClaims.remove(id);
+         this.saveClaimsToYaml();
+         player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, 0.9f, 1.2f);
+         this.send(player, "&a&l✔ &aAlle &e" + claimedStacks + " Item-Stapel &aaus deinem Trade-Abholfach wurden ins Inventar gelegt!");
+      } else {
+         this.pendingClaims.put(id, remaining);
+         this.saveClaimsToYaml();
+         if (claimedStacks > 0) {
+            player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, 0.8f, 1.1f);
+            this.send(player, "&e" + claimedStacks + " Item-Stapel abgeholt! &7Noch &f" + remaining.size()
+               + " &7im Abholfach – mach Platz frei und nutze erneut &f/trade claim&7.");
+         } else {
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.75f, 1.0f);
+            this.send(player, "&cDein Inventar ist noch voll! &7Mach Platz frei und nutze &f/trade claim &8(&f"
+               + remaining.size() + " Item-Stapel warten&8)&7.");
+         }
+      }
+   }
+
+   private void sendClaimNotice(Player player, int count, boolean fromFullInventory) {
+      if (fromFullInventory) {
+         this.send(player, "&eDein Inventar war voll! &f" + count + " Item-Stapel &7wurden sicher in deinem Abholfach gespeichert.");
+      } else {
+         this.send(player, "&eDu hast noch &f" + count + " Item-Stapel &eim Trade-Abholfach.");
+      }
+      LegacyComponentSerializer section = LegacyComponentSerializer.legacySection();
+      Component prefixComponent = section.deserialize(this.prefix());
+      Component claimButton = section.deserialize(color("&a[Items abholen]"))
+         .clickEvent(ClickEvent.runCommand("/trade claim"))
+         .hoverEvent(HoverEvent.showText(LEGACY.deserialize("&aKlicke um &f/trade claim &aauszuführen")));
+      Component hint = section.deserialize(color(" &8(&f/trade claim&8)"));
+      player.sendMessage(prefixComponent.append(claimButton).append(hint));
+   }
+
+   public int pendingClaimCount(UUID playerId) {
+      List<ItemStack> box = playerId == null ? null : this.pendingClaims.get(playerId);
+      if (box == null) {
+         return 0;
+      }
+      synchronized (box) {
+         return box.size();
+      }
+   }
+
+   private void loadClaimsFromYaml() {
+      this.pendingClaims.clear();
+      if (!this.claimsFile.isFile()) {
+         return;
+      }
+      YamlConfiguration yml = YamlConfiguration.loadConfiguration(this.claimsFile);
+      ConfigurationSection sec = yml.getConfigurationSection("claims");
+      if (sec == null) {
+         return;
+      }
+      for (String rawUuid : sec.getKeys(false)) {
+         try {
+            UUID id = UUID.fromString(rawUuid);
+            List<?> rawList = yml.getList("claims." + rawUuid);
+            if (rawList == null || rawList.isEmpty()) {
+               continue;
+            }
+            List<ItemStack> items = new ArrayList<>();
+            for (Object entry : rawList) {
+               if (entry instanceof ItemStack stack && !stack.getType().isAir()) {
+                  items.add(stack.clone());
+               }
+            }
+            if (!items.isEmpty()) {
+               this.pendingClaims.put(id, items);
+            }
+         } catch (IllegalArgumentException ignored) {
+         }
+      }
+   }
+
+   private void saveClaimsToYaml() {
+      YamlConfiguration yml = new YamlConfiguration();
+      for (Map.Entry<UUID, List<ItemStack>> e : this.pendingClaims.entrySet()) {
+         List<ItemStack> snapshot;
+         synchronized (e.getValue()) {
+            snapshot = new ArrayList<>(e.getValue());
+         }
+         if (!snapshot.isEmpty()) {
+            yml.set("claims." + e.getKey(), snapshot);
+         }
+      }
+      try {
+         this.claimsFile.getParentFile().mkdirs();
+         yml.save(this.claimsFile);
+      } catch (IOException ex) {
+         this.plugin.getLogger().warning("Konnte features/trade/claims.yml nicht speichern: " + ex.getMessage());
       }
    }
 
@@ -935,8 +1121,17 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
             ItemStack returning = myItems[idx];
             myItems[idx] = null;
             Map<Integer, ItemStack> overflow = player.getInventory().addItem(returning);
-            for (ItemStack extra : overflow.values()) {
-               player.getWorld().dropItemNaturally(player.getLocation(), extra);
+            if (!overflow.isEmpty()) {
+               List<ItemStack> extras = new ArrayList<>();
+               for (ItemStack extra : overflow.values()) {
+                  if (extra != null && !extra.getType().isAir()) {
+                     extras.add(extra.clone());
+                  }
+               }
+               if (!extras.isEmpty()) {
+                  this.addToClaimBox(id, extras);
+                  this.sendClaimNotice(player, extras.size(), true);
+               }
             }
             this.invalidateReadiness(session);
             this.renderSession(session);
@@ -1038,6 +1233,25 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
             return;
          }
          this.cancelSession(holder.session, "&eHandel abgebrochen – &f" + player.getName() + " &ehat das Fenster geschlossen.");
+      }
+   }
+
+   @EventHandler
+   public void onPlayerJoin(PlayerJoinEvent event) {
+      if (!this.isEnabled()) {
+         return;
+      }
+      Player player = event.getPlayer();
+      int count = this.pendingClaimCount(player.getUniqueId());
+      if (count > 0 && this.plugin.isEnabled()) {
+         Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+            if (player.isOnline()) {
+               int current = this.pendingClaimCount(player.getUniqueId());
+               if (current > 0) {
+                  this.sendClaimNotice(player, current, false);
+               }
+            }
+         }, 40L);
       }
    }
 
