@@ -1904,11 +1904,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
 
       this.putSortBtn(holder, 48, Material.FEATHER, SortMode.BEST, mode, player);
-      this.putSortBtn(holder, 49, Material.CLOCK, SortMode.WEEK, mode, player);
-      putGui(holder, 50, guiItem(Material.LIME_DYE, "§a§lParkour starten", List.of("§7Öffnet die Schwierigkeits-Auswahl", "§7(Dynamisch oder Stufe 1–10)!"), true), () -> {
+      putGui(holder, 49, guiItem(Material.LIME_DYE, "§a§lParkour starten", List.of("§7Öffnet die Schwierigkeits-Auswahl", "§7(Dynamisch oder Stufe 1–10)!"), true), () -> {
          player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
          this.openDifficultyGui(player, player.getLocation().clone(), false);
       });
+      this.putSortBtn(holder, 50, Material.CLOCK, SortMode.WEEK, mode, player);
       putGui(holder, 52, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
 
       if (page < maxPages) {
