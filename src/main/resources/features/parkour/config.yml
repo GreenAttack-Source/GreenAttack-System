@@ -8,20 +8,10 @@ enabled: true
 #   3. /pk setreturn (/parkour setreturn) -> (optional) Rückpunkt NUR für Druckplatten-Starts
 # ---------------------------------------------------------------------------
 
-# Optionale eigene MySQL-/MariaDB-Datenbank für netzwerkweite Parkour-Highscores
-# Hinweis: Ist MySqlPlayerBridge (MPB) mit sync.parkour: true aktiv, synchronisiert Parkour
-# automatisch über MPB – eine separate Datenbank-Konfiguration hier ist dann nicht nötig!
-database:
-  enabled: false
-  type: mysql          # mysql oder mariadb
-  host: localhost
-  port: 3306
-  name: greenattack
-  user: ""
-  password: ""
-  table-prefix: ga_
-  jdbc-url: ""
-  sync-interval-seconds: 20
+# Netzwerkweiter Highscore-Sync läuft ausschließlich über MySqlPlayerBridge
+# (features/mysqlplayerbridge/config.yml -> sync.parkour: true).
+# Ist MPB deaktiviert, wird automatisch lokal in features/parkour/scores.yml gespeichert.
+sync-interval-seconds: 20
 
 # Material der Parkour-Start-Druckplatte (Standard: POLISHED_BLACKSTONE_PRESSURE_PLATE)
 start-plate:
