@@ -276,6 +276,18 @@ commands:
     description: Administrative Verwaltung mobiler Rucksäcke (open, info, setrows, addrows, clear, reset, sync, reload).
     aliases: [bpadmin, rucksackadmin]
     usage: /bpadmin <open|info|setrows|addrows|clear|reset|sync|reload> [Spieler] [Wert]
+  daily:
+    description: Öffnet den 28-Tage-Kalender für tägliche Belohnungen und deine Login-Streak.
+    aliases: [belohnung, streak]
+    usage: /daily [reload|reset|setstreak]
+  quests:
+    description: Öffnet das GUI für tägliche und wöchentliche Quests (Geld-Belohnungen via /eco give).
+    aliases: [quest, aufgaben]
+    usage: /quests [daily|weekly|reload|reroll|reset]
+  trade:
+    description: Startet einen sicheren Split-Screen-Handel für Items, Geld und Kristalle.
+    aliases: [handeln]
+    usage: /trade <Spieler|accept|deny|toggle>
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
@@ -344,6 +356,11 @@ permissions:
       system.kristallshop.admin: true
       system.backpack.use: true
       system.backpack.admin: true
+      system.daily.use: true
+      system.daily.admin: true
+      system.quests.use: true
+      system.quests.admin: true
+      system.trade.use: true
       system.konto.use: true
       system.konto.admin: true
       system.parkour.use: true
@@ -1110,3 +1127,18 @@ permissions:
   system.backpack.admin:
     description: Erlaubt alle Admin-Befehle für mobile Rucksäcke (/bpadmin open, info, setrows, addrows, clear, reset, sync, reload).
     default: op
+  system.daily.use:
+    description: Erlaubt das Abholen täglicher Belohnungen über /daily.
+    default: true
+  system.daily.admin:
+    description: Administrative Verwaltung der täglichen Belohnungen (/daily reset, setstreak, reload).
+    default: op
+  system.quests.use:
+    description: Erlaubt das Nutzen der täglichen & wöchentlichen Quests (/quests).
+    default: true
+  system.quests.admin:
+    description: Administrative Verwaltung der Quests (/quests reload, reroll, reset).
+    default: op
+  system.trade.use:
+    description: Erlaubt sicheren Spieler-Handel über /trade.
+    default: true

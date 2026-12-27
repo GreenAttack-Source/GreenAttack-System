@@ -1276,6 +1276,12 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
 
       Player winner = Bukkit.getPlayer(winnerId);
       Player loser = Bukkit.getPlayer(loserId);
+      if (winner != null) {
+         QuestFeature quests = this.plugin.getQuestFeature();
+         if (quests != null) {
+            quests.recordProgress(winner, QuestEngine.QuestType.DUEL_WINS, 1L);
+         }
+      }
       PlayerSnapshot winnerSnap = duel.snapshotOf(winnerId);
       PlayerSnapshot loserSnap = duel.snapshotOf(loserId);
 

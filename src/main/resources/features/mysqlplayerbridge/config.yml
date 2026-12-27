@@ -44,6 +44,8 @@ sync:
   konto: true
   kristallshop: true
   backpack: true
+  daily: true
+  quests: true
 
 syncTask:
   delay: 90

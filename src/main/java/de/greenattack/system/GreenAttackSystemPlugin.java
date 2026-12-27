@@ -22,8 +22,11 @@ import de.greenattack.system.features.HauptWorldCommand;
 import de.greenattack.system.features.HomeFeature;
 import de.greenattack.system.features.ISignFeature;
 import de.greenattack.system.features.ItemDatabaseFeature;
+import de.greenattack.system.features.DailyFeature;
 import de.greenattack.system.features.KristallFeature;
 import de.greenattack.system.features.KristallShopFeature;
+import de.greenattack.system.features.QuestFeature;
+import de.greenattack.system.features.TradeFeature;
 import de.greenattack.system.features.KitFeature;
 import de.greenattack.system.features.KontoFeature;
 import de.greenattack.system.features.MarketFeature;
@@ -88,9 +91,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class GreenAttackSystemPlugin extends JavaPlugin implements Listener {
    private static final int FEATURE_FOLDER_LAYOUT_VERSION = 4;
    private static final Set<String> CURRENT_FEATURE_FOLDERS = Set.of(
-      "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "cookieclicker", "create-cmds", "db", "discordsync", "duel", "economy", "enderchest",
+      "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "cookieclicker", "create-cmds", "daily", "db", "discordsync", "duel", "economy", "enderchest",
       "fly", "gamemode", "geldmeta", "home", "inventory", "isign", "kit", "konto", "kristall", "kristallshop", "market",
-      "monitoring", "msg", "mysqlplayerbridge", "news", "parkour", "playtime", "pvp", "rank", "rtp", "sell", "spawn", "teleportsystem", "veinminer"
+      "monitoring", "msg", "mysqlplayerbridge", "news", "parkour", "playtime", "pvp", "quests", "rank", "rtp", "sell", "spawn", "teleportsystem", "trade", "veinminer"
    );
    private static final String DEFAULT_BYPASS_PERMISSION = "system.playerlimitbreak";
    private static final String ADMIN_BYPASS_PERMISSION = "system.playerlimitbreak.admin";
@@ -131,6 +134,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private KontoFeature kontoFeature;
    private ParkourFeature parkourFeature;
    private KristallShopFeature kristallShopFeature;
+   private DailyFeature dailyFeature;
+   private QuestFeature questFeature;
+   private TradeFeature tradeFeature;
    private UpdateChecker updateChecker;
    private HelpMenuGui helpMenuGui;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
@@ -372,6 +378,21 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"KristallShopFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
+      try {
+         this.dailyFeature = new DailyFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"DailyFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.questFeature = new QuestFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"QuestFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.tradeFeature = new TradeFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"TradeFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
       this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
       this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
       this.registerFeatureCommand("db", this.itemDatabaseFeature, this.itemDatabaseFeature);
@@ -422,6 +443,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("kristallshop", this.kristallShopFeature, this.kristallShopFeature);
       this.registerFeatureCommand("backpack", this.kristallShopFeature, this.kristallShopFeature);
       this.registerFeatureCommand("backpackadmin", this.kristallShopFeature, this.kristallShopFeature);
+      this.registerFeatureCommand("daily", this.dailyFeature, this.dailyFeature);
+      this.registerFeatureCommand("quests", this.questFeature, this.questFeature);
+      this.registerFeatureCommand("trade", this.tradeFeature, this.tradeFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
@@ -596,6 +620,18 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
    public KristallShopFeature getKristallShopFeature() {
       return this.kristallShopFeature;
+   }
+
+   public DailyFeature getDailyFeature() {
+      return this.dailyFeature;
+   }
+
+   public QuestFeature getQuestFeature() {
+      return this.questFeature;
+   }
+
+   public TradeFeature getTradeFeature() {
+      return this.tradeFeature;
    }
 
    public UpdateChecker getUpdateChecker() {
@@ -816,6 +852,15 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
       if (this.kristallShopFeature != null) {
          this.kristallShopFeature.shutdownFeature();
+      }
+      if (this.dailyFeature != null) {
+         this.dailyFeature.shutdownFeature();
+      }
+      if (this.questFeature != null) {
+         this.questFeature.shutdownFeature();
+      }
+      if (this.tradeFeature != null) {
+         this.tradeFeature.shutdownFeature();
       }
       if (this.updateChecker != null) {
          this.updateChecker.shutdown();
@@ -1207,6 +1252,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.kontoFeature, List.of("konto", "bankadmin"), List.of("system.konto.use", "system.konto.admin")),
          new FeatureBinding(this.parkourFeature, List.of("parkour", "parkouradmin"), List.of("system.parkour.use", "system.parkour.admin")),
          new FeatureBinding(this.kristallShopFeature, List.of("kristallshop", "backpack", "backpackadmin"), List.of("system.kristallshop.use", "system.kristallshop.admin", "system.backpack.use", "system.backpack.admin")),
+         new FeatureBinding(this.dailyFeature, List.of("daily"), List.of("system.daily.use", "system.daily.admin")),
+         new FeatureBinding(this.questFeature, List.of("quests"), List.of("system.quests.use", "system.quests.admin")),
+         new FeatureBinding(this.tradeFeature, List.of("trade"), List.of("system.trade.use")),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
       );
@@ -1510,6 +1558,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       count += this.reloadModule(this.kontoFeature, () -> this.kontoFeature.reloadFeature(), failed);
       count += this.reloadModule(this.parkourFeature, () -> this.parkourFeature.reloadFeature(), failed);
       count += this.reloadModule(this.kristallShopFeature, () -> this.kristallShopFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.dailyFeature, () -> this.dailyFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.questFeature, () -> this.questFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.tradeFeature, () -> this.tradeFeature.reloadFeature(), failed);
 
       this.reloadSafely("Feature-Commands", this::syncEnabledFeatures, failed);
       this.reloadSafely("Placeholders", this::syncPlaceholderExpansions, failed);

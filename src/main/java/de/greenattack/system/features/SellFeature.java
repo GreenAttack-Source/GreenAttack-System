@@ -441,6 +441,13 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
                if (market != null && !evaluation.marketSoldCounts().isEmpty()) {
                   market.recordExternalSales(evaluation.marketSoldCounts());
                }
+               QuestFeature quests = this.plugin.getQuestFeature();
+               if (quests != null) {
+                  long earned = Math.round(evaluation.total().doubleValue());
+                  if (earned > 0L) {
+                     quests.recordProgress(player, QuestEngine.QuestType.SELL_EARN, earned);
+                  }
+               }
 
                this.send(
                   player,

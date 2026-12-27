@@ -5,9 +5,12 @@ import de.greenattack.system.features.CookieClickerFeature;
 import de.greenattack.system.features.DiscordSyncFeature;
 import de.greenattack.system.features.FeatureModule;
 import de.greenattack.system.features.GeldMetaFeature;
+import de.greenattack.system.features.DailyFeature;
 import de.greenattack.system.features.KontoFeature;
 import de.greenattack.system.features.KristallShopFeature;
 import de.greenattack.system.features.ParkourFeature;
+import de.greenattack.system.features.QuestFeature;
+import de.greenattack.system.features.TradeFeature;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -790,6 +793,21 @@ public final class HelpMenuGui implements Listener {
                 "Verwaltet Spieler-Rucksäcke (Admin).", "/bpadmin <open|info|setrows|addrows|clear|reset|sync>", List.of("bpadmin", "rucksackadmin"), false, true,
                 () -> this.isFeatureEnabled(this.plugin.getKristallShopFeature()),
                 perm(KristallShopFeature.BACKPACK_ADMIN_PERMISSION)));
+
+        list.add(new CommandEntry("daily", "daily", Category.UTILITY, Material.SUNFLOWER,
+                "Tägliche Belohnungen & 28-Tage-Login-Streak.", "/daily", List.of("belohnung", "streak"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getDailyFeature()),
+                perm(DailyFeature.USE_PERMISSION)));
+
+        list.add(new CommandEntry("quests", "quests", Category.UTILITY, Material.WRITABLE_BOOK,
+                "Tägliche & wöchentliche Quests für Geld-Belohnungen.", "/quests [daily|weekly]", List.of("quest", "aufgaben"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getQuestFeature()),
+                perm(QuestFeature.USE_PERMISSION)));
+
+        list.add(new CommandEntry("trade", "trade", Category.ECONOMY, Material.EMERALD,
+                "Sicherer Handel für Items, Geld & Kristalle.", "/trade <Spieler|accept|deny|toggle>", List.of("handeln"), false, false,
+                () -> this.isFeatureEnabled(this.plugin.getTradeFeature()),
+                perm(TradeFeature.USE_PERMISSION)));
 
         // ==================== GEBIETE, PVP & CLANS ====================
         list.add(new CommandEntry("chunk", "chunk", Category.CLAIMS_PVP, Material.GRASS_BLOCK,

@@ -1,0 +1,128 @@
+enabled: true
+
+# ---------------------------------------------------------------------------
+# Tägliche & Wöchentliche Quests (/quests, /quest, /aufgaben)
+# Typen: MINE_BLOCKS, KILL_MOBS, FISH_ITEMS, CRAFT_ITEMS, PARKOUR_JUMPS, DUEL_WINS, SELL_EARN, PLAYTIME_MINUTES
+# Auszahlung erfolgt ausschließlich als Geld über /eco give %player% <Betrag>.
+# Synchronisiert bei aktiver MySqlPlayerBridge automatisch über Lobby & Survival!
+# ---------------------------------------------------------------------------
+
+timezone: "Europe/Berlin"
+
+daily:
+  active-count: 4
+  pool:
+    mine_stone:
+      type: MINE_BLOCKS
+      title: "Steinbruch-Meister"
+      icon: IRON_PICKAXE
+      target: 200
+      filter: [STONE, DEEPSLATE, COBBLESTONE]
+      lore:
+        - "&7Baue &e200 Stein- oder Tiefenschiefer-Blöcke &7ab."
+      reward:
+        money: 1500
+    mine_ores:
+      type: MINE_BLOCKS
+      title: "Erz-Sammler"
+      icon: DIAMOND_ORE
+      target: 40
+      filter: ["*_ORE"]
+      lore:
+        - "&7Baue &e40 beliebige Erze &7ab."
+      reward:
+        money: 2500
+    kill_mobs:
+      type: KILL_MOBS
+      title: "Monsterjäger"
+      icon: IRON_SWORD
+      target: 25
+      lore:
+        - "&7Besiege &e25 Mobs &7auf dem Server."
+      reward:
+        money: 1800
+    parkour_daily:
+      type: PARKOUR_JUMPS
+      title: "Parkour-Sprinter"
+      icon: FEATHER
+      target: 25
+      lore:
+        - "&7Schaffe insgesamt &e25 Sprünge &7im Endlos-Parkour."
+      reward:
+        money: 1500
+    sell_daily:
+      type: SELL_EARN
+      title: "Händler des Tages"
+      icon: EMERALD
+      target: 5000
+      lore:
+        - "&7Verdiene &e5.000 $ &7durch Verkäufe in &f/sell &7oder &f/markt&7."
+      reward:
+        money: 2000
+    fish_daily:
+      type: FISH_ITEMS
+      title: "Entspannter Angler"
+      icon: FISHING_ROD
+      target: 10
+      lore:
+        - "&7Angle &e10 Fische oder Schätze&7."
+      reward:
+        money: 1500
+    playtime_daily:
+      type: PLAYTIME_MINUTES
+      title: "Treuer Spieler"
+      icon: CLOCK
+      target: 30
+      lore:
+        - "&7Spiele heute &e30 Minuten &7auf GreenAttack."
+      reward:
+        money: 1200
+
+weekly:
+  active-count: 3
+  pool:
+    mine_weekly:
+      type: MINE_BLOCKS
+      title: "Bergbau-Legende"
+      icon: NETHERITE_PICKAXE
+      target: 1500
+      lore:
+        - "&7Baue diese Woche &e1.500 Blöcke &7ab."
+      reward:
+        money: 10000
+    parkour_weekly:
+      type: PARKOUR_JUMPS
+      title: "Parkour-Champion"
+      icon: GOLDEN_BOOTS
+      target: 150
+      lore:
+        - "&7Schaffe diese Woche &e150 Sprünge &7im Endlos-Parkour."
+      reward:
+        money: 8000
+    duel_weekly:
+      type: DUEL_WINS
+      title: "Arena-Sieger"
+      icon: DIAMOND_SWORD
+      target: 5
+      lore:
+        - "&7Gewinne diese Woche &e5 Kämpfe &7in &f/duel&7."
+      reward:
+        money: 12000
+    sell_weekly:
+      type: SELL_EARN
+      title: "Wirtschafts-Tycoon"
+      icon: GOLD_BLOCK
+      target: 50000
+      lore:
+        - "&7Verdiene diese Woche &e50.000 $ &7in &f/sell &7oder &f/markt&7."
+      reward:
+        money: 15000
+    mobs_weekly:
+      type: KILL_MOBS
+      title: "Wochen-Jäger"
+      icon: BOW
+      target: 200
+      lore:
+        - "&7Besiege diese Woche &e200 Mobs&7."
+      reward:
+        money: 9000

@@ -751,6 +751,10 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          run.timerStartedAtMs = jumpNow;
       }
       run.lastJumpAtMs = jumpNow;
+      QuestFeature quests = this.plugin.getQuestFeature();
+      if (quests != null) {
+         quests.recordProgress(player, QuestEngine.QuestType.PARKOUR_JUMPS, 1L);
+      }
 
       AreaContext area = this.resolveAreaContext(run.returnLocation);
       Bounds bounds = (area != null && area.world().equals(world))

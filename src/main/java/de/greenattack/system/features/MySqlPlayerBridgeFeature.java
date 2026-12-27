@@ -143,6 +143,12 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          this.config.set("migrations.kristallshop-v1-applied", true);
          changed = true;
       }
+      if (!this.config.getBoolean("migrations.daily-quests-v1-applied", false)) {
+         if (!this.config.contains("sync.daily")) this.config.set("sync.daily", true);
+         if (!this.config.contains("sync.quests")) this.config.set("sync.quests", true);
+         this.config.set("migrations.daily-quests-v1-applied", true);
+         changed = true;
+      }
       if (changed && this.save()) {
          this.plugin.getLogger().info("MySqlPlayerBridge: Netzwerk-Sync für Inventar, Rüstung, Nebenhand, Geld, Kristalle, Konto, Kristall-Shop & Rucksack ist konfiguriert.");
       }
@@ -238,6 +244,18 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                         kshop.onMpbDatabaseReady();
                      }
                   }
+                  if (this.isDailySyncActive()) {
+                     DailyFeature daily = this.plugin.getDailyFeature();
+                     if (daily != null) {
+                        daily.onMpbDatabaseReady();
+                     }
+                  }
+                  if (this.isQuestsSyncActive()) {
+                     QuestFeature quests = this.plugin.getQuestFeature();
+                     if (quests != null) {
+                        quests.onMpbDatabaseReady();
+                     }
+                  }
                } catch (Exception exception) {
                   this.logBridgeError("Datenbankverbindung oder Tabellenerstellung fehlgeschlagen.", exception);
                   if (ResilientJdbc.isTransientConnectionError(exception) && !this.stopping && this.plugin.isEnabled()) {
@@ -298,6 +316,14 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
    public boolean isBackpackSyncActive() {
       return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.backpack", true);
+   }
+
+   public boolean isDailySyncActive() {
+      return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.daily", true);
+   }
+
+   public boolean isQuestsSyncActive() {
+      return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.quests", true);
    }
 
    public String getKristallShopTablePrefix() {

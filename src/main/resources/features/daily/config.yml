@@ -1,0 +1,58 @@
+enabled: true
+
+# ---------------------------------------------------------------------------
+# Tägliche Belohnungen & Login-Streak (/daily, /belohnung, /streak)
+# Synchronisiert bei aktiver MySqlPlayerBridge automatisch über Lobby & Survival!
+# ---------------------------------------------------------------------------
+
+timezone: "Europe/Berlin"
+cycle-days: 28
+# Erlaubte verpasste Tage, bevor die Streak zurückgesetzt wird (0 = streng täglich)
+grace-days: 0
+remind-on-join: true
+
+# Automatische Skalierung für alle Tage ohne eigenen Abschnitt unter "days:"
+scaling:
+  base-money: 500
+  money-per-day: 250
+  base-crystals: 15
+  crystals-per-day: 5
+
+# Optionale Sonder- & Meilenstein-Tage (z. B. Tag 7, 14, 21, 28)
+days:
+  7:
+    title: "Woche 1 Meilenstein"
+    icon: GOLD_BLOCK
+    milestone: true
+    money: 5000
+    crystals: 100
+    lore:
+      - "&6★ Bonus für 7 Tage in Folge!"
+    commands: []
+  14:
+    title: "Woche 2 Meilenstein"
+    icon: EMERALD_BLOCK
+    milestone: true
+    money: 10000
+    crystals: 200
+    lore:
+      - "&a★ Bonus für 14 Tage in Folge!"
+    commands: []
+  21:
+    title: "Woche 3 Meilenstein"
+    icon: DIAMOND_BLOCK
+    milestone: true
+    money: 15000
+    crystals: 350
+    lore:
+      - "&b★ Bonus für 21 Tage in Folge!"
+    commands: []
+  28:
+    title: "Monats-Jackpot (Tag 28)"
+    icon: NETHER_STAR
+    milestone: true
+    money: 30000
+    crystals: 600
+    lore:
+      - "&d&l★ Ultimativer 28-Tage-Meilenstein!"
+    commands: []

@@ -1,6 +1,6 @@
 # GreenAttack-System
 
-**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **37 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Endlos-Parkour mit Podium-Rangliste & NPC-Platzhaltern (`/parkour`, `/parkour top`)**, **Kristall-Shop & Mobilem Rucksack (`/kristallshop`, `/backpack` — Komfort-Upgrades, globale Server-Booster, Crate-Keys & rotierender Shop)**, **Konto-Bank-System & Clan-Konto (`/konto`, `/clan konto`)**, **Cookie Clicker am Honigblock (inkl. personalisiertem Hologramm)**, **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
+**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **40 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Endlos-Parkour mit Podium-Rangliste & NPC-Platzhaltern (`/parkour`, `/parkour top`)**, **Kristall-Shop & Mobilem Rucksack (`/kristallshop`, `/backpack`)**, **Täglichen Belohnungen (`/daily`), Täglichen & Wöchentlichen Quests (`/quests`) und Sicherem Spieler-Handel (`/trade`)**, **Konto-Bank-System & Clan-Konto (`/konto`, `/clan konto`)**, **Cookie Clicker am Honigblock (inkl. personalisiertem Hologramm)**, **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
 - **Kompatibilität**: **ausschließlich PaperMC** (Minecraft: Java Edition) – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (**Java 21+**, **ohne NMS**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**, **WorldGuard**
@@ -14,7 +14,7 @@
 ## Inhaltsverzeichnis
 
 1. [Installation & Grundkonfiguration (`config.yml`)](#installation--grundkonfiguration-configyml)
-2. [Alle 37 Feature-Module im Überblick](#alle-37-feature-module-im-überblick)
+2. [Alle 40 Feature-Module im Überblick](#alle-40-feature-module-im-überblick)
    - [Chunk-Claims & Gebietsschutz](#1-chunk-claims--gebietsschutz-featureschunks)
    - [Persönliches `/pvp`-System & `%pvp%` für TAB](#2-persönliches-pvp-system--pvp-für-tab-featurespvp)
    - [1v1-Duel-System & flache Duel-Arena-Welt](#3-1v1-duel-system--flache-duel-arena-welt-featuresduel)
@@ -54,7 +54,7 @@
 
 ---
 
-## Alle 37 Feature-Module im Überblick
+## Alle 40 Feature-Module im Überblick
 
 ### 1. Chunk-Claims & Gebietsschutz (`features/chunks/`)
 - **Spieler- & Clan-Claims sauber getrennt**: Einzelspieler-Chunks liegen in `features/chunks/chunks.yml`, Clan-Chunks und Clan-Chunk-Settings getrennt in `features/clans/chunks.yml`. Werden Einträge entfernt oder Clans aufgelöst, bereinigt das Plugin betroffene Chunks automatisch in **Overworld, Nether und End**.
@@ -148,6 +148,9 @@
 - **Server-Neuigkeiten (`features/news/`)**: `/news` (`/updates`) öffnet ein automatisch paginiertes Minecraft-Buch; Teammitglieder pflegen Einträge per `/newsconfig <add|delete|clear>`.
 - **Item-Signatur (`features/isign/`)**: `/isign [Spieler]` versieht das gehaltene Item mit einer Signatur.
 - **VeinMiner (`features/veinminer/`)**: Spieler-Befehl **`/veinminer`** (`system.veinminer`) schaltet Kettenabbau (Erze inkl. Deepslate-Paare sowie Holz-Logs/Stämme bis `max-blocks-per-click`, Standard `128`) direkt für das **aktuell gehaltene Werkzeug** (Axt oder Spitzhacke) ein und mit demselben Befehl wieder aus — deutlich erkennbar über eine konfigurierbare **Lore-Markierung** (`&a✦ VeinMiner &7(Aktiv)`). Löst beim Abbauen keine Fehlalarme im AntiCheat aus, während AntiCheat weiterhin normal aktiv bleibt (Sneaken baut weiterhin einzelne Blöcke ab).
+- **Tägliche Belohnungen & Login-Streak (`features/daily/`)**: 28-Tage-Kalender-GUI (**`/daily`**, `/belohnung`, `/streak`) mit steigenden Geld- & Kristall-Belohnungen, Wochen-Meilensteinen (Tag 7, 14, 21, 28), Join-Erinnerung und automatischem **MySqlPlayerBridge (MPB)**-Sync über das gesamte Netzwerk.
+- **Tägliche & Wöchentliche Quests (`features/quests/`)**: 2-Tab-Aufgaben-GUI (**`/quests`**, `/quest`, `/aufgaben`) mit deterministisch synchroner Rotation, Fortschrittsbalken, 1-Klick-Geld-Belohnungen (`/eco give %player% <Betrag>`), automatischem **MPB-Sync** und direkten Hooks in **Parkour, Duell, `/markt`, `/sell`, Mining, Mobs, Angeln, Crafting & Spielzeit**.
+- **Sicherer Spieler-Handel (`features/trade/`)**: Split-Screen-Handels-GUI (**`/trade <Spieler>`**, `/handeln`) für **Items, Geld und Kristalle** mit klickbarer Chat-Anfrage, Live-Spiegelung, **3-Sekunden-Bestätigungs-Countdown** (jede Änderung setzt Bereit sofort zurück) und garantierter 1:1-Rückgabe bei Abbruch, Quit oder Tod.
 - **Endlos-Parkour (`features/parkour/`)**: Dynamischer Endlos-Parkour mit **Luft-Start auf einem temporären Start-Block mitten im 3D-Luftbereich (`POS1..POS2`)**, **2-Blöcke-Vorschau** (mit Abstands- & Sprungkorridor-Schutz), **10 progressiven Schwierigkeitsstufen (`Stufe 1/10 Anfänger` bis `Stufe 10/10 Legende`, jeweils mit eigenem Farb-/Block-Theme & Level-Up-Effekt)** und **Mehrspieler-Isolation** (6 Blöcke Abstand zu anderen Spielern & persönliche Ziel-Partikel) — Spieler starten per `/parkour` oder per **goldener Parkour-Start-Druckplatte** (`/parkouradmin giveplate`, automatisch beim Platzieren registriert, geschützt & mit `TextDisplay`-Hologramm). Jeder Sprung zählt erst beim echten Landen, der Timer startet erst bei Sprung 1, Item-Droppen, jeglicher Schaden (z. B. Magmablöcke, Fallschaden, Feuer, Mobs/PvP) sowie `/fly` und Fliegen sind während des Parkours für alle Spieler (auch Admins) komplett deaktiviert, und alle temporären Blöcke werden zu 100 % rückstandsfrei entfernt. Enthält Live-Actionbar (Sprünge, Stufe, Rekord, Zeit), lokales YAML (`scores.yml`) oder optionalen **MySQL-/MariaDB-Sync (`ResilientJdbc`)**, ein **6-Reihen-`/parkour top`-Podium-GUI** sowie saubere **PlaceholderAPI-NPC-Platzhalter** (`%parkour_top_<1-50>_*`).
 
 ### 9. Administration, Moderation, Performance & eigene Befehle
@@ -229,6 +232,9 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/kristallshop [upgrades\|booster\|keys\|rotation\|reload\|resetrotation\|setupgrade]` (`/kshop`, `/cshop`) | `system.kristallshop.use`, `system.kristallshop.admin` | Öffnet das 3-Tab-Kristall-Shop-GUI (Komfort-Upgrades, Server-Booster & Crate-Keys, rotierender Shop) bzw. verwaltet den Shop als Admin. |
 | `/backpack [Spieler]` (`/bp`, `/rucksack`) | `system.backpack.use`, `system.backpack.admin` | Öffnet deinen mobilen Rucksack (1–6 im Kristall-Shop freigeschaltete Reihen) bzw. als Admin den Rucksack eines Spielers. |
 | `/backpackadmin <open\|info\|setrows\|addrows\|clear\|reset\|sync\|reload>` (`/bpadmin`, `/rucksackadmin`) | `system.backpack.admin` | Administrative Verwaltung mobiler Rucksäcke (online & offline, Reihen setzen/hinzufügen, leeren, zurücksetzen & MPB-Sync). |
+| `/daily [reload\|reset\|setstreak]` (`/belohnung`, `/streak`) | `system.daily.use`, `system.daily.admin` | Öffnet den 28-Tage-Kalender für tägliche Geld- & Kristall-Belohnungen inkl. Login-Streak & MPB-Sync. |
+| `/quests [daily\|weekly\|reload\|reroll\|reset]` (`/quest`, `/aufgaben`) | `system.quests.use`, `system.quests.admin` | Öffnet tägliche & wöchentliche Quests (Parkour, Duell, Markt, Mining, Mobs, Angeln, Spielzeit) mit Geld-Belohnungen (`/eco give`) & MPB-Sync. |
+| `/trade <Spieler\|accept\|deny\|toggle>` (`/handeln`) | `system.trade.use` | Sicherer Split-Screen-Handel für Items, Geld & Kristalle mit 3-Sekunden-Countdown & Scam-Schutz. |
 | `/rank [reload]` (`/ränge`) | `system.rank.use`, `system.rank` | Öffnet den Kristall-Rangmarkt bzw. lädt dessen Konfiguration neu. |
 
 ### Teleport, Homes, Spawn & RTP

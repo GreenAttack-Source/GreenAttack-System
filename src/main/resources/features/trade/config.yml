@@ -1,0 +1,18 @@
+enabled: true
+
+# ---------------------------------------------------------------------------
+# Sicherer Spieler-Handel (/trade <Spieler>, /handeln)
+# Split-Screen-GUI für Items, Geld und Kristalle mit 3-Sekunden-Countdown.
+# ---------------------------------------------------------------------------
+
+request-timeout-seconds: 60
+confirm-countdown-seconds: 3
+require-same-world: true
+# 0 = unbegrenzte Reichweite innerhalb derselben Welt
+max-distance: 0
+
+steps:
+  money-small: 100
+  money-large: 1000
+  crystals-small: 10
+  crystals-large: 100

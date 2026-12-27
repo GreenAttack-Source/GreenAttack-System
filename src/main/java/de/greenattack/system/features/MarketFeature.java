@@ -979,6 +979,10 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
                long updatedStock = currentStock > Long.MAX_VALUE - amount ? Long.MAX_VALUE : currentStock + amount;
                this.setStock(offer, updatedStock);
                this.saveStock();
+               QuestFeature quests = this.plugin.getQuestFeature();
+               if (quests != null && Math.round(total) > 0L) {
+                  quests.recordProgress(player, QuestEngine.QuestType.SELL_EARN, Math.round(total));
+               }
                this.sendWithMaterial(
                   player,
                   this.config.getString("messages.sold", "&aDu hast &e%amount%x %item% &afür &e%price% &averkauft.")
