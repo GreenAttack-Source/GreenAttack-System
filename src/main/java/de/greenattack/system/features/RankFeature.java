@@ -75,7 +75,7 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
    public RankFeature(GreenAttackSystemPlugin plugin, KristallFeature kristallFeature) {
       super(plugin, "rank");
       this.kristallFeature = kristallFeature;
-      if (ConfigDefaults.merge(plugin, this.config, "features/rank/config.yml")) {
+      if (ConfigDefaults.merge(plugin, this.config, "features/rank/config.yml", "ranks")) {
          this.save();
       }
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
@@ -201,7 +201,7 @@ public final class RankFeature extends FeatureModule implements CommandExecutor,
                return true;
             }
             this.reload();
-            if (ConfigDefaults.merge(this.plugin, this.config, "features/rank/config.yml")) {
+            if (ConfigDefaults.merge(this.plugin, this.config, "features/rank/config.yml", "ranks")) {
                this.save();
             }
             this.sendPath(sender, "messages.reloaded", "&aDer Rangmarkt wurde neu geladen.");

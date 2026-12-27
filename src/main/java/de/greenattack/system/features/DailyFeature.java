@@ -92,7 +92,7 @@ public final class DailyFeature extends FeatureModule implements CommandExecutor
    public DailyFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "daily");
       this.dataFile = this.featureFile("data.yml");
-      if (ConfigDefaults.merge(plugin, this.config, "features/daily/config.yml")) {
+      if (ConfigDefaults.merge(plugin, this.config, "features/daily/config.yml", "milestones")) {
          this.save();
       }
       this.loadLocalData();
@@ -102,7 +102,7 @@ public final class DailyFeature extends FeatureModule implements CommandExecutor
 
    public void reloadFeature() {
       this.reload();
-      if (ConfigDefaults.merge(this.plugin, this.config, "features/daily/config.yml")) {
+      if (ConfigDefaults.merge(this.plugin, this.config, "features/daily/config.yml", "milestones")) {
          this.save();
       }
       this.loadLocalData();

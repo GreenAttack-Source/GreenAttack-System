@@ -55,4 +55,35 @@ final class RankFeatureTest {
       assertEquals(UpgradeStatus.UNKNOWN_TARGET, RankFeature.evaluateUpgrade(LADDER, List.of("default"), "default").status());
       assertEquals(UpgradeStatus.UNKNOWN_TARGET, RankFeature.evaluateUpgrade(LADDER, List.of("default"), "admin").status());
    }
+
+   @Test
+   void configDefaultsMergeNeverReAddsDefaultExampleRanksWhenCustomRanksExist() {
+      org.bukkit.configuration.file.YamlConfiguration defaults = new org.bukkit.configuration.file.YamlConfiguration();
+      defaults.set("enforce-single-rank-on-join", true);
+      defaults.set("messages.grant-success", "&aOK");
+      defaults.set("ranks.natur.group", "natur");
+      defaults.set("ranks.premium.group", "premium");
+      defaults.set("ranks.titan.group", "titan");
+
+      org.bukkit.configuration.file.YamlConfiguration userCfg = new org.bukkit.configuration.file.YamlConfiguration();
+      userCfg.set("ranks.kohle.group", "kohle");
+      userCfg.set("ranks.eisen.group", "eisen");
+
+      boolean changed = ConfigDefaults.mergeConfigurations(defaults, userCfg, "ranks");
+      assertTrue(changed, "Fehlende neue Optionen müssen weiterhin ergänzt werden");
+      assertTrue(userCfg.getBoolean("enforce-single-rank-on-join"));
+      assertEquals("&aOK", userCfg.getString("messages.grant-success"));
+      assertTrue(userCfg.contains("ranks.kohle"));
+      assertTrue(userCfg.contains("ranks.eisen"));
+      assertFalse(userCfg.contains("ranks.natur"), "Standard-Rang natur darf nicht wieder hinzugefügt werden");
+      assertFalse(userCfg.contains("ranks.premium"), "Standard-Rang premium darf nicht wieder hinzugefügt werden");
+      assertFalse(userCfg.contains("ranks.titan"), "Standard-Rang titan darf nicht wieder hinzugefügt werden");
+
+      // Bei komplett neuer/leerer Config (ohne ranks-Abschnitt) werden Standard-Ränge normal angelegt
+      org.bukkit.configuration.file.YamlConfiguration freshCfg = new org.bukkit.configuration.file.YamlConfiguration();
+      assertTrue(ConfigDefaults.mergeConfigurations(defaults, freshCfg, "ranks"));
+      assertTrue(freshCfg.contains("ranks.natur"));
+      assertTrue(freshCfg.contains("ranks.premium"));
+      assertTrue(freshCfg.contains("ranks.titan"));
+   }
 }

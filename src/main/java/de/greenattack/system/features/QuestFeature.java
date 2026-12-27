@@ -103,7 +103,7 @@ public final class QuestFeature extends FeatureModule implements CommandExecutor
    public QuestFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "quests");
       this.dataFile = this.featureFile("data.yml");
-      if (ConfigDefaults.merge(plugin, this.config, "features/quests/config.yml")) {
+      if (ConfigDefaults.merge(plugin, this.config, "features/quests/config.yml", "daily-pool", "weekly-pool")) {
          this.save();
       }
       this.loadLocalData();
@@ -114,7 +114,7 @@ public final class QuestFeature extends FeatureModule implements CommandExecutor
 
    public void reloadFeature() {
       this.reload();
-      if (ConfigDefaults.merge(this.plugin, this.config, "features/quests/config.yml")) {
+      if (ConfigDefaults.merge(this.plugin, this.config, "features/quests/config.yml", "daily-pool", "weekly-pool")) {
          this.save();
       }
       this.loadLocalData();
