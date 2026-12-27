@@ -152,7 +152,7 @@
 
 ### 9. Administration, Moderation, Performance & eigene Befehle
 - **Server-Verwaltung (`features/admin/`)**: `/ga help [Kategorie|Suchwort]` (`/greenattack help`), `/ga reload` (`/greenattack reload`), `/ga slots <Anzahl>`, `/slots <Anzahl>` und `/reset-death <Spieler>` (setzt Todesstatistik & `deathCount`-Scoreboards für Online- und Offline-Spieler auf `0`). Alle Befehle sind zusätzlich über `/ga-system:<befehl>` und `/greenattack-system:<befehl>` erreichbar.
-- **Inventar- & Endertruhen-Inspektion (`features/inventory/`)**: `/invsee` (`/inv`) und `/ecsee` mit getrennten Lese- und Bearbeitungsrechten (`system.invsee.modify` / `system.ecsee.modify`).
+- **Inventar- & Endertruhen-Inspektion (`features/inventory/`)**: `/invsee` (`/inv`) und `/ecsee` funktionieren sowohl **online** als auch **offline** (direkt über **MySqlPlayerBridge** oder den NMS-freien lokalen Offline-Snapshot-Cache inkl. automatischer Übernahme beim nächsten Join) mit getrennten Lese- und Bearbeitungsrechten (`system.invsee.modify` / `system.ecsee.modify`).
 - **Fliegen & Spielmodus (`features/fly/`, `features/gamemode/`)**: `/fly [Spieler]` (mit `blocked-worlds`-Liste) sowie `/gamemode` (`/gm`, `/gms`, `/gmc`, `/gma`, `/gmsp`, `/gm0`–`/gm3`) mit einzeln vergebbaren Rechten pro Modus.
 - **Item-Datenbank (`features/db/`)**: `/db` und `/db hand` zum zentralen Speichern, Durchsuchen, Herausnehmen und Löschen benutzerdefinierter Items.
 - **Live-Monitoring (`features/monitoring/`)**: `/monitoring` (`/mon`) zeigt anpassbare Actionbar-Werte (Standard: `ping tps ram`) und `/performance` (`/perf`) schaltet den globalen Performance-Modus um.

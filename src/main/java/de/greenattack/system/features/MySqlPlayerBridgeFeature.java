@@ -309,6 +309,199 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       return this.openConnection();
    }
 
+   public record OfflineMpbInventory(
+      UUID uuid,
+      String playerName,
+      boolean onlineElsewhere,
+      String onlineServerId,
+      boolean hasInventory,
+      ItemStack[] storage,
+      ItemStack[] armor,
+      ItemStack offhand,
+      boolean hasEnderchest,
+      ItemStack[] enderchest
+   ) {
+   }
+
+   public boolean isInventorySyncActive() {
+      return this.isEnabled() && this.databaseReady
+         && (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.INVENTORY)
+            || this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.ARMOR)
+            || this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.OFFHAND));
+   }
+
+   public boolean isEnderchestSyncActive() {
+      return this.isEnabled() && this.databaseReady && this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.ENDERCHEST);
+   }
+
+   public UUID resolveUuidByNameFromMpb(String playerName) {
+      if (playerName == null || playerName.isBlank()) {
+         return null;
+      }
+      String trimmed = playerName.trim();
+      for (Map.Entry<UUID, String> e : this.cachedNetworkNames.entrySet()) {
+         if (e.getValue() != null && e.getValue().equalsIgnoreCase(trimmed)) {
+            return e.getKey();
+         }
+      }
+      if (!this.isEnabled() || !this.databaseReady) {
+         return null;
+      }
+      try (Connection conn = this.openConnection();
+           PreparedStatement ps = conn.prepareStatement("SELECT `uuid` FROM `mpb_player_index` WHERE LOWER(`player_name`) = LOWER(?) LIMIT 1")) {
+         ps.setString(1, trimmed);
+         try (ResultSet rs = ps.executeQuery()) {
+            if (rs.next()) {
+               String raw = rs.getString(1);
+               if (raw != null && !raw.isBlank()) {
+                  return UUID.fromString(raw.trim());
+               }
+            }
+         }
+      } catch (Exception ignored) {
+      }
+      return null;
+   }
+
+   public OfflineMpbInventory loadOfflineInventoryFromMpb(UUID uuid) {
+      if (uuid == null || !this.isEnabled() || !this.databaseReady) {
+         return null;
+      }
+      try (Connection conn = this.openConnection()) {
+         String name = null;
+         boolean online = false;
+         String serverId = "";
+         try (PreparedStatement ps = conn.prepareStatement("SELECT `player_name`, `online`, `server_id` FROM `mpb_player_index` WHERE `uuid` = ? LIMIT 1")) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+               if (rs.next()) {
+                  name = rs.getString(1);
+                  online = rs.getBoolean(2);
+                  serverId = rs.getString(3) == null ? "" : rs.getString(3);
+               }
+            }
+         }
+
+         boolean hasInv = false;
+         ItemStack[] storage = new ItemStack[OfflineInventoryStore.STORAGE_SIZE];
+         ItemStack[] armor = new ItemStack[OfflineInventoryStore.ARMOR_SIZE];
+         ItemStack offhand = new ItemStack(Material.AIR);
+
+         if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.INVENTORY)) {
+            String raw = this.readSingleColumn(conn, this.tableName(MySqlPlayerBridgeFeature.Module.INVENTORY), "inventory", uuid);
+            if (raw != null) {
+               storage = OfflineInventoryStore.resize(this.itemCodec.deserialize(raw), OfflineInventoryStore.STORAGE_SIZE);
+               hasInv = true;
+            }
+         }
+         if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.ARMOR)) {
+            String raw = this.readSingleColumn(conn, this.tableName(MySqlPlayerBridgeFeature.Module.ARMOR), "armor", uuid);
+            if (raw != null) {
+               armor = OfflineInventoryStore.resize(this.itemCodec.deserialize(raw), OfflineInventoryStore.ARMOR_SIZE);
+               hasInv = true;
+            }
+         }
+         if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.OFFHAND)) {
+            String raw = this.readSingleColumn(conn, this.tableName(MySqlPlayerBridgeFeature.Module.OFFHAND), "offhand", uuid);
+            if (raw != null) {
+               ItemStack[] arr = this.itemCodec.deserialize(raw);
+               offhand = (arr.length > 0 && arr[0] != null) ? arr[0] : new ItemStack(Material.AIR);
+               hasInv = true;
+            }
+         }
+
+         boolean hasEc = false;
+         ItemStack[] enderchest = new ItemStack[OfflineInventoryStore.ENDERCHEST_SIZE];
+         if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.ENDERCHEST)) {
+            String raw = this.readSingleColumn(conn, this.tableName(MySqlPlayerBridgeFeature.Module.ENDERCHEST), "enderchest", uuid);
+            if (raw != null) {
+               enderchest = OfflineInventoryStore.resize(this.itemCodec.deserialize(raw), OfflineInventoryStore.ENDERCHEST_SIZE);
+               hasEc = true;
+            }
+         }
+
+         if (!hasInv && !hasEc) {
+            return null;
+         }
+         boolean onlineElsewhere = online && !this.localOnlinePlayers.contains(uuid);
+         return new OfflineMpbInventory(uuid, name, onlineElsewhere, serverId, hasInv, storage, armor, offhand, hasEc, enderchest);
+      } catch (Exception ex) {
+         this.logBridgeError("Offline-Inventar konnte nicht aus MPB geladen werden: " + uuid, ex);
+         return null;
+      }
+   }
+
+   public boolean saveOfflineInventoryToMpb(
+      UUID uuid,
+      ItemStack[] storage,
+      ItemStack[] armor,
+      ItemStack offhand,
+      ItemStack[] enderchest,
+      boolean saveInv,
+      boolean saveEc
+   ) {
+      if (uuid == null || !this.isEnabled() || !this.databaseReady) {
+         return false;
+      }
+      Connection conn = null;
+      try {
+         conn = this.acquirePlayerLock(uuid);
+         try (PreparedStatement ps = conn.prepareStatement("SELECT `online` FROM `mpb_player_index` WHERE `uuid` = ? LIMIT 1")) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+               if (rs.next() && rs.getBoolean(1) && !this.localOnlinePlayers.contains(uuid)) {
+                  return false;
+               }
+            }
+         }
+         if (saveInv) {
+            if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.INVENTORY)) {
+               this.upsertSingleColumn(conn, this.tableName(MySqlPlayerBridgeFeature.Module.INVENTORY), "inventory", uuid,
+                  this.itemCodec.serialize(OfflineInventoryStore.resize(storage, OfflineInventoryStore.STORAGE_SIZE)));
+            }
+            if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.ARMOR)) {
+               this.upsertSingleColumn(conn, this.tableName(MySqlPlayerBridgeFeature.Module.ARMOR), "armor", uuid,
+                  this.itemCodec.serialize(OfflineInventoryStore.resize(armor, OfflineInventoryStore.ARMOR_SIZE)));
+            }
+            if (this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.OFFHAND)) {
+               ItemStack safeOff = offhand == null ? new ItemStack(Material.AIR) : offhand;
+               this.upsertSingleColumn(conn, this.tableName(MySqlPlayerBridgeFeature.Module.OFFHAND), "offhand", uuid,
+                  this.itemCodec.serialize(new ItemStack[]{safeOff}));
+            }
+         }
+         if (saveEc && this.isModuleEnabled(MySqlPlayerBridgeFeature.Module.ENDERCHEST)) {
+            this.upsertSingleColumn(conn, this.tableName(MySqlPlayerBridgeFeature.Module.ENDERCHEST), "enderchest", uuid,
+               this.itemCodec.serialize(OfflineInventoryStore.resize(enderchest, OfflineInventoryStore.ENDERCHEST_SIZE)));
+         }
+         return true;
+      } catch (Exception ex) {
+         this.logBridgeError("Offline-Inventar konnte nicht in MPB gespeichert werden: " + uuid, ex);
+         return false;
+      } finally {
+         if (conn != null) {
+            this.releasePlayerLock(conn, uuid);
+         }
+      }
+   }
+
+   private String readSingleColumn(Connection conn, String table, String column, UUID uuid) throws SQLException {
+      try (PreparedStatement ps = conn.prepareStatement("SELECT `" + column + "` FROM `" + table + "` WHERE `uuid` = ? LIMIT 1")) {
+         ps.setString(1, uuid.toString());
+         try (ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getString(1) : null;
+         }
+      }
+   }
+
+   private void upsertSingleColumn(Connection conn, String table, String column, UUID uuid, String value) throws SQLException {
+      try (PreparedStatement ps = conn.prepareStatement(
+         "INSERT INTO `" + table + "` (`uuid`, `" + column + "`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `" + column + "` = VALUES(`" + column + "`)")) {
+         ps.setString(1, uuid.toString());
+         ps.setString(2, value);
+         ps.executeUpdate();
+      }
+   }
+
    private void createTables(Connection connection) throws SQLException {
       try (Statement statement = connection.createStatement()) {
          statement.executeUpdate(

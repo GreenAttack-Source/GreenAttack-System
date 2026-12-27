@@ -89,11 +89,11 @@ commands:
     description: Zeigt die gespeicherten privaten Nachrichten.
     usage: /msglogs [Seite]
   invsee:
-    description: Öffnet das Inventar eines Spielers (offline über OpenInv).
+    description: Öffnet das Inventar eines Spielers (online & offline inkl. MPB-Sync).
     aliases: [inv]
     usage: /inv <Spieler>
   ecsee:
-    description: Öffnet die Endertruhe eines Spielers (offline über OpenInv).
+    description: Öffnet die Endertruhe eines Spielers (online & offline inkl. MPB-Sync).
     usage: /ecsee <Spieler>
   ec:
     description: Öffnet deine eigene Endertruhe.
