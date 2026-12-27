@@ -1277,12 +1277,37 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
    }
 
-   @EventHandler(ignoreCancelled = true)
-   public void onFallDamage(EntityDamageEvent event) {
-      if (event.getCause() == EntityDamageEvent.DamageCause.FALL && event.getEntity() instanceof Player p) {
-         long until = this.restartCooldowns.getOrDefault(p.getUniqueId(), 0L);
-         if (this.activeRuns.containsKey(p.getUniqueId()) || System.currentTimeMillis() < until + 500L) {
+   @EventHandler(priority = EventPriority.HIGHEST)
+   public void onParkourDamage(EntityDamageEvent event) {
+      if (!(event.getEntity() instanceof Player p)) {
+         return;
+      }
+      boolean blockDamage = this.config == null || this.config.getBoolean("gameplay.block-damage", true);
+      if (this.activeRuns.containsKey(p.getUniqueId())) {
+         if (blockDamage || event.getCause() == EntityDamageEvent.DamageCause.FALL) {
             event.setCancelled(true);
+            p.setFallDistance(0.0f);
+            if (p.getFireTicks() > 0) {
+               p.setFireTicks(0);
+            }
+            if (event.getCause() == EntityDamageEvent.DamageCause.VOID) {
+               this.endRun(p, true, true, null);
+            }
+         }
+         return;
+      }
+      long until = this.restartCooldowns.getOrDefault(p.getUniqueId(), 0L);
+      if (System.currentTimeMillis() < until + 500L) {
+         EntityDamageEvent.DamageCause cause = event.getCause();
+         if (cause == EntityDamageEvent.DamageCause.FALL
+            || cause == EntityDamageEvent.DamageCause.HOT_FLOOR
+            || cause == EntityDamageEvent.DamageCause.FIRE
+            || cause == EntityDamageEvent.DamageCause.FIRE_TICK) {
+            event.setCancelled(true);
+            p.setFallDistance(0.0f);
+            if (p.getFireTicks() > 0) {
+               p.setFireTicks(0);
+            }
          }
       }
    }

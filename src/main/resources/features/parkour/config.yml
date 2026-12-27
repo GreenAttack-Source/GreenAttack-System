@@ -63,6 +63,7 @@ gameplay:
   block-fly: true
   block-teleports: true
   block-item-drop: true
+  block-damage: true
   sounds: true
   particles: true
 
