@@ -304,15 +304,18 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       this.incomingRequests.put(target.getUniqueId(), new PendingRequest(sender.getUniqueId(), target.getUniqueId(), System.currentTimeMillis() + timeoutMs));
 
       this.send(sender, "&aHandelsanfrage an &e" + target.getName() + " &agesendet! &8(läuft in " + (timeoutMs / 1000L) + "s ab)");
-      Component msg = LEGACY.deserialize("&2GreenAttack &8» &e" + sender.getName() + " &7möchte mit dir handeln! ")
-         .append(LEGACY.deserialize("&a&l[Annehmen]")
-            .clickEvent(ClickEvent.runCommand("/trade accept " + sender.getName()))
-            .hoverEvent(HoverEvent.showText(LEGACY.deserialize("&aKlicke zum Starten des Handels"))))
-         .append(Component.text(" "))
-         .append(LEGACY.deserialize("&c&l[Ablehnen]")
-            .clickEvent(ClickEvent.runCommand("/trade deny"))
-            .hoverEvent(HoverEvent.showText(LEGACY.deserialize("&cHandelsanfrage ablehnen"))));
-      target.sendMessage(msg);
+      String receivedTemplate = this.config.getString("messages.request-received", "&e%player% &amöchte mit dir handeln.");
+      this.send(target, receivedTemplate.replace("%player%", sender.getName()));
+      LegacyComponentSerializer section = LegacyComponentSerializer.legacySection();
+      Component prefixComponent = section.deserialize(this.prefix());
+      Component acceptButton = section.deserialize(color(this.config.getString("buttons.accept", "&a[Annehmen]")))
+         .clickEvent(ClickEvent.runCommand("/trade accept " + sender.getName()))
+         .hoverEvent(HoverEvent.showText(LEGACY.deserialize("&aKlicke zum Annehmen")));
+      Component separator = section.deserialize(color(this.config.getString("button-separator", " &7| ")));
+      Component denyButton = section.deserialize(color(this.config.getString("buttons.deny", "&c[Ablehnen]")))
+         .clickEvent(ClickEvent.runCommand("/trade deny"))
+         .hoverEvent(HoverEvent.showText(LEGACY.deserialize("&cKlicke zum Ablehnen")));
+      target.sendMessage(prefixComponent.append(acceptButton).append(separator).append(denyButton));
       target.playSound(target.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, 1.15f);
    }
 
@@ -464,7 +467,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
             "&7Dein Guthaben: &f" + this.formatMoney(viewerBalance),
             "&7Aktuelles Gebot: &e" + this.formatMoney(myMoney),
             "",
-            "&a▸ Linksklick: &fBetrag im Amboss eingeben",
+            "&a▸ Linksklick: &fBetrag eingeben",
             "&8  (z. B. 500, 1k, 2.5m oder 0)",
             "&c▸ Rechtsklick: &7Auf 0 setzen",
             "&8────────────────────────"

@@ -11,3 +11,12 @@ confirm-countdown-seconds: 3
 require-same-world: true
 # 0 = unbegrenzte Reichweite innerhalb derselben Welt
 max-distance: 0
+
+messages:
+  request-received: "&e%player% &amöchte mit dir handeln."
+
+buttons:
+  accept: "&a[Annehmen]"
+  deny: "&c[Ablehnen]"
+
+button-separator: " &7| "
