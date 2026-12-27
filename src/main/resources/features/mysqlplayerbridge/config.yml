@@ -42,6 +42,8 @@ sync:
   vaultEconomy: true
   kristall: true
   konto: true
+  kristallshop: true
+  backpack: true
 
 syncTask:
   delay: 90

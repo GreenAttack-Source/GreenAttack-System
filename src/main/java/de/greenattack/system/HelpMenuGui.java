@@ -786,6 +786,11 @@ public final class HelpMenuGui implements Listener {
                 () -> this.isFeatureEnabled(this.plugin.getKristallShopFeature()),
                 perm(KristallShopFeature.BACKPACK_PERMISSION)));
 
+        list.add(new CommandEntry("backpackadmin", "backpackadmin", Category.ADMIN, Material.ENDER_CHEST,
+                "Verwaltet Spieler-Rucksäcke (Admin).", "/bpadmin <open|info|setrows|addrows|clear|reset|sync>", List.of("bpadmin", "rucksackadmin"), false, true,
+                () -> this.isFeatureEnabled(this.plugin.getKristallShopFeature()),
+                perm(KristallShopFeature.BACKPACK_ADMIN_PERMISSION)));
+
         // ==================== GEBIETE, PVP & CLANS ====================
         list.add(new CommandEntry("chunk", "chunk", Category.CLAIMS_PVP, Material.GRASS_BLOCK,
                 "Sichert & verwaltet deine Chunks.", "/chunk [claim|unclaim|trust|tp|list]", List.of("claim", "claims", "land"), false, false,

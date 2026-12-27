@@ -9,7 +9,10 @@ enabled: true
 # ---------------------------------------------------------------------------
 
 # Optionale MySQL-/MariaDB-Synchronisation (für Lobby & Survival im Netzwerk)
+# Wenn MySqlPlayerBridge (MPB) aktiv ist, synchronisiert der Kristall-Shop & Mobiler Rucksack
+# automatisch über die MPB-Datenbank (sync.kristallshop & sync.backpack) – ganz ohne doppelte Zugangsdaten!
 database:
+  use-mpb-if-available: true
   enabled: false
   type: mysql          # mysql oder mariadb
   host: localhost
@@ -119,44 +122,14 @@ boosters:
     duration-minutes: 45
     multiplier: 2.0
 
-# Seltene Crate-Keys (weekly-limit: 0 = unbegrenzt)
-# Konsolenbefehl nutzt %player% als Spielernamen-Platzhalter
-crate-keys:
+# ===========================================================================
+# Random-Keyall-Upgrades (4 Kategorien in Tab 2 – gesteuert über GreenAttack-Aushilfe!)
+# Alle Crate-/Random-Keyall-Kategorien (Selten, Episch, Legendär, Astral) werden automatisch
+# direkt aus plugins/GreenAttack-Aushilfe/config.yml (crates.random-keyall.kristallshop-upgrades)
+# geladen und nahtlos in Tab 2 dieses GUIs angezeigt!
+# ===========================================================================
+aushilfe-bridge:
   enabled: true
-  offers:
-    selten:
-      name: "&bSelten-Crate-Key"
-      icon: TRIPWIRE_HOOK
-      price: 250
-      weekly-limit: 5
-      command: "crate give %player% selten 1"
-      lore:
-        - "&7Ein seltener Kistenschlüssel für die Crate-Halle."
-    episch:
-      name: "&5Episch-Crate-Key"
-      icon: AMETHYST_SHARD
-      price: 550
-      weekly-limit: 3
-      command: "crate give %player% episch 1"
-      lore:
-        - "&7Ein epischer Kistenschlüssel mit starkem Loot."
-    legendaer:
-      name: "&6Legendär-Crate-Key"
-      icon: GOLDEN_APPLE
-      price: 1100
-      weekly-limit: 2
-      command: "crate give %player% legendaer 1"
-      lore:
-        - "&7Hohe Chance auf legendäre Belohnungen!"
-    astral:
-      name: "&d&lAstral-Crate-Key"
-      icon: NETHER_STAR
-      price: 2500
-      weekly-limit: 1
-      command: "crate give %player% astral 1"
-      lore:
-        - "&7Der begehrteste Schlüssel auf dem gesamten Server!"
-        - "&8Stark limitiert pro Woche."
 
 # ===========================================================================
 # TAB 3: Rotierender Wochen- / Monatsshop (wechselt automatisch!)

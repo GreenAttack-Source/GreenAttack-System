@@ -137,8 +137,14 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          this.config.set("migrations.konto-v1-applied", true);
          changed = true;
       }
+      if (!this.config.getBoolean("migrations.kristallshop-v1-applied", false)) {
+         if (!this.config.contains("sync.kristallshop")) this.config.set("sync.kristallshop", true);
+         if (!this.config.contains("sync.backpack")) this.config.set("sync.backpack", true);
+         this.config.set("migrations.kristallshop-v1-applied", true);
+         changed = true;
+      }
       if (changed && this.save()) {
-         this.plugin.getLogger().info("MySqlPlayerBridge: Netzwerk-Sync für Inventar, Rüstung, Nebenhand, Geld, Kristalle und Konto ist konfiguriert.");
+         this.plugin.getLogger().info("MySqlPlayerBridge: Netzwerk-Sync für Inventar, Rüstung, Nebenhand, Geld, Kristalle, Konto, Kristall-Shop & Rucksack ist konfiguriert.");
       }
    }
 
@@ -226,6 +232,12 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                         konto.onMpbDatabaseReady();
                      }
                   }
+                  if (this.isKristallShopSyncActive() || this.isBackpackSyncActive()) {
+                     KristallShopFeature kshop = this.plugin.getKristallShopFeature();
+                     if (kshop != null) {
+                        kshop.onMpbDatabaseReady();
+                     }
+                  }
                } catch (Exception exception) {
                   this.logBridgeError("Datenbankverbindung oder Tabellenerstellung fehlgeschlagen.", exception);
                   if (ResilientJdbc.isTransientConnectionError(exception) && !this.stopping && this.plugin.isEnabled()) {
@@ -277,6 +289,23 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    }
 
    public Connection openKontoConnection() throws SQLException {
+      return this.openConnection();
+   }
+
+   public boolean isKristallShopSyncActive() {
+      return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.kristallshop", true);
+   }
+
+   public boolean isBackpackSyncActive() {
+      return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.backpack", true);
+   }
+
+   public String getKristallShopTablePrefix() {
+      String base = this.tableBase == null || this.tableBase.isBlank() ? "player_data" : this.tableBase;
+      return base + "_";
+   }
+
+   public Connection openKristallShopConnection() throws SQLException {
       return this.openConnection();
    }
 

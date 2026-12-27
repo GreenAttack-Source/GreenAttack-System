@@ -421,6 +421,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("parkouradmin", this.parkourFeature, this.parkourFeature);
       this.registerFeatureCommand("kristallshop", this.kristallShopFeature, this.kristallShopFeature);
       this.registerFeatureCommand("backpack", this.kristallShopFeature, this.kristallShopFeature);
+      this.registerFeatureCommand("backpackadmin", this.kristallShopFeature, this.kristallShopFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
@@ -1205,7 +1206,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.cookieClickerFeature, List.of("cookieclicker", "cookies", "cookietop"), List.of("system.cookieclicker.use", "system.cookieclicker.alerts", "system.cookieclicker.admin")),
          new FeatureBinding(this.kontoFeature, List.of("konto", "bankadmin"), List.of("system.konto.use", "system.konto.admin")),
          new FeatureBinding(this.parkourFeature, List.of("parkour", "parkouradmin"), List.of("system.parkour.use", "system.parkour.admin")),
-         new FeatureBinding(this.kristallShopFeature, List.of("kristallshop", "backpack"), List.of("system.kristallshop.use", "system.kristallshop.admin", "system.backpack.use")),
+         new FeatureBinding(this.kristallShopFeature, List.of("kristallshop", "backpack", "backpackadmin"), List.of("system.kristallshop.use", "system.kristallshop.admin", "system.backpack.use", "system.backpack.admin")),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
       );

@@ -272,6 +272,10 @@ commands:
     description: Öffnet deinen mobilen Rucksack (1 bis 6 freischaltbare Reihen).
     aliases: [bp, rucksack]
     usage: /backpack [Spieler]
+  backpackadmin:
+    description: Administrative Verwaltung mobiler Rucksäcke (open, info, setrows, addrows, clear, reset, sync, reload).
+    aliases: [bpadmin, rucksackadmin]
+    usage: /bpadmin <open|info|setrows|addrows|clear|reset|sync|reload> [Spieler] [Wert]
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
@@ -339,6 +343,7 @@ permissions:
       system.kristallshop.use: true
       system.kristallshop.admin: true
       system.backpack.use: true
+      system.backpack.admin: true
       system.konto.use: true
       system.konto.admin: true
       system.parkour.use: true
@@ -1102,3 +1107,6 @@ permissions:
   system.backpack.use:
     description: Erlaubt das Öffnen des eigenen mobilen Rucksacks (/backpack, /bp).
     default: true
+  system.backpack.admin:
+    description: Erlaubt alle Admin-Befehle für mobile Rucksäcke (/bpadmin open, info, setrows, addrows, clear, reset, sync, reload).
+    default: op
