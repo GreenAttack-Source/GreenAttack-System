@@ -25,7 +25,7 @@ public final class AhStore {
    public static final class Auction {
       public final long id;
       public final UUID seller;
-      public final String sellerName;
+      public String sellerName;
       public final ItemStack item;
       public final double price;
       public final long created;
@@ -45,7 +45,7 @@ public final class AhStore {
    public static final class Order {
       public final long id;
       public final UUID buyer;
-      public final String buyerName;
+      public String buyerName;
       public final Material material;
       public final int amount;
       public int filled;

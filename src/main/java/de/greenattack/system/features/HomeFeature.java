@@ -304,8 +304,18 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
       }
       Player player = event.getPlayer();
       UUID playerId = player.getUniqueId();
+      String currentName = clampOwnerName(player.getName());
       String localServer = this.databaseServerId;
       Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+         try (Connection conn = this.openDatabaseConnection();
+              PreparedStatement upd = conn.prepareStatement(
+                 "UPDATE " + this.homesTable + " SET owner_name=? WHERE owner_uuid=? AND (owner_name IS NULL OR owner_name<>?)")) {
+            upd.setString(1, currentName);
+            upd.setString(2, playerId.toString());
+            upd.setString(3, currentName);
+            upd.executeUpdate();
+         } catch (Exception ignored) {
+         }
          try {
             PendingHomeTeleport pending = this.consumePendingTeleport(playerId, localServer);
             if (pending == null) {
@@ -1133,6 +1143,14 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
          return UUID.fromString(value);
       } catch (IllegalArgumentException ignored) {
          if (this.mysqlEnabled) {
+            Player online = Bukkit.getPlayerExact(value);
+            if (online != null) {
+               return online.getUniqueId();
+            }
+            OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(value);
+            if (cached != null && cached.getUniqueId() != null) {
+               return cached.getUniqueId();
+            }
             try (
                Connection connection = this.openDatabaseConnection();
                PreparedStatement statement = connection.prepareStatement(

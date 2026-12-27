@@ -389,7 +389,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          return null;
       }
       try (Connection conn = this.openConnection();
-           PreparedStatement ps = conn.prepareStatement("SELECT `uuid` FROM `mpb_player_index` WHERE LOWER(`player_name`) = LOWER(?) LIMIT 1")) {
+           PreparedStatement ps = conn.prepareStatement("SELECT `uuid` FROM `mpb_player_index` WHERE LOWER(`player_name`) = LOWER(?) ORDER BY CAST(`timestamp` AS UNSIGNED) DESC LIMIT 1")) {
          ps.setString(1, trimmed);
          try (ResultSet rs = ps.executeQuery()) {
             if (rs.next()) {
@@ -848,6 +848,11 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                   }
                }
                this.updatePlayerIndex(connection, uuid, player.getName(), true);
+               String liveName = player.getName();
+               if (liveName != null && !liveName.isBlank()) {
+                  this.cachedNetworkNames.entrySet().removeIf(e -> !uuid.equals(e.getKey()) && liveName.equalsIgnoreCase(e.getValue()));
+                  this.cachedNetworkNames.put(uuid, liveName);
+               }
                this.releasePlayerLock(connection, uuid);
                connection = null;
 

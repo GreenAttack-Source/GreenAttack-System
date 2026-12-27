@@ -566,15 +566,23 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
          this.knownPlayerNames.put(online.getUniqueId(), online.getName());
          return new ResolvedPlayer(online.getUniqueId(), online.getName());
       }
-      for (Map.Entry<UUID, String> e : this.knownPlayerNames.entrySet()) {
-         if (e.getValue() != null && e.getValue().equalsIgnoreCase(trimmed)) {
-            return new ResolvedPlayer(e.getKey(), e.getValue());
-         }
+      try {
+         UUID parsed = UUID.fromString(trimmed);
+         String known = this.knownPlayerNames.get(parsed);
+         OfflinePlayer op = Bukkit.getOfflinePlayer(parsed);
+         String name = (op.getName() != null && !op.getName().isBlank()) ? op.getName() : (known != null ? known : trimmed);
+         return new ResolvedPlayer(parsed, name);
+      } catch (IllegalArgumentException ignored) {
       }
       OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(trimmed);
       if (cached != null && cached.getUniqueId() != null) {
          String name = cached.getName() != null ? cached.getName() : trimmed;
          return new ResolvedPlayer(cached.getUniqueId(), name);
+      }
+      for (Map.Entry<UUID, String> e : this.knownPlayerNames.entrySet()) {
+         if (e.getValue() != null && e.getValue().equalsIgnoreCase(trimmed)) {
+            return new ResolvedPlayer(e.getKey(), e.getValue());
+         }
       }
       return null;
    }
@@ -1668,7 +1676,15 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
    @EventHandler
    public void onPlayerJoin(PlayerJoinEvent event) {
       Player player = event.getPlayer();
-      this.knownPlayerNames.put(player.getUniqueId(), player.getName());
+      UUID joinId = player.getUniqueId();
+      String joinName = player.getName();
+      if (joinName != null && !joinName.isBlank()) {
+         this.knownPlayerNames.entrySet().removeIf(e -> !joinId.equals(e.getKey()) && joinName.equalsIgnoreCase(e.getValue()));
+         String prev = this.knownPlayerNames.put(joinId, joinName);
+         if (!joinName.equals(prev)) {
+            this.saveLocalData();
+         }
+      }
       if (this.isEnabled() && this.boosterBossBar != null && this.hasAnyActiveBooster()) {
          this.boosterBossBar.addPlayer(player);
       }

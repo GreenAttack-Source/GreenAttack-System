@@ -315,10 +315,19 @@ public final class GreenAttackEconomyService implements EconomyService {
 
    public synchronized void rememberPlayerName(UUID uuid, String name) {
       if (uuid != null && name != null && !name.isBlank()) {
+         boolean changed = false;
+         for (Map.Entry<UUID, String> entry : new java.util.ArrayList<>(this.playerNames.entrySet())) {
+            if (!uuid.equals(entry.getKey()) && name.equalsIgnoreCase(entry.getValue())) {
+               this.playerNames.remove(entry.getKey());
+            }
+         }
          String previous = this.knownPlayerName(uuid);
          if (!name.equals(previous)) {
             this.playerNames.put(uuid, name);
             this.data.set("players." + uuid + ".name", name);
+            changed = true;
+         }
+         if (changed) {
             this.save();
          }
       }

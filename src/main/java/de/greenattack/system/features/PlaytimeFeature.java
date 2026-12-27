@@ -708,7 +708,22 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
             return true;
          }
       } else {
-         this.lookup(null, args[0], sender, false);
+         UUID resolvedId = null;
+         String displayName = args[0];
+         Player onlineTarget = Bukkit.getPlayerExact(args[0]);
+         if (onlineTarget != null) {
+            resolvedId = onlineTarget.getUniqueId();
+            displayName = onlineTarget.getName();
+         } else {
+            org.bukkit.OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(args[0]);
+            if (cached != null && cached.getUniqueId() != null) {
+               resolvedId = cached.getUniqueId();
+               if (cached.getName() != null && !cached.getName().isBlank()) {
+                  displayName = cached.getName();
+               }
+            }
+         }
+         this.lookup(resolvedId, displayName, sender, false);
          return true;
       }
    }

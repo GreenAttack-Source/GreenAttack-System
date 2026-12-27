@@ -1164,12 +1164,26 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       if (playerName == null || playerName.isBlank()) {
          return null;
       }
-      Player online = Bukkit.getPlayerExact(playerName);
+      String trimmed = playerName.trim();
+      Player online = Bukkit.getPlayerExact(trimmed);
       if (online != null) {
          return online.getUniqueId();
       }
+      try {
+         return UUID.fromString(trimmed);
+      } catch (IllegalArgumentException ignored) {
+      }
+      OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(trimmed);
+      if (cached != null) {
+         UUID cachedId = cached.getUniqueId();
+         for (Claim claim : this.claims.values()) {
+            if (claim.clanKey.isEmpty() && claim.owner.equals(cachedId)) {
+               return cachedId;
+            }
+         }
+      }
       for (Claim claim : this.claims.values()) {
-         if (claim.clanKey.isEmpty() && claim.ownerName.equalsIgnoreCase(playerName)) {
+         if (claim.clanKey.isEmpty() && claim.ownerName.equalsIgnoreCase(trimmed)) {
             return claim.owner;
          }
       }
@@ -2483,6 +2497,7 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
    @EventHandler
    public void onJoin(PlayerJoinEvent event) {
       Player player = event.getPlayer();
+      this.refreshCachedPlayerName(player.getUniqueId(), player.getName());
       Bukkit.getScheduler().runTask(this.plugin, () -> {
          if (player.isOnline() && this.isBannedAt(player, player.getLocation())) {
             this.ejectBannedPlayer(player);
@@ -2493,6 +2508,39 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
             this.updateClaimEntry(player, player.getLocation(), false);
          }
       }, 15L);
+   }
+
+   private void refreshCachedPlayerName(UUID playerId, String currentName) {
+      if (playerId == null || currentName == null || currentName.isBlank()) {
+         return;
+      }
+      boolean playerClaimsChanged = false;
+      boolean clanClaimsChanged = false;
+      for (Claim claim : this.claims.values()) {
+         boolean changed = false;
+         if (playerId.equals(claim.owner) && !currentName.equals(claim.ownerName)) {
+            claim.ownerName = currentName;
+            changed = true;
+         }
+         if (claim.trusted.containsKey(playerId) && !currentName.equals(claim.trusted.get(playerId))) {
+            claim.trusted.put(playerId, currentName);
+            changed = true;
+         }
+         if (claim.banned.containsKey(playerId) && !currentName.equals(claim.banned.get(playerId))) {
+            claim.banned.put(playerId, currentName);
+            changed = true;
+         }
+         if (changed) {
+            if (claim.clanKey.isEmpty()) {
+               playerClaimsChanged = true;
+            } else {
+               clanClaimsChanged = true;
+            }
+         }
+      }
+      if (playerClaimsChanged || clanClaimsChanged) {
+         this.saveClaims();
+      }
    }
 
    @EventHandler
@@ -3324,7 +3372,7 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
 
    private static final class Claim {
       private final UUID owner;
-      private final String ownerName;
+      private String ownerName;
       private final Map<UUID, String> trusted = new HashMap<>();
       private final Map<UUID, String> banned = new HashMap<>();
       private String title = "";

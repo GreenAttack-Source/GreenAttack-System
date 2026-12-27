@@ -466,10 +466,23 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return;
       }
       Player player = event.getPlayer();
+      UUID id = player.getUniqueId();
+      String currentName = player.getName();
       if (this.snapshotLoaded) {
-         if (this.reconcileLuckPermsSuffix(player.getUniqueId(), this.snapshot, false)) {
+         if (this.reconcileLuckPermsSuffix(id, this.snapshot, false)) {
             this.save();
          }
+      }
+      ClanStorage current = this.currentStorage();
+      if (current != null && currentName != null && !currentName.isBlank()) {
+         this.worker.execute(() -> {
+            try {
+               if (current.updateMemberName(id, currentName)) {
+                  this.publishSnapshot(current.loadSnapshot());
+               }
+            } catch (Exception ignored) {
+            }
+         });
       }
       this.triggerAsyncRefresh(1000L);
       this.checkPendingHomeTeleport(player);
@@ -2447,12 +2460,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          if (!ClanModel.OWNER.equals(me.roleKey)) {
             return new Res("NO_RIGHTS", "", "");
          }
-         MemberData target = null;
-         for (MemberData member : fresh.membersOf(me.clanKey)) {
-            if (member.name.equalsIgnoreCase(targetName)) {
-               target = member;
-            }
-         }
+         MemberData target = findMember(fresh, me.clanKey, targetName);
          if (target == null) {
             return new Res("TARGET_NOT_FOUND", targetName, "");
          }
@@ -2887,12 +2895,39 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    private static MemberData findMember(Snapshot fresh, String clanKey, String name) {
+      if (fresh == null || clanKey == null || name == null || name.isBlank()) {
+         return null;
+      }
+      UUID resolved = resolveKnownUuid(name);
+      if (resolved != null) {
+         MemberData byUuid = fresh.members.get(resolved);
+         if (byUuid != null && clanKey.equals(byUuid.clanKey)) {
+            return byUuid;
+         }
+      }
       for (MemberData member : fresh.membersOf(clanKey)) {
-         if (member.name.equalsIgnoreCase(name)) {
+         if (member.name != null && member.name.equalsIgnoreCase(name)) {
             return member;
          }
       }
       return null;
+   }
+
+   private static UUID resolveKnownUuid(String raw) {
+      if (raw == null || raw.isBlank()) {
+         return null;
+      }
+      String trimmed = raw.trim();
+      Player online = Bukkit.getPlayerExact(trimmed);
+      if (online != null) {
+         return online.getUniqueId();
+      }
+      try {
+         return UUID.fromString(trimmed);
+      } catch (IllegalArgumentException ignored) {
+      }
+      org.bukkit.OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(trimmed);
+      return cached != null ? cached.getUniqueId() : null;
    }
 
    // ------------------------------------------------------------------ Rollen
@@ -5114,15 +5149,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    private MemberData findMemberInClan(Snapshot current, String clanKey, String name) {
-      if (current == null || clanKey == null || name == null) {
-         return null;
-      }
-      for (MemberData m : current.membersOf(clanKey)) {
-         if (m.name != null && m.name.equalsIgnoreCase(name)) {
-            return m;
-         }
-      }
-      return null;
+      return findMember(current, clanKey, name);
    }
 
    static List<String> completeAdminSubgroupArgs(String[] args, List<String> subgroupNames, List<String> clanMemberNames, List<String> roleNames) {

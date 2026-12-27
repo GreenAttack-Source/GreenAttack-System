@@ -484,6 +484,23 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
    }
 
    @EventHandler
+   public void onJoin(org.bukkit.event.player.PlayerJoinEvent event) {
+      if (!this.isEnabled()) {
+         return;
+      }
+      UUID id = event.getPlayer().getUniqueId();
+      String currentName = event.getPlayer().getName();
+      if (currentName == null || currentName.isBlank()) {
+         return;
+      }
+      PlayerCookieData data = this.players.get(id);
+      if (data != null && !currentName.equals(data.lastName)) {
+         data.lastName = currentName;
+         this.saveDataNow();
+      }
+   }
+
+   @EventHandler
    public void onQuit(PlayerQuitEvent event) {
       UUID id = event.getPlayer().getUniqueId();
       this.removePlayerHolograms(id);
@@ -1123,16 +1140,25 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       if (name == null || name.isBlank()) {
          return null;
       }
-      Player online = Bukkit.getPlayerExact(name);
+      String trimmed = name.trim();
+      Player online = Bukkit.getPlayerExact(trimmed);
       if (online != null) {
          return online;
       }
+      try {
+         return Bukkit.getOfflinePlayer(UUID.fromString(trimmed));
+      } catch (IllegalArgumentException ignored) {
+      }
+      OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(trimmed);
+      if (cached != null) {
+         return cached;
+      }
       for (Map.Entry<UUID, PlayerCookieData> e : this.players.entrySet()) {
-         if (name.equalsIgnoreCase(e.getValue().lastName)) {
+         if (trimmed.equalsIgnoreCase(e.getValue().lastName)) {
             return Bukkit.getOfflinePlayer(e.getKey());
          }
       }
-      return Bukkit.getOfflinePlayerIfCached(name);
+      return null;
    }
 
    private static List<String> filterPrefix(List<String> options, String prefix) {

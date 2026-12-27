@@ -28,12 +28,16 @@ import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 
 /**
  * Code-System: Spieler lösen mit /code <Name> genau EINEN Code ein (egal welchen).
@@ -42,7 +46,7 @@ import org.bukkit.entity.Player;
  * Speicher: lokale Dateien (Standard) oder MySQL/MariaDB (database.enabled in features/codes/config.yml).
  * Alle Speicherzugriffe laufen außerhalb des Server-Threads.
  */
-public final class CodeFeature extends FeatureModule implements CommandExecutor, TabCompleter {
+public final class CodeFeature extends FeatureModule implements CommandExecutor, TabCompleter, Listener {
    private static final String USE_PERMISSION = "system.code.use";
    private static final String ADMIN_PERMISSION = "system.code.admin";
    private static final String TOP_PERMISSION = "system.code.top";
@@ -79,6 +83,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
                command.setTabCompleter(this);
             }
          }
+         Bukkit.getPluginManager().registerEvents(this, plugin);
          this.refreshKnownCodes();
       } catch (Throwable throwable) {
          plugin.getLogger().log(Level.SEVERE, "Code-System konnte nicht vollständig gestartet werden", throwable);
@@ -91,6 +96,7 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
          this.save();
       }
       if (this.isEnabled() && !this.shuttingDown) {
+         Bukkit.getPluginManager().registerEvents(this, plugin);
          this.refreshKnownCodes();
       }
    }
@@ -249,7 +255,8 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
       this.async(sender, storage -> storage.createCode(record), created -> {
          if (created) {
             this.send(sender, this.message("messages.created", "&aCode &e%code% &awurde erstellt.").replace("%code%", typed));
-            this.refreshKnownCodes();
+            Bukkit.getPluginManager().registerEvents(this, plugin);
+         this.refreshKnownCodes();
          } else {
             this.send(sender, this.message("messages.already-exists", "&cDen Code &e%code% &cgibt es bereits.").replace("%code%", typed));
          }
@@ -426,7 +433,8 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
       this.async(sender, storage -> storage.deleteCode(key), deleted -> {
          if (deleted) {
             this.send(sender, this.message("messages.deleted", "&aCode &e%code% &awurde gelöscht. Spieler, die ihn schon genutzt haben, können trotzdem keinen weiteren Code einlösen.").replace("%code%", typed));
-            this.refreshKnownCodes();
+            Bukkit.getPluginManager().registerEvents(this, plugin);
+         this.refreshKnownCodes();
          } else {
             this.send(sender, this.message("messages.unknown-code", "&cDen Code &e%code% &cgibt es nicht.").replace("%code%", typed));
          }
@@ -446,7 +454,18 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
       }
 
       final String typed = args[0];
-      this.async(sender, storage -> storage.resetPlayer(typed), removed -> {
+      String lookupKey = typed;
+      Player online = Bukkit.getPlayerExact(typed);
+      if (online != null) {
+         lookupKey = online.getUniqueId().toString();
+      } else {
+         OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(typed);
+         if (cached != null && cached.getUniqueId() != null) {
+            lookupKey = cached.getUniqueId().toString();
+         }
+      }
+      final String finalLookup = lookupKey;
+      this.async(sender, storage -> storage.resetPlayer(finalLookup), removed -> {
          if (removed == null) {
             this.send(sender, this.message("messages.reset-none", "&e%player% &chat noch keinen Code eingelöst.").replace("%player%", typed));
          } else {
@@ -711,6 +730,27 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
 
    // ------------------------------------------------------------------ Speicher
 
+   @EventHandler
+   public void onPlayerJoin(PlayerJoinEvent event) {
+      if (!this.isEnabled() || this.shuttingDown) {
+         return;
+      }
+      UUID id = event.getPlayer().getUniqueId();
+      String currentName = event.getPlayer().getName();
+      if (currentName == null || currentName.isBlank()) {
+         return;
+      }
+      this.worker.execute(() -> {
+         try {
+            Storage current = this.currentStorage();
+            if (current != null) {
+               current.updatePlayerName(id, currentName);
+            }
+         } catch (Exception ignored) {
+         }
+      });
+   }
+
    private interface Storage {
       List<CodeRecord> listCodes() throws Exception;
 
@@ -727,6 +767,8 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
       boolean redeem(UUID uuid, String playerName, String codeKey, String displayName) throws Exception;
 
       Redemption resetPlayer(String nameOrUuid) throws Exception;
+
+      void updatePlayerName(UUID uuid, String currentName) throws Exception;
    }
 
    /** Lokale Dateien: codes.tsv und redeemed.tsv (die Nutzungen werden immer aus redeemed.tsv gezählt). */
@@ -908,6 +950,19 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
             throw exception;
          }
          return found;
+      }
+
+      @Override
+      public synchronized void updatePlayerName(UUID uuid, String currentName) throws IOException {
+         if (uuid == null || currentName == null || currentName.isBlank()) {
+            return;
+         }
+         Redemption existing = this.redeemed.get(uuid);
+         if (existing == null || currentName.equals(existing.playerName)) {
+            return;
+         }
+         this.redeemed.put(uuid, new Redemption(existing.uuid, currentName, existing.codeKey, existing.displayName, existing.redeemedAt));
+         this.save();
       }
    }
 
@@ -1140,6 +1195,21 @@ public final class CodeFeature extends FeatureModule implements CommandExecutor,
                delete.executeUpdate();
             }
             return found;
+         }
+      }
+
+      @Override
+      public void updatePlayerName(UUID uuid, String currentName) throws SQLException {
+         if (uuid == null || currentName == null || currentName.isBlank()) {
+            return;
+         }
+         try (Connection connection = this.connect();
+              PreparedStatement ps = connection.prepareStatement(
+                 "UPDATE " + this.redeemTable + " SET player_name = ? WHERE player_uuid = ? AND (player_name IS NULL OR player_name <> ?)")) {
+            ps.setString(1, currentName);
+            ps.setString(2, uuid.toString());
+            ps.setString(3, currentName);
+            ps.executeUpdate();
          }
       }
    }

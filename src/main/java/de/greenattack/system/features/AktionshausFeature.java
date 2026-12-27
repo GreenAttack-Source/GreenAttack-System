@@ -342,6 +342,26 @@ public final class AktionshausFeature extends FeatureModule implements CommandEx
          return;
       }
       Player p = e.getPlayer();
+      java.util.UUID id = p.getUniqueId();
+      String currentName = p.getName();
+      if (this.store != null && currentName != null && !currentName.isBlank()) {
+         boolean changed = false;
+         for (AhStore.Auction a : this.store.auctions.values()) {
+            if (id.equals(a.seller) && !currentName.equals(a.sellerName)) {
+               a.sellerName = currentName;
+               changed = true;
+            }
+         }
+         for (AhStore.Order o : this.store.orders.values()) {
+            if (id.equals(o.buyer) && !currentName.equals(o.buyerName)) {
+               o.buyerName = currentName;
+               changed = true;
+            }
+         }
+         if (changed) {
+            this.store.markDirty();
+         }
+      }
       Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
          if (this.isEnabled() && p.isOnline()) {
             AhClaimMenu.notifyWaiting(this.market, p, "/ah claim");

@@ -43,6 +43,8 @@ interface ClanStorage {
 
    void setMemberRole(UUID uuid, String roleKey) throws Exception;
 
+   boolean updateMemberName(UUID uuid, String name) throws Exception;
+
    void transferOwnership(String clanKey, UUID from, UUID to) throws Exception;
 
    /** Entfernt einen Clan nur, wenn der bestaetigende Spieler dort weiterhin Owner ist. */
@@ -480,6 +482,16 @@ interface ClanStorage {
       @Override
       public void setMemberRole(UUID uuid, String roleKey) throws SQLException {
          this.read(connection -> execute(connection, "UPDATE " + this.members + " SET member_role = ? WHERE player_uuid = ?", roleKey, uuid.toString()));
+      }
+
+      @Override
+      public boolean updateMemberName(UUID uuid, String name) throws SQLException {
+         if (uuid == null || name == null || name.isBlank()) {
+            return false;
+         }
+         return this.read(connection -> execute(connection,
+            "UPDATE " + this.members + " SET player_name = ? WHERE player_uuid = ? AND (player_name IS NULL OR player_name <> ?)",
+            name, uuid.toString(), name) > 0);
       }
 
       @Override
@@ -1002,6 +1014,25 @@ interface ClanStorage {
             return false;
          }
          yaml.set(path, null);
+         this.save(yaml);
+         return true;
+      }
+
+      @Override
+      public synchronized boolean updateMemberName(UUID uuid, String name) throws IOException {
+         if (uuid == null || name == null || name.isBlank()) {
+            return false;
+         }
+         YamlConfiguration yaml = this.load();
+         String path = memberPath(uuid);
+         if (!yaml.isConfigurationSection(path)) {
+            return false;
+         }
+         String prev = yaml.getString(path + ".name", "");
+         if (name.equals(prev)) {
+            return false;
+         }
+         yaml.set(path + ".name", name);
          this.save(yaml);
          return true;
       }

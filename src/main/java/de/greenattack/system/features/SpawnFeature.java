@@ -176,10 +176,14 @@ public final class SpawnFeature extends FeatureModule implements CommandExecutor
    }
 
    private Location findSpawn(Player player) {
+      Location uuidSpawn = this.readSpawn(player.getUniqueId().toString().toLowerCase(Locale.ROOT));
+      if (uuidSpawn != null) {
+         return uuidSpawn;
+      }
       for (String configuredPlayer : this.config.getStringList("player-priority")) {
-         String playerName = configuredPlayer == null ? "" : configuredPlayer.trim();
-         if (!playerName.isEmpty() && playerName.equalsIgnoreCase(player.getName())) {
-            String spawnKey = this.normalizeGroup(playerName);
+         String entry = configuredPlayer == null ? "" : configuredPlayer.trim();
+         if (!entry.isEmpty() && (entry.equalsIgnoreCase(player.getUniqueId().toString()) || entry.equalsIgnoreCase(player.getName()))) {
+            String spawnKey = this.normalizeGroup(entry);
             if (spawnKey != null) {
                Location playerSpawn = this.readSpawn(spawnKey);
                if (playerSpawn != null) {

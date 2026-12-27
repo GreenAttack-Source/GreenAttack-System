@@ -1416,6 +1416,46 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    }
 
    @EventHandler
+   public void onJoin(org.bukkit.event.player.PlayerJoinEvent event) {
+      if (!this.isEnabled()) {
+         return;
+      }
+      Player player = event.getPlayer();
+      UUID id = player.getUniqueId();
+      String currentName = player.getName();
+      if (currentName == null || currentName.isBlank()) {
+         return;
+      }
+      this.profileCache.put(id, player.getPlayerProfile());
+      ScoreEntry existing = this.scores.get(id);
+      if (existing != null && !currentName.equals(existing.name())) {
+         ScoreEntry renamed = new ScoreEntry(
+            existing.uuid(), currentName, existing.bestScore(), existing.weekBest(),
+            existing.weekId(), existing.totalJumps(), existing.bestTimeMs(), existing.updatedAt()
+         );
+         this.scores.put(id, renamed);
+         if (this.dbActive && this.dbCfg != null) {
+            final DbCfg activeDb = this.dbCfg;
+            this.dbExecutor.submit(() -> {
+               try (Connection c = this.openDb(activeDb)) {
+                  this.ensureDbTable(c, activeDb.table());
+                  try (PreparedStatement ps = c.prepareStatement(
+                     "UPDATE `" + activeDb.table() + "` SET player_name = ? WHERE player_uuid = ?")) {
+                     ps.setString(1, currentName);
+                     ps.setString(2, id.toString());
+                     ps.executeUpdate();
+                  }
+               } catch (Exception ex) {
+                  this.plugin.getLogger().warning("Parkour DB-Namensupdate fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
+               }
+            });
+         } else {
+            this.saveAllToYaml();
+         }
+      }
+   }
+
+   @EventHandler
    public void onQuit(PlayerQuitEvent event) {
       this.endRun(event.getPlayer(), false, false, null);
       this.restartCooldowns.remove(event.getPlayer().getUniqueId());

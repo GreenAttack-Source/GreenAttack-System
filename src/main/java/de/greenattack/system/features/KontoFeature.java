@@ -1849,6 +1849,33 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
    }
 
    @EventHandler
+   public void onPlayerJoin(org.bukkit.event.player.PlayerJoinEvent event) {
+      if (!this.isEnabled()) {
+         return;
+      }
+      UUID id = event.getPlayer().getUniqueId();
+      String currentName = event.getPlayer().getName();
+      if (currentName == null || currentName.isBlank()) {
+         return;
+      }
+      synchronized (this) {
+         for (Map.Entry<UUID, PlayerBank> bankEntry : this.playerBanks.entrySet()) {
+            PlayerBank bank = bankEntry.getValue();
+            boolean changed = false;
+            for (SubAccount acc : bank.subAccounts.values()) {
+               if (acc.members.containsKey(id) && !currentName.equals(acc.members.get(id))) {
+                  acc.members.put(id, currentName);
+                  changed = true;
+               }
+            }
+            if (changed) {
+               this.markPlayerBankDirtyAndSync(bankEntry.getKey(), bank);
+            }
+         }
+      }
+   }
+
+   @EventHandler
    public void onQuit(PlayerQuitEvent event) {
       this.activePrompts.remove(event.getPlayer().getUniqueId());
    }
@@ -2556,11 +2583,18 @@ public final class KontoFeature extends FeatureModule implements Listener, Comma
                }
                UUID foundId = null;
                String foundName = null;
-               for (Map.Entry<UUID, String> e : acc.members.entrySet()) {
-                  if (e.getValue().equalsIgnoreCase(args[3]) || e.getKey().toString().equalsIgnoreCase(args[3])) {
-                     foundId = e.getKey();
-                     foundName = e.getValue();
-                     break;
+               OfflinePlayer resolvedTarget = this.resolveAdminOfflinePlayer(args[3]);
+               if (resolvedTarget != null && acc.members.containsKey(resolvedTarget.getUniqueId())) {
+                  foundId = resolvedTarget.getUniqueId();
+                  foundName = acc.members.get(foundId);
+               }
+               if (foundId == null) {
+                  for (Map.Entry<UUID, String> e : acc.members.entrySet()) {
+                     if (e.getValue().equalsIgnoreCase(args[3]) || e.getKey().toString().equalsIgnoreCase(args[3])) {
+                        foundId = e.getKey();
+                        foundName = e.getValue();
+                        break;
+                     }
                   }
                }
                if (foundId == null) {
