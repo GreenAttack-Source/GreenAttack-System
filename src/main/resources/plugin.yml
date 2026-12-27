@@ -264,6 +264,14 @@ commands:
     description: Konfiguriert Luft-Bereich, goldene Start-Druckplatte, Rückkehrpunkt, Entfernen, Highscores und Reload für den Endlos-Parkour.
     aliases: [pkadmin]
     usage: /parkouradmin <giveplate|setarea|setstart|remove <start|area|plate|score|all>|setscore|reset|info|reload>
+  kristallshop:
+    description: Öffnet den Kristall-Shop (Komfort-Upgrades, globale Server-Booster, Crate-Keys & rotierender Shop).
+    aliases: [kshop, cshop]
+    usage: /kristallshop [upgrades|booster|keys|rotation|reload|resetrotation|setupgrade]
+  backpack:
+    description: Öffnet deinen mobilen Rucksack (1 bis 6 freischaltbare Reihen).
+    aliases: [bp, rucksack]
+    usage: /backpack [Spieler]
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
@@ -328,6 +336,9 @@ permissions:
       system.geldmeta.admin: true
       system.cookieclicker.use: true
       system.cookieclicker.admin: true
+      system.kristallshop.use: true
+      system.kristallshop.admin: true
+      system.backpack.use: true
       system.konto.use: true
       system.konto.admin: true
       system.parkour.use: true
@@ -1082,3 +1093,12 @@ permissions:
   system.home.100:
     description: Allows up to 100 saved home(s).
     default: false
+  system.kristallshop.use:
+    description: Erlaubt das Öffnen und Nutzen des Kristall-Shops (/kristallshop).
+    default: true
+  system.kristallshop.admin:
+    description: Administrative Verwaltung des Kristall-Shops (Reload, Rotation, Upgrades, fremde Rucksäcke).
+    default: op
+  system.backpack.use:
+    description: Erlaubt das Öffnen des eigenen mobilen Rucksacks (/backpack, /bp).
+    default: true

@@ -87,15 +87,18 @@ public final class AhMarket {
       return n;
    }
 
-   /** system.aktionshaus.listings.<n> bzw. greenattack.markt.listings.<n> erhöhen das Limit (höchstes zählt). */
+   /** system.aktionshaus.listings.<n> bzw. greenattack.markt.listings.<n> erhöhen das Limit (höchstes zählt) + Kristall-Shop-Upgrades. */
    public int maxListings(Player p) {
       int max = this.cfg().getInt("auction.max-listings", 10);
       for (int n = 100; n > max; n--) {
          if (p.hasPermission("system.aktionshaus.listings." + n) || p.hasPermission("greenattack.markt.listings." + n)) {
-            return n;
+            max = n;
+            break;
          }
       }
-      return max;
+      de.greenattack.system.features.KristallShopFeature kshop = this.plugin.getKristallShopFeature();
+      int extra = kshop != null ? kshop.getExtraAhSlots(p.getUniqueId()) : 0;
+      return max + Math.max(0, extra);
    }
 
    /** system.aktionshaus.orders.<n> bzw. greenattack.markt.orders.<n> erhöhen das Limit (höchstes zählt). */

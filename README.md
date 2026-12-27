@@ -1,6 +1,6 @@
 # GreenAttack-System
 
-**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **36 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Endlos-Parkour mit Podium-Rangliste & NPC-Platzhaltern (`/parkour`, `/parkour top`)**, **Konto-Bank-System & Clan-Konto (`/konto`, `/clan konto`)**, **Cookie Clicker am Honigblock (inkl. personalisiertem Hologramm)**, **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
+**GreenAttack-System** ist ein modulares All-in-One-Minecraft-Server-Plugin **ausschließlich für PaperMC** (Minecraft: Java Edition). Es bündelt **37 einzeln schaltbare Feature-Module** in einer einzigen JAR-Datei — von Chunk-Claims, persönlichem `/pvp` (inkl. `%pvp%` für TAB), dem 1v1-`/duel`-Arena-System (mit Spectator-Modus & DB-Kits), **Endlos-Parkour mit Podium-Rangliste & NPC-Platzhaltern (`/parkour`, `/parkour top`)**, **Kristall-Shop & Mobilem Rucksack (`/kristallshop`, `/backpack` — Komfort-Upgrades, globale Server-Booster, Crate-Keys & rotierender Shop)**, **Konto-Bank-System & Clan-Konto (`/konto`, `/clan konto`)**, **Cookie Clicker am Honigblock (inkl. personalisiertem Hologramm)**, **Geld-Meta für `/markt` & `/sell` (inkl. Discord-Embed)**, **Discord-Account-Sync (`LuckPerms → Discord` via Web-API)** und Clans über Economy, den 8-Kategorien-SMP-Markt, Auktionshaus & Orders (`/ah`, `/order`), Kristalle & Rangmarkt bis hin zu serverübergreifenden Teleports, Homes, Spielzeit, Belohnungscodes, MySQL Player Bridge und umfangreichen Team-Werkzeugen.
 
 - **Kompatibilität**: **ausschließlich PaperMC** (Minecraft: Java Edition) – alle Versionen von **1.21.11 bis 26.3** inklusive aller Zwischenversionen (**Java 21+**, **ohne NMS**)
 - **Optionale Integrationen (`softdepend`)**: **LuckPerms**, **Vault**, **PlaceholderAPI**, **TAB**, **Essentials / EssentialsSpawn**, **NBTAPI**, **WorldGuard**
@@ -14,7 +14,7 @@
 ## Inhaltsverzeichnis
 
 1. [Installation & Grundkonfiguration (`config.yml`)](#installation--grundkonfiguration-configyml)
-2. [Alle 36 Feature-Module im Überblick](#alle-36-feature-module-im-überblick)
+2. [Alle 37 Feature-Module im Überblick](#alle-37-feature-module-im-überblick)
    - [Chunk-Claims & Gebietsschutz](#1-chunk-claims--gebietsschutz-featureschunks)
    - [Persönliches `/pvp`-System & `%pvp%` für TAB](#2-persönliches-pvp-system--pvp-für-tab-featurespvp)
    - [1v1-Duel-System & flache Duel-Arena-Welt](#3-1v1-duel-system--flache-duel-arena-welt-featuresduel)
@@ -54,7 +54,7 @@
 
 ---
 
-## Alle 36 Feature-Module im Überblick
+## Alle 37 Feature-Module im Überblick
 
 ### 1. Chunk-Claims & Gebietsschutz (`features/chunks/`)
 - **Spieler- & Clan-Claims sauber getrennt**: Einzelspieler-Chunks liegen in `features/chunks/chunks.yml`, Clan-Chunks und Clan-Chunk-Settings getrennt in `features/clans/chunks.yml`. Werden Einträge entfernt oder Clans aufgelöst, bereinigt das Plugin betroffene Chunks automatisch in **Overworld, Nether und End**.
@@ -127,6 +127,10 @@
   - **`/ah` (`/aktionshaus`, `/auktionshaus`)**: 6-Reihen-GUI mit Sortierung, Kategorien, Suche (`/ah search`), Direktverkauf aus der Hand (`/ah sell <Preis>`), Kaufbestätigung, *Meine Angebote* (`/ah mine`) und *Abholfach* (`/ah claim` inkl. „Alles nehmen“ & 2-Klick-Auswurf mit 60s-Owner-Schutz).
   - **`/order` (`/orders`, `/bestellung`)**: Kaufgesuche mit Geld-Reservierung (`/order create <Item|hand> <Menge> <Stückpreis>`), direkter Lieferung aus Inventar **und Shulkerkisten**, *Meine Orders* (`/order mine`) und Admin-Moderation per Shift-Rechtsklick.
 - **Kristall-Währung (`features/kristall/`)**: Zweite Währung für besondere Shops/Ränge, verwaltbar über `/kristall` (Aliase: `/ka`, `/kristalle`) mit `give|set|take|reset` (inkl. Offline-Spieler-Tab-Completion).
+- **Kristall-Shop & Mobiler Rucksack (`features/kristallshop/`)**: Langfristige Kristall-Senke über das 6-Reihen-3-Tab-GUI **`/kristallshop`** (`/kshop`, `/cshop`) mit optionalem **MySQL-/MariaDB-Sync (`ResilientJdbc`)**:
+  - **Tab 1 – Komfort-Upgrades (mit steigendem Preis):** dauerhaft `+1 Extra-Chunk-Claim` (addiert direkt auf `/chunk`), `+1 Extra-Home-Slot` (addiert direkt auf `/sethome`), `+1 Extra-Auktionshaus-Slot` (addiert direkt auf `/ah`), `+1 Extra-Clan-Tresor-Seite` (für den gesamten Clan bis 10 Seiten) sowie **+1 Mobiler Rucksack-Reihe (`1 → 6` Reihen = `9 → 54` Slots, jederzeit per `/backpack` / `/bp` mit Anti-Dupe- & Duel-Schutz)**.
+  - **Tab 2 – Server-Booster & Seltene Crate-Keys:** **Globaler XP-Booster** (`PlayerExpChangeEvent`), **Globaler Sell-Booster** (direkt aktiv in `/sell` & `/markt` inkl. Arbitrage-Schutz & Live-BossBar + additiv stackbarer Restzeit), **Geld-Meta-Steuerung** (`+30 Min verlängern`, `Multiplikator +0.25x`, **Wunsch-Geld-Meta** per Auswahl-GUI mit Server-Broadcast & Discord-Update) sowie frei konfigurierbare **seltene Crate-Keys mit ISO-Wochenlimit**.
+  - **Tab 3 – Rotierender Wochen-/Monatsshop:** `3–5` automatisch wechselnde Sonderangebote (deterministisch synchron auf allen Servern) mit Live-Countdown und Kauflimit pro Rotation.
 - **Rangmarkt (`features/rank/`)**: `/rank` (`/ränge`) öffnet ein frei konfigurierbares Menü zum Kaufen von Server-Rängen gegen Kristalle (z. B. mit LuckPerms-Befehlen).
 
 ### 7. Teleport, Homes, Spawn & Random-Teleport (RTP)
@@ -222,6 +226,8 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/ah [sell <Preis> \| mine \| claim \| search <Text> \| reload]` (`/aktionshaus`, `/auktionshaus`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet das Auktionshaus, stellt Items aus der Hand ein und verwaltet Angebote & Abholfach. |
 | `/order [create <Item\|hand> <Menge> <Stückpreis> \| mine \| claim \| search <Text>]` (`/orders`, `/bestellung`) | `system.aktionshaus.use` (optional), `system.aktionshaus.admin` | Öffnet und erstellt Kaufgesuche (Orders) inkl. Lieferung aus Inventar & Shulkerkisten. |
 | `/kristall` (`/ka`, `/kristalle`) `<give\|set\|take\|reset> <Spieler> [Menge]` | `system.kristall.admin` | Verwaltet Kristall-Guthaben. |
+| `/kristallshop [upgrades\|booster\|keys\|rotation\|reload\|resetrotation\|setupgrade]` (`/kshop`, `/cshop`) | `system.kristallshop.use`, `system.kristallshop.admin` | Öffnet das 3-Tab-Kristall-Shop-GUI (Komfort-Upgrades, Server-Booster & Crate-Keys, rotierender Shop) bzw. verwaltet den Shop als Admin. |
+| `/backpack [Spieler]` (`/bp`, `/rucksack`) | `system.backpack.use`, `system.kristallshop.admin` | Öffnet deinen mobilen Rucksack (1–6 im Kristall-Shop freigeschaltete Reihen) bzw. als Admin den Rucksack eines Spielers. |
 | `/rank [reload]` (`/ränge`) | `system.rank.use`, `system.rank` | Öffnet den Kristall-Rangmarkt bzw. lädt dessen Konfiguration neu. |
 
 ### Teleport, Homes, Spawn & RTP
@@ -289,6 +295,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | **Kristalle** | `%kristall_balance%` (auch `kristalle`, `anzahl`) | Exakter Kristallstand |
 | **Kristalle** | `%kristall_balance_formatted%` | Kristallstand mit Tausendertrennzeichen |
 | **Kristalle** | `%kristall_balance_formatted_k%` | Kompakter Kristallstand (`k`, `m`, `b`, `t`) |
+| **Kristall-Shop** | `%kristall_booster_xp%`, `%kristall_booster_sell%`, `%kristall_backpack_rows%`, `%kristall_extra_chunks%`, `%kristall_extra_homes%`, `%kristall_extra_ah%` | Aktiver XP-/Sell-Booster inkl. Restzeit sowie freigeschaltete Rucksack-Reihen & Extra-Slots |
 | **Clans** | `%clan_tag%`, `%clan_tag_plain%`, `%clan_name%`, `%clan_role%`, `%clan_members%`, `%clan_upgrades%`, `%clan_upgrade_cost%`, `%clan_rank%` | Farbiger Clan-Tag, unformatierter Tag, Clan-Name, eigene Rolle, Mitgliederzahl, Clan-Upgrade-Stufe, nächster Upgrade-Preis & Upgrade-Rang |
 | **Top Clans (NPC/Hologramm)** | `%clan_top_<1-50>_<place\|display\|title\|badge\|upgrades\|upgrades_raw\|name\|tag\|tag_plain\|owner\|balance\|members\|online\|chunks\|subgroups>%` (optional mit Kategorie: `%clan_top_<upgrades\|konto\|members\|chunks>_<1-50>_<feld>%`) | Globale Top-Clan-Werte für NPC-Podeste & Hologramme (`%clan_top_1_place%` → `1. Platz`, `%clan_top_1_display%` → `[TAG]`, `%clan_top_1_title%` → `1. Platz - [TAG]`, `%clan_top_1_badge%` → `✦ X Upgrades`, `%clan_top_1_upgrades%` → `1. Platz - [TAG] - ✦ X Upgrades` im RGB-Farbverlauf, auch ohne Spieler-Kontext) |
 | **Konto & Clan-Konto** | `%greenattack_konto_bank%`, `%greenattack_konto_total%`, `%greenattack_konto_slots%`, `%greenattack_clan_konto%` | Summe aller Bank-Unterkonten, Gesamtvermögen, freigeschaltete Konten & Clan-Konto-Stand (jeweils auch mit `_formatted`) |

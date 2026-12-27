@@ -729,6 +729,21 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       return Math.max(1, Math.min(10, this.config.getInt("tresor-pages", 3)));
    }
 
+   int tresorPagesForClan(String clanKey) {
+      int base = this.tresorPages();
+      KristallShopFeature kshop = this.plugin.getKristallShopFeature();
+      int extra = (kshop != null && clanKey != null) ? kshop.getExtraClanTresorPages(clanKey) : 0;
+      return Math.max(1, Math.min(10, base + Math.max(0, extra)));
+   }
+
+   public String getPlayerClanKey(UUID playerId) {
+      if (playerId == null) {
+         return null;
+      }
+      MemberData member = this.snapshot.members.get(playerId);
+      return member == null ? null : member.clanKey;
+   }
+
    int countClanChunks(String clanKey) {
       ClaimFeature claimFeature = this.plugin.getClaimFeature();
       return claimFeature == null ? 0 : claimFeature.countClanChunks(clanKey);
@@ -4137,7 +4152,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    private void openTresorForClan(Player player, String clanKey, String clanName, int page) {
-      int maxPages = this.tresorPages();
+      int maxPages = this.tresorPagesForClan(clanKey);
       if (page < 1 || page > maxPages) {
          player.playSound(player.getLocation(), "minecraft:entity.villager.no", 1.0F, 1.0F);
          this.send(player, "&cDer Clan-Tresor hat nur Seiten von &e1 &cbis &e" + maxPages + "&c.");
@@ -4274,7 +4289,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       int rawSlot = event.getRawSlot();
       if (rawSlot >= 45 && rawSlot < 54) {
          event.setCancelled(true);
-         int maxPages = this.tresorPages();
+         int maxPages = this.tresorPagesForClan(holder.clanKey);
          if (rawSlot == 45) {
             if (holder.page > 1) {
                player.playSound(player.getLocation(), "minecraft:item.book.page_turn", 1.0F, 1.0F);

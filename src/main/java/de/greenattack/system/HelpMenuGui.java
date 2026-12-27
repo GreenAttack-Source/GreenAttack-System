@@ -6,6 +6,7 @@ import de.greenattack.system.features.DiscordSyncFeature;
 import de.greenattack.system.features.FeatureModule;
 import de.greenattack.system.features.GeldMetaFeature;
 import de.greenattack.system.features.KontoFeature;
+import de.greenattack.system.features.KristallShopFeature;
 import de.greenattack.system.features.ParkourFeature;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -774,6 +775,16 @@ public final class HelpMenuGui implements Listener {
                 "Verwaltet Kristall-Konten (Admin).", "/kristall <give|set|take|reset> <Spieler>", List.of("ka", "kristalle"), false, true,
                 () -> this.isFeatureEnabled(this.plugin.getKristallFeature()),
                 cfgPerm(() -> this.plugin.getKristallFeature(), "permissions.admin", "system.kristall.admin")));
+
+        list.add(new CommandEntry("kristallshop", "kristallshop", Category.ECONOMY, Material.NETHER_STAR,
+                "Öffnet den Kristall-Shop (Upgrades, Booster & Keys).", "/kristallshop [upgrades|booster|rotation]", List.of("kshop", "cshop"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getKristallShopFeature()),
+                perm(KristallShopFeature.USE_PERMISSION)));
+
+        list.add(new CommandEntry("backpack", "backpack", Category.UTILITY, Material.CHEST,
+                "Öffnet deinen mobilen Rucksack (1–6 Reihen).", "/backpack", List.of("bp", "rucksack"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getKristallShopFeature()),
+                perm(KristallShopFeature.BACKPACK_PERMISSION)));
 
         // ==================== GEBIETE, PVP & CLANS ====================
         list.add(new CommandEntry("chunk", "chunk", Category.CLAIMS_PVP, Material.GRASS_BLOCK,

@@ -590,6 +590,10 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
       if (meta != null) {
          List<String> lore = meta.hasLore() && meta.getLore() != null ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
          lore.add(color("&7Aktueller Wert: &e" + economy.format(total.doubleValue()) + " &8(" + itemCount + " Items)"));
+         KristallShopFeature kshop = this.plugin.getKristallShopFeature();
+         if (kshop != null && kshop.getActiveSellMultiplier() > 1.0) {
+            lore.add(color("&6&l✦ Globaler Sell-Booster aktiv: &e" + kshop.formatBoosterPlaceholder(KristallShopEngine.BoosterType.GLOBAL_SELL)));
+         }
          meta.setLore(lore);
          sellButton.setItemMeta(meta);
       }
@@ -737,6 +741,10 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
                marketSlotsByMaterial.computeIfAbsent(material, ignored -> new ArrayList<>()).add(Map.entry(slot, item));
             } else {
                BigDecimal value = this.stackValue(item);
+               KristallShopFeature kshop = this.plugin.getKristallShopFeature();
+               if (value.signum() > 0 && kshop != null && kshop.getActiveSellMultiplier() > 1.0) {
+                  value = value.multiply(BigDecimal.valueOf(kshop.getActiveSellMultiplier())).setScale(decimalPlaces, RoundingMode.HALF_UP);
+               }
                if (value.signum() > 0) {
                   sellItems.put(slot, item);
                   total = total.add(value);

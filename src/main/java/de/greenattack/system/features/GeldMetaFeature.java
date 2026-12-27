@@ -1028,6 +1028,76 @@ public final class GeldMetaFeature extends FeatureModule implements CommandExecu
         }
     }
 
+    public List<PoolEntry> getAvailablePoolEntries() {
+        return List.copyOf(this.buildPool());
+    }
+
+    /** Verlängert die aktuell laufende Geld-Meta um {@code extraMinutes} (z. B. aus dem Kristall-Shop). */
+    public boolean extendActiveMeta(int extraMinutes, String triggeredBy) {
+        ActiveMeta current = this.getActiveMeta();
+        if (!this.isEnabled() || current == null || extraMinutes <= 0) {
+            return false;
+        }
+        long now = this.currentSyncedNowMillis();
+        long remainingMins = Math.max(1L, (current.remainingSeconds(now) + 59L) / 60L);
+        int newTotalMins = (int) Math.min(1440L, remainingMins + extraMinutes);
+        this.activateMeta(current.material(), current.displayName(), current.multiplier(), newTotalMins, false);
+        String by = (triggeredBy == null || triggeredBy.isBlank()) ? "Ein Spieler" : triggeredBy.trim();
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            this.send(online, "&6&l✦ GELD-META VERLÄNGERT! &e" + by + " &7hat die Geld-Meta (&6"
+                    + current.displayName() + "&7) um &a+" + extraMinutes + " Min &7verlängert!");
+        }
+        if (!this.dbEnabled) {
+            ActiveMeta updated = this.getActiveMeta();
+            if (updated != null) {
+                this.sendDiscordMetaAsync(updated);
+            }
+        }
+        return true;
+    }
+
+    /** Erhöht den Multiplikator der aktuell laufenden Geld-Meta (z. B. +0.25x aus dem Kristall-Shop). */
+    public boolean boostActiveMetaMultiplier(double deltaMultiplier, double maxCap, String triggeredBy) {
+        ActiveMeta current = this.getActiveMeta();
+        if (!this.isEnabled() || current == null || deltaMultiplier <= 0.0) {
+            return false;
+        }
+        double nextMult = Math.min(maxCap, current.multiplier() + deltaMultiplier);
+        if (nextMult <= current.multiplier() + 0.001) {
+            return false;
+        }
+        long now = this.currentSyncedNowMillis();
+        int remainingMins = (int) Math.max(1L, (current.remainingSeconds(now) + 59L) / 60L);
+        this.activateMeta(current.material(), current.displayName(), nextMult, remainingMins, false);
+        ActiveMeta updated = this.getActiveMeta();
+        String by = (triggeredBy == null || triggeredBy.isBlank()) ? "Ein Spieler" : triggeredBy.trim();
+        String multStr = updated != null ? updated.formattedMultiplier() + "x" : formatMultiplierValue(nextMult) + "x";
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            this.send(online, "&6&l✦ GELD-META GEBOOSTET! &e" + by + " &7hat den Bonus für &6"
+                    + current.displayName() + " &7auf &a&l" + multStr + " &7erhöht!");
+        }
+        if (!this.dbEnabled && updated != null) {
+            this.sendDiscordMetaAsync(updated);
+        }
+        return true;
+    }
+
+    /** Startet sofort eine Wunsch-Geld-Meta für alle Spieler (z. B. aus dem Kristall-Shop). */
+    public boolean startWishMeta(Material material, int durationMinutes, double multiplierOverride, String triggeredBy) {
+        if (!this.isEnabled() || material == null || material.isAir()) {
+            return false;
+        }
+        String customName = this.resolveDisplayName(material);
+        double mult = multiplierOverride > 1.0 ? multiplierOverride : this.config.getDouble("bonus.max-multiplier", 2.0);
+        int mins = durationMinutes > 0 ? durationMinutes : Math.max(1, this.config.getInt("rotation.duration-minutes", 45));
+        this.activateMeta(material, customName, mult, mins, true);
+        String by = (triggeredBy == null || triggeredBy.isBlank()) ? "Ein Spieler" : triggeredBy.trim();
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            this.send(online, "&d&l✦ WUNSCH-GELD-META! &e" + by + " &7hat diese Geld-Meta im Kristall-Shop für &aALLE &7gezündet!");
+        }
+        return true;
+    }
+
     public void stopMeta(boolean notifyDiscord) {
         this.activeMeta = null;
         this.cooldownUntilMillis = 0L;

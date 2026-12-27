@@ -2688,7 +2688,10 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
             }
          }
       }
-      return permissionLimit > 0 ? permissionLimit : Math.max(1, this.config.getInt("max-claims-per-player", 10));
+      int baseLimit = permissionLimit > 0 ? permissionLimit : Math.max(1, this.config.getInt("max-claims-per-player", 10));
+      KristallShopFeature kshop = this.plugin.getKristallShopFeature();
+      int extra = kshop != null ? kshop.getExtraChunks(player.getUniqueId()) : 0;
+      return baseLimit + Math.max(0, extra);
    }
 
    private double claimCost() {

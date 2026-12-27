@@ -1107,17 +1107,26 @@ public final class MarketFeature extends FeatureModule implements CommandExecuto
    private double sellTotalForContext(MarketFeature.Offer offer, long currentStock, int amount, boolean fromSellGui) {
       int places = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
       double baseSell = this.baseSellTotal(offer, currentStock, amount);
-      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
-      if (geldMeta == null) {
-         return baseSell;
-      }
-      boolean apply = fromSellGui ? geldMeta.isActiveForSell(offer.material()) : geldMeta.isActiveForMarket(offer.material());
-      if (!apply) {
-         return baseSell;
-      }
-      double mult = fromSellGui ? geldMeta.getSellMultiplierForSell(offer.material()) : geldMeta.getSellMultiplierForMarket(offer.material());
       double effectiveBuy = this.buyTotal(offer, currentStock, amount);
-      return GeldMetaFeature.applySellMeta(baseSell, mult, effectiveBuy, geldMeta.getArbitrageProtection(), places);
+      double result = baseSell;
+
+      GeldMetaFeature geldMeta = this.plugin.getGeldMetaFeature();
+      if (geldMeta != null) {
+         boolean apply = fromSellGui ? geldMeta.isActiveForSell(offer.material()) : geldMeta.isActiveForMarket(offer.material());
+         if (apply) {
+            double mult = fromSellGui ? geldMeta.getSellMultiplierForSell(offer.material()) : geldMeta.getSellMultiplierForMarket(offer.material());
+            result = GeldMetaFeature.applySellMeta(result, mult, effectiveBuy, geldMeta.getArbitrageProtection(), places);
+         }
+      }
+
+      KristallShopFeature kshop = this.plugin.getKristallShopFeature();
+      if (kshop != null) {
+         double sellBoost = kshop.getActiveSellMultiplier();
+         if (sellBoost > 1.0) {
+            result = GeldMetaFeature.applySellMeta(result, sellBoost, effectiveBuy, GeldMetaFeature.ArbitrageProtection.CAP_BELOW_BUY, places);
+         }
+      }
+      return result;
    }
 
    public static double calculateUnitBuyPrice(double basePrice, long initialStock, long stockLevel, double minMultiplier, double maxMultiplier, int scale) {

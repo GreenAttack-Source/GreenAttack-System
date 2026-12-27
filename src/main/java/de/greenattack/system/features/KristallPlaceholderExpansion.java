@@ -45,10 +45,17 @@ public final class KristallPlaceholderExpansion extends PlaceholderExpansion {
          return null;
       }
 
+      KristallShopFeature kshop = this.plugin.getKristallShopFeature();
       return switch (parameter.toLowerCase(Locale.ROOT)) {
          case "balance", "kristalle", "anzahl" -> Long.toString(balance);
          case "balance_formatted" -> NumberFormat.getIntegerInstance(Locale.US).format(balance);
          case "balance_formatted_k" -> formatCompact(balance);
+         case "booster_xp" -> kshop == null ? "Inaktiv" : kshop.formatBoosterPlaceholder(KristallShopEngine.BoosterType.GLOBAL_XP);
+         case "booster_sell" -> kshop == null ? "Inaktiv" : kshop.formatBoosterPlaceholder(KristallShopEngine.BoosterType.GLOBAL_SELL);
+         case "backpack_rows" -> Integer.toString((kshop == null || player == null) ? 0 : kshop.getBackpackRows(player.getUniqueId()));
+         case "extra_chunks" -> Integer.toString((kshop == null || player == null) ? 0 : kshop.getExtraChunks(player.getUniqueId()));
+         case "extra_homes" -> Integer.toString((kshop == null || player == null) ? 0 : kshop.getExtraHomes(player.getUniqueId()));
+         case "extra_ah" -> Integer.toString((kshop == null || player == null) ? 0 : kshop.getExtraAhSlots(player.getUniqueId()));
          default -> null;
       };
    }

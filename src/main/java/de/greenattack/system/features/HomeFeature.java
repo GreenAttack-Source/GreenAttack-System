@@ -1289,7 +1289,9 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
          }
       }
 
-      return maximum;
+      KristallShopFeature kshop = this.plugin.getKristallShopFeature();
+      int extra = kshop != null ? kshop.getExtraHomes(player.getUniqueId()) : 0;
+      return maximum + Math.max(0, extra);
    }
 
    private boolean checkPermission(Player player, String path, String fallback) {

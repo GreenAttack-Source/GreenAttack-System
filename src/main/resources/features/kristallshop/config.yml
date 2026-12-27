@@ -1,0 +1,251 @@
+enabled: true
+
+# ---------------------------------------------------------------------------
+# GreenAttack Kristall-Shop (/kristallshop, /kshop, /cshop) & Mobiler Rucksack (/backpack, /bp)
+# Bietet eine langfristige Kristall-Senke für Endgame-Spieler:
+#   - Tab 1: Komfort-Upgrades (+Chunks, +Homes, +AH-Slots, +Clan-Tresor-Seiten, +Rucksack-Reihen)
+#   - Tab 2: Globale Server-Booster (XP, Sell, Geld-Meta) & seltene Crate-Keys mit Wochenlimit
+#   - Tab 3: Rotierender Wochen- oder Monatsshop (automatisch wechselnde Sonderangebote)
+# ---------------------------------------------------------------------------
+
+# Optionale MySQL-/MariaDB-Synchronisation (für Lobby & Survival im Netzwerk)
+database:
+  enabled: false
+  type: mysql          # mysql oder mariadb
+  host: localhost
+  port: 3306
+  name: greenattack
+  user: ""
+  password: ""
+  table-prefix: ga_
+  jdbc-url: ""
+  sync-interval-seconds: 15
+
+# ===========================================================================
+# TAB 1: Langzeit-Upgrades & Komfort-Slots (Preis steigt mit jeder Stufe!)
+# max-level: 0 = unendlich kaufbar
+# ===========================================================================
+upgrades:
+  extra-chunks:
+    enabled: true
+    name: "&a+1 Extra-Chunk-Claim"
+    icon: GRASS_BLOCK
+    base-price: 350
+    price-multiplier: 1.45
+    max-level: 0
+    lore:
+      - "&7Erhöht dein persönliches Chunk-Claim-Limit"
+      - "&7dauerhaft um &a+1 Chunk&7."
+  extra-homes:
+    enabled: true
+    name: "&b+1 Extra-Home-Slot"
+    icon: RED_BED
+    base-price: 300
+    price-multiplier: 1.50
+    max-level: 0
+    lore:
+      - "&7Erhöht dein persönliches &f/sethome&7-Limit"
+      - "&7dauerhaft um &b+1 Home&7."
+  extra-ah-slots:
+    enabled: true
+    name: "&6+1 Extra-Auktionshaus-Slot"
+    icon: GOLD_INGOT
+    base-price: 250
+    price-multiplier: 1.45
+    max-level: 0
+    lore:
+      - "&7Erlaubt dir &6+1 gleichzeitiges Angebot"
+      - "&7im Auktionshaus (&f/ah&7)."
+  extra-clan-tresor:
+    enabled: true
+    name: "&d+1 Extra-Clan-Tresor-Seite"
+    icon: ENDER_CHEST
+    base-price: 800
+    price-multiplier: 1.65
+    max-level: 7
+    lore:
+      - "&7Schaltet dauerhaft &d+1 weitere Seite"
+      - "&7im gemeinsamen &f/clan tresor &7deines Clans frei."
+      - "&8(Gilt für deinen gesamten aktuellen Clan!)"
+  backpack-rows:
+    enabled: true
+    name: "&e+1 Mobiler Rucksack-Reihe"
+    icon: CHEST
+    base-price: 450
+    price-multiplier: 1.60
+    max-level: 6
+    lore:
+      - "&7Schaltet &e+9 Slots (1 Reihe) &7für deinen"
+      - "&7mobilen Rucksack (&f/backpack &7/ &f/bp&7) frei."
+      - "&8(Bis zu 6 volle Reihen = 54 Slots!)"
+
+# ===========================================================================
+# TAB 2: Server-Booster (für ALLE Spieler!) & Seltene Crate-Keys
+# ===========================================================================
+boosters:
+  show-bossbar: true
+  global-xp:
+    enabled: true
+    name: "&aGlobaler XP-Booster"
+    icon: EXPERIENCE_BOTTLE
+    price: 500
+    multiplier: 1.5
+    duration-minutes: 30
+  global-sell:
+    enabled: true
+    name: "&6Globaler Sell-Booster"
+    icon: EMERALD
+    price: 750
+    multiplier: 1.25
+    duration-minutes: 30
+  geldmeta-extend:
+    enabled: true
+    name: "&eGeld-Meta +30 Min verlängern"
+    icon: CLOCK
+    price: 400
+    extra-minutes: 30
+  geldmeta-boost:
+    enabled: true
+    name: "&6Geld-Meta Multiplikator +0.25x"
+    icon: BLAZE_POWDER
+    price: 600
+    delta-multiplier: 0.25
+    max-multiplier: 3.5
+  geldmeta-wish:
+    enabled: true
+    name: "&dWunsch-Geld-Meta starten"
+    icon: NETHER_STAR
+    price: 1200
+    duration-minutes: 45
+    multiplier: 2.0
+
+# Seltene Crate-Keys (weekly-limit: 0 = unbegrenzt)
+# Konsolenbefehl nutzt %player% als Spielernamen-Platzhalter
+crate-keys:
+  enabled: true
+  offers:
+    selten:
+      name: "&bSelten-Crate-Key"
+      icon: TRIPWIRE_HOOK
+      price: 250
+      weekly-limit: 5
+      command: "crate give %player% selten 1"
+      lore:
+        - "&7Ein seltener Kistenschlüssel für die Crate-Halle."
+    episch:
+      name: "&5Episch-Crate-Key"
+      icon: AMETHYST_SHARD
+      price: 550
+      weekly-limit: 3
+      command: "crate give %player% episch 1"
+      lore:
+        - "&7Ein epischer Kistenschlüssel mit starkem Loot."
+    legendaer:
+      name: "&6Legendär-Crate-Key"
+      icon: GOLDEN_APPLE
+      price: 1100
+      weekly-limit: 2
+      command: "crate give %player% legendaer 1"
+      lore:
+        - "&7Hohe Chance auf legendäre Belohnungen!"
+    astral:
+      name: "&d&lAstral-Crate-Key"
+      icon: NETHER_STAR
+      price: 2500
+      weekly-limit: 1
+      command: "crate give %player% astral 1"
+      lore:
+        - "&7Der begehrteste Schlüssel auf dem gesamten Server!"
+        - "&8Stark limitiert pro Woche."
+
+# ===========================================================================
+# TAB 3: Rotierender Wochen- / Monatsshop (wechselt automatisch!)
+# mode: WEEKLY (jeden Montag) oder MONTHLY (jeden 1. des Monats)
+# ===========================================================================
+rotating-shop:
+  enabled: true
+  mode: "WEEKLY"
+  timezone: "Europe/Berlin"
+  active-slots: 4
+  offers:
+    shulker-duo:
+      name: "&d2x Shulkerkiste"
+      icon: SHULKER_BOX
+      price: 350
+      max-purchases: 2
+      item-material: SHULKER_BOX
+      item-amount: 2
+      lore:
+        - "&7Zwei frische Shulkerkisten für deine Touren."
+    netherite-upgrade:
+      name: "&8Netherit-Aufwertungsvorlage"
+      icon: NETHERITE_UPGRADE_SMITHING_TEMPLATE
+      price: 450
+      max-purchases: 2
+      item-material: NETHERITE_UPGRADE_SMITHING_TEMPLATE
+      item-amount: 1
+      lore:
+        - "&7Rüste deine Diamant-Ausrüstung auf Netherit auf."
+    totem-pack:
+      name: "&e2x Totem der Unsterblichkeit"
+      icon: TOTEM_OF_UNDYING
+      price: 400
+      max-purchases: 2
+      item-material: TOTEM_OF_UNDYING
+      item-amount: 2
+      lore:
+        - "&7Doppelte Lebensversicherung für gefährliche Kämpfe."
+    beacon-offer:
+      name: "&bLeuchtfeuer (Beacon)"
+      icon: BEACON
+      price: 900
+      max-purchases: 1
+      item-material: BEACON
+      item-amount: 1
+      lore:
+        - "&7Perfekt für deine Base oder dein Clan-Gebiet."
+    xp-bundle:
+      name: "&a64x Erfahrungsfläschchen"
+      icon: EXPERIENCE_BOTTLE
+      price: 200
+      max-purchases: 3
+      item-material: EXPERIENCE_BOTTLE
+      item-amount: 64
+      lore:
+        - "&7Schnelle Reparatur für Mending-Werkzeuge & Rüstung."
+    gapple-pack:
+      name: "&62x Verzauberter Goldapfel"
+      icon: ENCHANTED_GOLDEN_APPLE
+      price: 650
+      max-purchases: 2
+      item-material: ENCHANTED_GOLDEN_APPLE
+      item-amount: 2
+      lore:
+        - "&7Extrem seltener Kampf-Vorteil für Notfälle."
+    trident-offer:
+      name: "&3Dreizack"
+      icon: TRIDENT
+      price: 550
+      max-purchases: 1
+      item-material: TRIDENT
+      item-amount: 1
+      lore:
+        - "&7Seltener Dreizack direkt für deine Sammlung."
+    sponge-pack:
+      name: "&e16x Schwamm"
+      icon: SPONGE
+      price: 250
+      max-purchases: 2
+      item-material: SPONGE
+      item-amount: 16
+      lore:
+        - "&7Ideal zum Trockenlegen großer Unterwasser-Projekte."
+
+# ===========================================================================
+# Mobiler Rucksack (/backpack, /bp)
+# ===========================================================================
+backpack:
+  enabled: true
+  block-in-duel: true
+  blocked-worlds:
+    - "duel_arena"
