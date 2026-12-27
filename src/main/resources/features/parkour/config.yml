@@ -1,11 +1,11 @@
 enabled: true
 
 # ---------------------------------------------------------------------------
-# Endlos-Parkour (Luft-Start, goldene Start-Druckplatte & Highscore-Rangliste)
+# Endlos-Parkour (Luft-Start, Start-Druckplatte & Highscore-Rangliste)
 # Einrichtung ingame:
 #   1. /parkouradmin setarea pos1 & pos2  -> 3D-Luftbereich festlegen
-#   2. /parkouradmin giveplate            -> Goldene Start-Druckplatte geben & platzieren
-#   3. /parkouradmin setstart             -> (optional) festen Rückkehr-/Startpunkt setzen
+#   2. /pk setstart (/parkour setstart)   -> Start-Druckplatte erhalten & platzieren
+#   3. /pk setreturn (/parkour setreturn) -> (optional) Rückpunkt NUR für Druckplatten-Starts
 # ---------------------------------------------------------------------------
 
 # Optionale MySQL-/MariaDB-Datenbank für netzwerkweite Parkour-Highscores (Lobby & Survival)
@@ -21,7 +21,21 @@ database:
   jdbc-url: ""
   sync-interval-seconds: 20
 
-# Optionaler fester Rückkehr-/Startpunkt (wird durch /parkouradmin setstart gesetzt)
+# Material der Parkour-Start-Druckplatte (Standard: POLISHED_BLACKSTONE_PRESSURE_PLATE)
+start-plate:
+  material: POLISHED_BLACKSTONE_PRESSURE_PLATE
+
+# Optionaler Rückpunkt NUR für Starts über eine Start-Druckplatte (/pk setreturn)
+# Bei Starts über /pk bzw. /parkour start kehrt man immer exakt zur Befehls-Position zurück!
+plate-return:
+  world: ""
+  x: 0.0
+  y: 64.0
+  z: 0.0
+  yaw: 0.0
+  pitch: 0.0
+
+# Optionaler Legacy-Startpunkt (wird nur genutzt, falls kein 3D-Luftbereich gesetzt ist)
 start:
   world: ""
   x: 0.0
@@ -30,10 +44,10 @@ start:
   yaw: 0.0
   pitch: 0.0
 
-# Platzierte goldene Parkour-Start-Druckplatten (werden automatisch beim Platzieren/Abbauen verwaltet)
+# Platzierte Parkour-Start-Druckplatten (werden automatisch beim Platzieren/Abbauen verwaltet)
 start-plates: []
 
-# Schwebendes Start-Hologramm über goldenen Start-Druckplatten & optionalem Startpunkt
+# Schwebendes Start-Hologramm über Start-Druckplatten & optionalem Startpunkt
 start-hologram:
   enabled: true
   height-offset: 1.75

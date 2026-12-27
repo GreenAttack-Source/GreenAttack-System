@@ -259,11 +259,11 @@ commands:
   parkour:
     description: Startet den Endlos-Parkour, zeigt deine Statistik oder öffnet das Top-Podium-GUI.
     aliases: [pk]
-    usage: /parkour [start|leave|top [gesamt|woche]|stats [Spieler]]
+    usage: /parkour [start|leave|top [gesamt|woche]|stats [Spieler]|setstart|setreturn|removereturn]
   parkouradmin:
-    description: Konfiguriert Luft-Bereich, goldene Start-Druckplatte, Rückkehrpunkt, Entfernen, Highscores und Reload für den Endlos-Parkour.
+    description: Konfiguriert Luft-Bereich, Start-Druckplatte, Platten-Rückpunkt, Entfernen, Highscores und Reload für den Endlos-Parkour.
     aliases: [pkadmin]
-    usage: /parkouradmin <giveplate|setarea|setstart|remove <start|area|plate|score|all>|setscore|reset|info|reload>
+    usage: /parkouradmin <setstart|giveplate|setreturn|setarea|remove <start|return|area|plate|score|all>|setscore|reset|info|reload>
   kristallshop:
     description: Öffnet den Kristall-Shop (Komfort-Upgrades, globale Server-Booster, Crate-Keys & rotierender Shop).
     aliases: [kshop, cshop]

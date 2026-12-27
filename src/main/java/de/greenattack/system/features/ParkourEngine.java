@@ -689,6 +689,29 @@ public final class ParkourEngine {
       return parts[1].trim();
    }
 
+   public static final String DEFAULT_START_PLATE_MATERIAL = "POLISHED_BLACKSTONE_PRESSURE_PLATE";
+
+   /** Normalisiert das konfigurierte Druckplatten-Material (Standard: POLISHED_BLACKSTONE_PRESSURE_PLATE). */
+   public static String normalizeStartPlateMaterialName(String configured) {
+      if (configured == null || configured.isBlank()) {
+         return DEFAULT_START_PLATE_MATERIAL;
+      }
+      String norm = configured.trim().toUpperCase(Locale.ROOT);
+      return norm.endsWith("_PRESSURE_PLATE") ? norm : DEFAULT_START_PLATE_MATERIAL;
+   }
+
+   /**
+    * Wählt den Ziel-Rückkehrpunkt beim Beenden/Runterfallen:
+    * - Start über Druckplatte + gesetzter Rückpunkt (/pk setreturn) -> nutzt den gesetzten Platten-Rückpunkt
+    * - Start über Befehl (/pk / /parkour start) -> kehrt IMMER exakt zur Befehls-Position zurück
+    */
+   public static <T> T resolveReturnLocation(boolean startedFromPlate, T plateReturnLocation, T originLocation) {
+      if (startedFromPlate && plateReturnLocation != null) {
+         return plateReturnLocation;
+      }
+      return originLocation;
+   }
+
    private static Integer tryParseRank(String token) {
       if (token == null || token.isEmpty()) {
          return null;

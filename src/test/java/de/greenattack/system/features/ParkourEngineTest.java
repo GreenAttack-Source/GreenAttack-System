@@ -249,6 +249,24 @@ final class ParkourEngineTest {
       assertNull(ParkourEngine.extractFlyCommandTarget("/tp AdminUser"));
    }
 
+   @Test
+   void startPlateDefaultMaterialAndPlateOnlyReturnPointResolution() {
+      assertEquals("POLISHED_BLACKSTONE_PRESSURE_PLATE", ParkourEngine.DEFAULT_START_PLATE_MATERIAL);
+      assertEquals("POLISHED_BLACKSTONE_PRESSURE_PLATE", ParkourEngine.normalizeStartPlateMaterialName(null));
+      assertEquals("POLISHED_BLACKSTONE_PRESSURE_PLATE", ParkourEngine.normalizeStartPlateMaterialName("   "));
+      assertEquals("POLISHED_BLACKSTONE_PRESSURE_PLATE", ParkourEngine.normalizeStartPlateMaterialName("STONE"));
+      assertEquals("POLISHED_BLACKSTONE_PRESSURE_PLATE", ParkourEngine.normalizeStartPlateMaterialName("polished_blackstone_pressure_plate"));
+      assertEquals("STONE_PRESSURE_PLATE", ParkourEngine.normalizeStartPlateMaterialName("  stone_pressure_plate "));
+
+      // Druckplatten-Start nutzt den gesetzten Rückpunkt, falls vorhanden
+      assertEquals("PLATE_RETURN", ParkourEngine.resolveReturnLocation(true, "PLATE_RETURN", "PLATE_POS"));
+      // Druckplatten-Start ohne gesetzten Rückpunkt fällt auf die Platten-Position zurück
+      assertEquals("PLATE_POS", ParkourEngine.resolveReturnLocation(true, null, "PLATE_POS"));
+      // Befehls-Start (/pk / /parkour start) ignoriert den Platten-Rückpunkt IMMER und kehrt zur Befehls-Position zurück
+      assertEquals("CMD_ORIGIN", ParkourEngine.resolveReturnLocation(false, "PLATE_RETURN", "CMD_ORIGIN"));
+      assertEquals("CMD_ORIGIN", ParkourEngine.resolveReturnLocation(false, null, "CMD_ORIGIN"));
+   }
+
    private static String stripColors(String s) {
       if (s == null) return "";
       return s.replaceAll("§x(§[0-9A-Fa-f]){6}", "").replaceAll("§[0-9A-Fa-fk-orK-OR]", "");
