@@ -6,6 +6,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import de.greenattack.system.GreenAttackSystemPlugin;
+import java.io.File;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -45,10 +47,12 @@ import net.luckperms.api.node.NodeType;
 import net.luckperms.api.node.types.InheritanceNode;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -75,7 +79,10 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
     private static final long PERIODIC_REQUEST_DELAY_MILLIS = 200L;
 
     private final Map<UUID, Long> codeCooldowns = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> syncWarnCooldowns = new ConcurrentHashMap<>();
+    private final Set<UUID> knownLinkedUuids = ConcurrentHashMap.newKeySet();
     private final Map<UUID, ScheduledFuture<?>> pendingRecalcDebounces = new ConcurrentHashMap<>();
+    private final File linkedCacheFile;
 
     private volatile boolean versionSupported;
     private volatile String detectedMcVersion = "";
@@ -99,12 +106,25 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
 
     public record LinkCodeResponse(boolean ok, String code, int expiresInSeconds, String error, int statusCode) {}
 
-    public record SimpleApiResponse(boolean ok, boolean changed, String error, int statusCode) {}
+    public record SimpleApiResponse(
+            boolean ok,
+            boolean changed,
+            String error,
+            int statusCode,
+            Boolean linked,
+            boolean relinkRequired,
+            String reason
+    ) {
+        public SimpleApiResponse(boolean ok, boolean changed, String error, int statusCode) {
+            this(ok, changed, error, statusCode, null, false, "");
+        }
+    }
 
     public record LinkedUsersResponse(boolean ok, List<UUID> uuids, String error, int statusCode) {}
 
     public DiscordSyncFeature(GreenAttackSystemPlugin plugin) {
         super(plugin, "discordsync");
+        this.linkedCacheFile = this.featureFile("linked-cache.yml");
         this.detectedMcVersion = safeGetMinecraftVersion();
         this.versionSupported = isSupportedMinecraftVersion(this.detectedMcVersion);
         if (!this.versionSupported) {
@@ -112,8 +132,49 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
                     + ". Erlaubt ist ausschließlich PaperMC 1.21.11 bis 26.3. DiscordSync wird deaktiviert.");
             return;
         }
+        this.loadLinkedCache();
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
         initializeRuntime();
+    }
+
+    /**
+     * Entscheidet, ob ein Spieler ingame vor einer unterbrochenen/fehlerhaften Discord-Synchronisation
+     * gewarnt werden soll (ohne jemals Spieler zu nerven, die Discord noch nie verknüpft haben).
+     */
+    public static boolean shouldWarnPlayer(SimpleApiResponse res, boolean wasPreviouslyLinked) {
+        if (res == null) {
+            return wasPreviouslyLinked;
+        }
+        if (res.relinkRequired()) {
+            return true;
+        }
+        String err = res.error() == null ? "" : res.error().trim().toLowerCase(Locale.ROOT);
+        String reason = res.reason() == null ? "" : res.reason().trim().toLowerCase(Locale.ROOT);
+
+        boolean explicitlyNotLinked = "not_linked".equals(err)
+                || "unlinked".equals(err)
+                || "not_linked".equals(reason)
+                || "unlinked".equals(reason)
+                || Boolean.FALSE.equals(res.linked());
+
+        if (explicitlyNotLinked) {
+            return wasPreviouslyLinked;
+        }
+        if (!res.ok()) {
+            // Bei echten Sync-/Member-Fehlern (z. B. member_not_found, discord_error, http_4xx/5xx) immer warnen
+            return true;
+        }
+        if (!reason.isEmpty() && (reason.contains("not_found")
+                || reason.contains("missing")
+                || reason.contains("fail")
+                || reason.contains("error")
+                || reason.contains("relink")
+                || reason.contains("mismatch")
+                || reason.contains("detach")
+                || reason.contains("invalid"))) {
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -356,8 +417,10 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
-        ScheduledFuture<?> pending = pendingRecalcDebounces.remove(event.getPlayer().getUniqueId());
+        UUID id = event.getPlayer().getUniqueId();
+        ScheduledFuture<?> pending = pendingRecalcDebounces.remove(id);
         if (pending != null) pending.cancel(false);
+        this.syncWarnCooldowns.remove(id);
     }
 
     private void runPeriodicLinkedSync() {
@@ -371,6 +434,9 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
             if (!linked.ok()) {
                 this.plugin.getLogger().warning("[DiscordSync] Periodischer Sync (GET /api/sync/linked) fehlgeschlagen: " + linked.error());
                 return;
+            }
+            if (this.knownLinkedUuids.addAll(linked.uuids())) {
+                this.saveLinkedCache();
             }
             for (UUID uuid : linked.uuids()) {
                 if (!this.plugin.isEnabled() || !isFeatureOperational()) return;
@@ -400,16 +466,117 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
     private void pushUserSyncAsync(UUID uuid, String mcName, GroupSnapshot snapshot) {
         LinkApiClient client = this.apiClient;
         if (client == null || !client.isConfigured()) return;
+        boolean wasKnownLinked = this.knownLinkedUuids.contains(uuid);
         client.syncUserAsync(uuid, mcName, snapshot.primaryGroup(), snapshot.groups())
                 .thenAccept(res -> {
-                    if (!res.ok()) {
-                        this.plugin.getLogger().warning("[DiscordSync] POST /api/sync/user für " + mcName + " fehlgeschlagen: " + res.error());
+                    if (res != null && res.ok() && !Boolean.FALSE.equals(res.linked()) && (res.changed() || Boolean.TRUE.equals(res.linked()))) {
+                        this.rememberLinked(uuid);
+                    }
+                    if (res == null || !res.ok()) {
+                        this.plugin.getLogger().warning("[DiscordSync] POST /api/sync/user für " + mcName + " fehlgeschlagen: " + (res == null ? "null" : res.error()));
+                    }
+                    if (shouldWarnPlayer(res, wasKnownLinked)) {
+                        this.warnPlayerSyncBroken(uuid, res);
                     }
                 })
                 .exceptionally(ex -> {
                     this.plugin.getLogger().warning("[DiscordSync] POST /api/sync/user für " + mcName + " Fehler: " + compactError(ex));
+                    if (wasKnownLinked) {
+                        this.warnPlayerSyncBroken(uuid, null);
+                    }
                     return null;
                 });
+    }
+
+    private void warnPlayerSyncBroken(UUID uuid, SimpleApiResponse res) {
+        if (!this.isEnabled() || !this.config.getBoolean("warn-player-on-sync-issue", true)) {
+            return;
+        }
+        long cooldownMs = Math.max(1L, this.config.getLong("warn-cooldown-minutes", 10L)) * 60_000L;
+        long now = System.currentTimeMillis();
+        Long lastWarn = this.syncWarnCooldowns.get(uuid);
+        if (lastWarn != null && (now - lastWarn) < cooldownMs) {
+            return;
+        }
+        this.syncWarnCooldowns.put(uuid, now);
+
+        Bukkit.getScheduler().runTask(this.plugin, () -> {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null || !player.isOnline()) {
+                return;
+            }
+            String rawPrefix = this.config.getString("messages.prefix",
+                    "<gradient:#7dff5a:#00b34a><bold>GreenAttack</bold></gradient> <dark_gray>» <gray>");
+            String line1 = this.config.getString("messages.sync-warning-line1",
+                    "<yellow><bold>⚠</bold> Deine Discord-Synchronisation ist unterbrochen oder nicht mehr verbunden!");
+            String detail = (res != null && res.error() != null && !res.error().isBlank() && !"not_linked".equalsIgnoreCase(res.error()))
+                    ? " <dark_gray>(<gray>" + res.error() + "</gray>)" : "";
+            player.sendMessage(MM.deserialize(rawPrefix).append(MM.deserialize(line1 + detail)));
+
+            Component unlinkBtn = MM.deserialize("<red>[/unlink]</red>")
+                    .clickEvent(ClickEvent.runCommand("/unlink"))
+                    .hoverEvent(HoverEvent.showText(MM.deserialize("<red>Klicke zum Entkoppeln (/unlink)")));
+            Component linkBtn = MM.deserialize("<green>[/link]</green>")
+                    .clickEvent(ClickEvent.runCommand("/link"))
+                    .hoverEvent(HoverEvent.showText(MM.deserialize("<green>Klicke zum neu Verknüpfen (/link)")));
+            String line2Prefix = this.config.getString("messages.sync-warning-line2",
+                    "<gray>Bitte kopple neu <dark_gray>(z. B. nach Discord-Namenswechsel)</dark_gray>: ");
+            player.sendMessage(
+                    MM.deserialize(rawPrefix)
+                            .append(MM.deserialize(line2Prefix))
+                            .append(unlinkBtn)
+                            .append(MM.deserialize(" <gray>| "))
+                            .append(linkBtn)
+            );
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.9f);
+        });
+    }
+
+    private void rememberLinked(UUID uuid) {
+        if (uuid != null && this.knownLinkedUuids.add(uuid)) {
+            this.saveLinkedCache();
+        }
+    }
+
+    private void forgetLinked(UUID uuid) {
+        if (uuid != null && this.knownLinkedUuids.remove(uuid)) {
+            this.saveLinkedCache();
+        }
+    }
+
+    private synchronized void loadLinkedCache() {
+        this.knownLinkedUuids.clear();
+        if (this.linkedCacheFile == null || !this.linkedCacheFile.isFile()) {
+            return;
+        }
+        YamlConfiguration yml = YamlConfiguration.loadConfiguration(this.linkedCacheFile);
+        for (String raw : yml.getStringList("linked-uuids")) {
+            try {
+                this.knownLinkedUuids.add(UUID.fromString(raw.trim()));
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private synchronized void saveLinkedCache() {
+        if (this.linkedCacheFile == null) {
+            return;
+        }
+        YamlConfiguration yml = new YamlConfiguration();
+        List<String> list = new ArrayList<>(this.knownLinkedUuids.size());
+        for (UUID id : this.knownLinkedUuids) {
+            list.add(id.toString());
+        }
+        list.sort(String::compareTo);
+        yml.set("linked-uuids", list);
+        try {
+            File parent = this.linkedCacheFile.getParentFile();
+            if (parent != null && !parent.isDirectory()) {
+                parent.mkdirs();
+            }
+            yml.save(this.linkedCacheFile);
+        } catch (IOException ignored) {
+        }
     }
 
     private String resolvePlayerName(UUID uuid, User lpUser) {
@@ -500,6 +667,7 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
                     }
                     if (!res.ok()) {
                         if ("already_linked".equalsIgnoreCase(res.error())) {
+                            this.rememberLinked(uuid);
                             sendMini(player, "messages.already-linked", "<red>Dein Account ist bereits verknüpft.");
                         } else {
                             codeCooldowns.remove(uuid);
@@ -508,6 +676,8 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
                         }
                         return;
                     }
+                    this.rememberLinked(uuid);
+                    this.syncWarnCooldowns.remove(uuid);
                     int minutes = Math.max(1, (int) Math.round(res.expiresInSeconds() / 60.0));
                     String code = res.code();
                     Component msg = buildCodeCreatedComponent(code, minutes);
@@ -531,6 +701,7 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
             }
             if (!res.ok()) {
                 if ("not_linked".equalsIgnoreCase(res.error())) {
+                    this.forgetLinked(uuid);
                     sendMini(player, "messages.not-linked", "<red>Dein Account ist aktuell nicht verknüpft.");
                 } else {
                     this.plugin.getLogger().warning("[DiscordSync] POST /api/link/unlink abgelehnt (" + res.statusCode() + "): " + res.error());
@@ -539,6 +710,8 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
                 return;
             }
             codeCooldowns.remove(uuid);
+            this.syncWarnCooldowns.remove(uuid);
+            this.forgetLinked(uuid);
             sendMini(player, "messages.unlinked", "<green>Deine Discord-Verknüpfung wurde aufgehoben.");
         }));
     }
@@ -819,7 +992,11 @@ public final class DiscordSyncFeature extends FeatureModule implements CommandEx
             boolean ok = readBoolean(json, "ok", false);
             boolean changed = readBoolean(json, "changed", false);
             String error = readString(json, "error", ok ? "" : "http_" + status);
-            return new SimpleApiResponse(ok, changed, error, status);
+            Boolean linked = json.has("linked") && json.get("linked").isJsonPrimitive()
+                    ? readBoolean(json, "linked", true) : null;
+            boolean relinkRequired = readBoolean(json, "relink_required", false);
+            String reason = readString(json, "reason", readString(json, "warning", ""));
+            return new SimpleApiResponse(ok, changed, error, status, linked, relinkRequired, reason);
         }
 
         private static LinkedUsersResponse parseLinkedUsersResponse(HttpResponse<String> response) {

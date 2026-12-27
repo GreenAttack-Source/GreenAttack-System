@@ -26,6 +26,10 @@ code-cooldown-seconds: 60
 # HTTP-Timeout in Sekunden für Anfragen an die Web-API
 http-timeout-seconds: 5
 
+# Warnt verknüpfte Spieler ingame mit klickbarem [/unlink] | [/link], falls der Discord-Sync unterbrochen oder fehlgeschlagen ist
+warn-player-on-sync-issue: true
+warn-cooldown-minutes: 10
+
 # Alle Nachrichten im MiniMessage-Format
 messages:
   prefix: "<gradient:#7dff5a:#00b34a><bold>GreenAttack</bold></gradient> <dark_gray>» <gray>"
@@ -39,4 +43,6 @@ messages:
   unlinked: "<green>Deine Discord-Verknüpfung wurde erfolgreich aufgehoben."
   not-linked: "<red>Dein Minecraft-Account ist aktuell nicht mit Discord verknüpft."
   api-error: "<red>Die Sync-API ist aktuell nicht erreichbar. Bitte versuche es später erneut."
+  sync-warning-line1: "<yellow><bold>⚠</bold> Deine Discord-Synchronisation ist unterbrochen oder nicht mehr verbunden!"
+  sync-warning-line2: "<gray>Bitte kopple neu <dark_gray>(z. B. nach Discord-Namenswechsel)</dark_gray>: "
   reloaded: "<green>DiscordSync-Konfiguration und Sync-Task wurden neu geladen."

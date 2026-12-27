@@ -70,6 +70,28 @@ class DiscordSyncFeatureTest {
     }
 
     @Test
+    void warnsLinkedPlayersOnSyncErrorsAndNeverSpamsUnlinkedPlayers() {
+        // Normaler erfolgreicher Sync -> keine Warnung
+        assertFalse(DiscordSyncFeature.shouldWarnPlayer(
+                new DiscordSyncFeature.SimpleApiResponse(true, true, "", 200, true, false, ""), true));
+        // Nie verknüpfter Spieler bekommt not_linked -> KEIN Spam
+        assertFalse(DiscordSyncFeature.shouldWarnPlayer(
+                new DiscordSyncFeature.SimpleApiResponse(false, false, "not_linked", 200, false, false, ""), false));
+        // Zuvor verknüpfter Spieler verliert Verbindung (not_linked / linked=false) -> WARNUNG!
+        assertTrue(DiscordSyncFeature.shouldWarnPlayer(
+                new DiscordSyncFeature.SimpleApiResponse(false, false, "not_linked", 200, false, false, ""), true));
+        assertTrue(DiscordSyncFeature.shouldWarnPlayer(
+                new DiscordSyncFeature.SimpleApiResponse(true, false, "", 200, false, false, ""), true));
+        // Echter Sync-/Discord-Fehler (z. B. member_not_found / relink_required / reason=member_not_found) -> WARNUNG!
+        assertTrue(DiscordSyncFeature.shouldWarnPlayer(
+                new DiscordSyncFeature.SimpleApiResponse(false, false, "member_not_found", 404), false));
+        assertTrue(DiscordSyncFeature.shouldWarnPlayer(
+                new DiscordSyncFeature.SimpleApiResponse(true, false, "", 200, true, true, ""), false));
+        assertTrue(DiscordSyncFeature.shouldWarnPlayer(
+                new DiscordSyncFeature.SimpleApiResponse(true, false, "", 200, true, false, "discord_member_not_found"), false));
+    }
+
+    @Test
     void sendsExactApiContractForAllFourEndpoints() throws Exception {
         AtomicReference<String> lastAuth = new AtomicReference<>();
         AtomicReference<String> lastContentType = new AtomicReference<>();
