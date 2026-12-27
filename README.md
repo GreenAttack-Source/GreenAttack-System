@@ -235,7 +235,7 @@ Alle Berechtigungen lassen sich in **LuckPerms** einzeln an Spieler oder Gruppen
 | `/daily [reload\|reset\|setstreak]` (`/belohnung`, `/streak`) | `system.daily.use`, `system.daily.admin` | Öffnet den 28-Tage-Kalender für tägliche Geld- & Kristall-Belohnungen inkl. Login-Streak & MPB-Sync. |
 | `/quests [daily\|weekly\|reload\|reroll\|reset]` (`/quest`, `/aufgaben`) | `system.quests.use`, `system.quests.admin` | Öffnet tägliche & wöchentliche Quests (Parkour, Duell, Markt, Mining, Mobs, Angeln, Spielzeit) mit Geld-Belohnungen (`/eco give`) & MPB-Sync. |
 | `/trade <Spieler\|accept\|deny\|claim\|toggle>` (`/handeln`) | `system.trade.use` | Sicherer Split-Screen-Handel für Items & Geld (wie `/pay`, ohne Kristalle), 3-Sekunden-Countdown & Abholfach (`/trade claim`) bei vollem Inventar. |
-| `/rank [reload]` (`/ränge`) | `system.rank.use`, `system.rank` | Öffnet den Kristall-Rangmarkt bzw. lädt dessen Konfiguration neu. |
+| `/rank [reload\|grant <Spieler> <Rang>\|cleanup [Spieler]]` (`/ränge`) | `system.rank.use`, `system.rank` | Öffnet den Kristall-Rangmarkt (nur 1 Rang gleichzeitig, nur Aufstieg, `default` bleibt immer erhalten) bzw. vergibt Ränge sicher für Crates (`grant`) und bereinigt Duplikate. |
 
 ### Teleport, Homes, Spawn & RTP
 

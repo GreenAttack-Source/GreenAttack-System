@@ -1,5 +1,8 @@
 enabled: true
 
+# Entfernt beim Join automatisch doppelte niedrigere Ränge aus dieser Liste (behält den höchsten + default + Teamgruppen).
+enforce-single-rank-on-join: true
+
 permissions:
   use: "system.rank.use"
   admin: "system.rank"
@@ -9,6 +12,7 @@ menu:
   filler-material: "GRAY_STAINED_GLASS_PANE"
   balance-name: "&aDeine Kristalle"
   purchase-hint: "&eKlicke zum Kaufen"
+  upgrade-hint: "&eKlicke zum Upgraden"
 
 # Rangschlüssel, Anzeigenamen und LuckPerms-Gruppen sind frei konfigurierbar.
 # Füge beliebig viele Einträge hinzu. Das Menü zeigt bis zu neun Einträge je Seite mittig an.
@@ -37,8 +41,11 @@ messages:
   disabled: "&cDer Rangmarkt ist deaktiviert."
   no-permission: "&cDafür hast du keine Berechtigung."
   player-only: "&cDiesen Befehl können nur Spieler verwenden."
-  usage: "&7Verwendung: &f/rank &7oder &f/rank reload"
+  usage: "&7Verwendung: &f/rank &8| &7Admin: &f/rank <reload|grant <Spieler> <Rang>|cleanup [Spieler]>"
   reloaded: "&aDer Rangmarkt wurde neu geladen."
+  grant-success: "&aDu hast den Rang &f%rank% &aerhalten!"
+  grant-upgraded: "&aDein Rang wurde von &f%old_rank% &aauf &f%rank% &aaufgewertet!"
+  grant-already-higher: "&eDu besitzt bereits den Rang &f%current_rank% &8(Rang &7%rank% &8wurde nicht vergeben)&e."
   purchase-pending: "&eDein Rangkauf wird bereits verarbeitet."
   not-enough: "&cDu hast nicht genug Kristalle. &7Dein Kontostand: &b%balance%"
   rank-check-failed: "&cDer Rang konnte nicht geprüft werden. Es wurden keine Kristalle abgezogen."

@@ -144,9 +144,9 @@ commands:
     description: Öffnet ein Menü zum Verkaufen ausgewählter Items.
     usage: /sell
   rank:
-    description: Öffnet den konfigurierbaren Rangmarkt.
+    description: Öffnet den Rangmarkt und verwaltet aufsteigende Ränge (/rank grant).
     aliases: [ränge]
-    usage: /rank [reload]
+    usage: /rank [reload|grant <Spieler> <Rang>|cleanup [Spieler]]
   kit:
     description: Speichert das Starterkit für neue Spieler.
     usage: /kit set
