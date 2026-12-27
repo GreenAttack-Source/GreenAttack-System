@@ -1473,7 +1473,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
          return;
       }
       BackpackHolder holder = new BackpackHolder(ownerId, safeRows);
-      Inventory inv = Bukkit.createInventory(holder, safeRows * 9, LEGACY.deserialize("&e✦ Rucksack &8» &f" + ownerName + " &8(" + safeRows + "R)"));
+      Inventory inv = Bukkit.createInventory(holder, safeRows * 9, LEGACY.deserialize("&e✦ Rucksack &8» &f" + ownerName));
       holder.inventory = inv;
 
       String encoded = this.backpackData.get(ownerId);
