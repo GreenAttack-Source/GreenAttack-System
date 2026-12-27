@@ -13,10 +13,10 @@ remind-on-join: true
 
 # Automatische Skalierung für alle Tage ohne eigenen Abschnitt unter "days:"
 scaling:
-  base-money: 500
-  money-per-day: 250
-  base-crystals: 15
-  crystals-per-day: 5
+  base-money: 100
+  money-per-day: 25
+  base-crystals: 5
+  crystals-per-day: 1
 
 # Optionale Sonder- & Meilenstein-Tage (z. B. Tag 7, 14, 21, 28)
 days:
@@ -24,8 +24,8 @@ days:
     title: "Woche 1 Meilenstein"
     icon: GOLD_BLOCK
     milestone: true
-    money: 5000
-    crystals: 100
+    money: 750
+    crystals: 25
     lore:
       - "&6★ Bonus für 7 Tage in Folge!"
     commands: []
@@ -33,8 +33,8 @@ days:
     title: "Woche 2 Meilenstein"
     icon: EMERALD_BLOCK
     milestone: true
-    money: 10000
-    crystals: 200
+    money: 1500
+    crystals: 50
     lore:
       - "&a★ Bonus für 14 Tage in Folge!"
     commands: []
@@ -42,8 +42,8 @@ days:
     title: "Woche 3 Meilenstein"
     icon: DIAMOND_BLOCK
     milestone: true
-    money: 15000
-    crystals: 350
+    money: 2500
+    crystals: 75
     lore:
       - "&b★ Bonus für 21 Tage in Folge!"
     commands: []
@@ -51,8 +51,8 @@ days:
     title: "Monats-Jackpot (Tag 28)"
     icon: NETHER_STAR
     milestone: true
-    money: 30000
-    crystals: 600
+    money: 5000
+    crystals: 150
     lore:
       - "&d&l★ Ultimativer 28-Tage-Meilenstein!"
     commands: []

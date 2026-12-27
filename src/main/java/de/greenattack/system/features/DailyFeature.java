@@ -440,10 +440,10 @@ public final class DailyFeature extends FeatureModule implements CommandExecutor
 
    private Map<Integer, DailyReward> loadRewards(int cycleDays) {
       Map<Integer, DailyReward> map = new LinkedHashMap<>();
-      double baseMoney = Math.max(0.0, this.config.getDouble("scaling.base-money", 500.0));
-      double moneyStep = Math.max(0.0, this.config.getDouble("scaling.money-per-day", 250.0));
-      long baseCrystals = Math.max(0L, this.config.getLong("scaling.base-crystals", 10L));
-      long crystalStep = Math.max(0L, this.config.getLong("scaling.crystals-per-day", 5L));
+      double baseMoney = Math.max(0.0, this.config.getDouble("scaling.base-money", 100.0));
+      double moneyStep = Math.max(0.0, this.config.getDouble("scaling.money-per-day", 25.0));
+      long baseCrystals = Math.max(0L, this.config.getLong("scaling.base-crystals", 5L));
+      long crystalStep = Math.max(0L, this.config.getLong("scaling.crystals-per-day", 1L));
 
       for (int day = 1; day <= cycleDays; day++) {
          boolean milestone = (day % 7 == 0);

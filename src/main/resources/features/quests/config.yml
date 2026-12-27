@@ -21,7 +21,7 @@ daily:
       lore:
         - "&7Baue &e200 Stein- oder Tiefenschiefer-Blöcke &7ab."
       reward:
-        money: 1500
+        money: 250
     mine_ores:
       type: MINE_BLOCKS
       title: "Erz-Sammler"
@@ -31,7 +31,7 @@ daily:
       lore:
         - "&7Baue &e40 beliebige Erze &7ab."
       reward:
-        money: 2500
+        money: 500
     kill_mobs:
       type: KILL_MOBS
       title: "Monsterjäger"
@@ -40,7 +40,7 @@ daily:
       lore:
         - "&7Besiege &e25 Mobs &7auf dem Server."
       reward:
-        money: 1800
+        money: 350
     parkour_daily:
       type: PARKOUR_JUMPS
       title: "Parkour-Sprinter"
@@ -49,7 +49,7 @@ daily:
       lore:
         - "&7Schaffe insgesamt &e25 Sprünge &7im Endlos-Parkour."
       reward:
-        money: 1500
+        money: 300
     sell_daily:
       type: SELL_EARN
       title: "Händler des Tages"
@@ -58,7 +58,7 @@ daily:
       lore:
         - "&7Verdiene &e5.000 $ &7durch Verkäufe in &f/sell &7oder &f/markt&7."
       reward:
-        money: 2000
+        money: 400
     fish_daily:
       type: FISH_ITEMS
       title: "Entspannter Angler"
@@ -67,7 +67,7 @@ daily:
       lore:
         - "&7Angle &e10 Fische oder Schätze&7."
       reward:
-        money: 1500
+        money: 300
     playtime_daily:
       type: PLAYTIME_MINUTES
       title: "Treuer Spieler"
@@ -76,7 +76,7 @@ daily:
       lore:
         - "&7Spiele heute &e30 Minuten &7auf GreenAttack."
       reward:
-        money: 1200
+        money: 200
 
 weekly:
   active-count: 3
@@ -89,7 +89,7 @@ weekly:
       lore:
         - "&7Baue diese Woche &e1.500 Blöcke &7ab."
       reward:
-        money: 10000
+        money: 2000
     parkour_weekly:
       type: PARKOUR_JUMPS
       title: "Parkour-Champion"
@@ -98,7 +98,7 @@ weekly:
       lore:
         - "&7Schaffe diese Woche &e150 Sprünge &7im Endlos-Parkour."
       reward:
-        money: 8000
+        money: 1500
     duel_weekly:
       type: DUEL_WINS
       title: "Arena-Sieger"
@@ -107,7 +107,7 @@ weekly:
       lore:
         - "&7Gewinne diese Woche &e5 Kämpfe &7in &f/duel&7."
       reward:
-        money: 12000
+        money: 2500
     sell_weekly:
       type: SELL_EARN
       title: "Wirtschafts-Tycoon"
@@ -116,7 +116,7 @@ weekly:
       lore:
         - "&7Verdiene diese Woche &e50.000 $ &7in &f/sell &7oder &f/markt&7."
       reward:
-        money: 15000
+        money: 3000
     mobs_weekly:
       type: KILL_MOBS
       title: "Wochen-Jäger"
@@ -125,4 +125,4 @@ weekly:
       lore:
         - "&7Besiege diese Woche &e200 Mobs&7."
       reward:
-        money: 9000
+        money: 1800
