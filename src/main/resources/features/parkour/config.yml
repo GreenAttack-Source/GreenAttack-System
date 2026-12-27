@@ -8,7 +8,9 @@ enabled: true
 #   3. /pk setreturn (/parkour setreturn) -> (optional) Rückpunkt NUR für Druckplatten-Starts
 # ---------------------------------------------------------------------------
 
-# Optionale MySQL-/MariaDB-Datenbank für netzwerkweite Parkour-Highscores (Lobby & Survival)
+# Optionale eigene MySQL-/MariaDB-Datenbank für netzwerkweite Parkour-Highscores
+# Hinweis: Ist MySqlPlayerBridge (MPB) mit sync.parkour: true aktiv, synchronisiert Parkour
+# automatisch über MPB – eine separate Datenbank-Konfiguration hier ist dann nicht nötig!
 database:
   enabled: false
   type: mysql          # mysql oder mariadb

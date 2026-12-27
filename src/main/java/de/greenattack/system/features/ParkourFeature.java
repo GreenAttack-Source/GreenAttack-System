@@ -161,9 +161,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
    }
 
-   private record DbCfg(String driver, String url, String user, String password, String table, String shown, int syncSeconds) {
+   private record DbCfg(boolean viaMpb, String driver, String url, String user, String password, String table, String shown, int syncSeconds) {
       boolean valid() {
-         return url != null && !url.isBlank() && user != null && !user.isBlank();
+         return viaMpb
+            ? (table != null && !table.isBlank())
+            : (url != null && !url.isBlank() && user != null && !user.isBlank());
       }
    }
 
@@ -214,24 +216,45 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
 
-      this.dbCfg = this.readDbConfig();
-      this.dbActive = this.dbCfg != null && this.dbCfg.valid();
-      if (this.dbActive) {
-         final DbCfg activeDb = this.dbCfg;
-         this.dbExecutor.submit(() -> this.loadAllFromDb(activeDb));
-         long periodTicks = Math.max(5, activeDb.syncSeconds()) * 20L;
-         this.dbSyncTask = Bukkit.getScheduler().runTaskTimer(this.plugin, () -> {
-            if (this.dbActive && this.dbCfg == activeDb) {
-               this.dbExecutor.submit(() -> this.loadAllFromDb(activeDb));
-            }
-         }, periodTicks, periodTicks);
-      } else {
-         this.loadAllFromYaml();
-      }
+      this.loadAllFromYaml();
+      this.bindDatabaseAndSync();
 
       this.tickTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickActiveRuns, 2L, 2L);
       this.hologramWatchdogTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::ensureStartHolograms, 20L, 60L);
       this.registerPlaceholderExpansion();
+   }
+
+   public void onMpbDatabaseReady() {
+      if (!this.isEnabled() || !this.plugin.isEnabled()) {
+         return;
+      }
+      if (this.config != null && this.config.getBoolean("database.enabled", false)) {
+         return;
+      }
+      Bukkit.getScheduler().runTask(this.plugin, () -> {
+         if (this.isEnabled() && this.plugin.isEnabled()) {
+            this.bindDatabaseAndSync();
+         }
+      });
+   }
+
+   private void bindDatabaseAndSync() {
+      if (this.dbSyncTask != null) {
+         this.dbSyncTask.cancel();
+         this.dbSyncTask = null;
+      }
+      this.dbCfg = this.readDbConfig();
+      this.dbActive = this.dbCfg != null && this.dbCfg.valid();
+      if (this.dbActive) {
+         final DbCfg activeDb = this.dbCfg;
+         this.dbExecutor.submit(() -> this.loadAllFromDb(activeDb, true));
+         long periodTicks = Math.max(5, activeDb.syncSeconds()) * 20L;
+         this.dbSyncTask = Bukkit.getScheduler().runTaskTimer(this.plugin, () -> {
+            if (this.dbActive && this.dbCfg == activeDb) {
+               this.dbExecutor.submit(() -> this.loadAllFromDb(activeDb, false));
+            }
+         }, periodTicks, periodTicks);
+      }
    }
 
    public void shutdown() {
@@ -1591,32 +1614,48 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    }
 
    private DbCfg readDbConfig() {
-      if (this.config == null || !this.config.getBoolean("database.enabled", false)) {
-         return null;
+      int syncSec = Math.max(5, this.config == null ? 20 : this.config.getInt("database.sync-interval-seconds", 20));
+      if (this.config != null && this.config.getBoolean("database.enabled", false)) {
+         String type = this.config.getString("database.type", "mysql");
+         boolean mariadb = type != null && type.trim().equalsIgnoreCase("mariadb");
+         String rawPrefix = this.config.getString("database.table-prefix", "ga_");
+         String cleanPrefix = (rawPrefix == null ? "ga_" : rawPrefix.trim().replaceAll("[^A-Za-z0-9_]", ""));
+         if (cleanPrefix.isEmpty()) cleanPrefix = "ga_";
+         String table = cleanPrefix.endsWith("_") ? cleanPrefix + "parkour_scores" : cleanPrefix + "_parkour_scores";
+         String jdbc = this.config.getString("database.jdbc-url", "");
+         String host = this.config.getString("database.host", "localhost");
+         int port = Math.max(1, Math.min(65535, this.config.getInt("database.port", 3306)));
+         String name = this.config.getString("database.name", "greenattack");
+         String user = this.config.getString("database.user", "");
+         String pass = this.config.getString("database.password", "");
+         String url = (jdbc != null && !jdbc.isBlank()) ? jdbc.trim()
+            : (mariadb ? "jdbc:mariadb://" : "jdbc:mysql://") + host.trim() + ":" + port + "/" + name.trim()
+               + (mariadb ? "?connectTimeout=5000&socketTimeout=10000" : "?connectTimeout=5000&socketTimeout=10000&characterEncoding=UTF-8");
+         if (url.startsWith("jdbc:mariadb:")) mariadb = true;
+         String driver = mariadb ? "org.mariadb.jdbc.Driver" : "com.mysql.cj.jdbc.Driver";
+         String shown = (jdbc != null && !jdbc.isBlank()) ? "(jdbc-url)" : host + ":" + port + "/" + name;
+         return new DbCfg(false, driver, url, user == null ? "" : user.trim(), pass == null ? "" : pass, table, shown, syncSec);
       }
-      String type = this.config.getString("database.type", "mysql");
-      boolean mariadb = type != null && type.trim().equalsIgnoreCase("mariadb");
-      String rawPrefix = this.config.getString("database.table-prefix", "ga_");
-      String cleanPrefix = (rawPrefix == null ? "ga_" : rawPrefix.trim().replaceAll("[^A-Za-z0-9_]", ""));
-      if (cleanPrefix.isEmpty()) cleanPrefix = "ga_";
-      String table = cleanPrefix.endsWith("_") ? cleanPrefix + "parkour_scores" : cleanPrefix + "_parkour_scores";
-      String jdbc = this.config.getString("database.jdbc-url", "");
-      String host = this.config.getString("database.host", "localhost");
-      int port = Math.max(1, Math.min(65535, this.config.getInt("database.port", 3306)));
-      String name = this.config.getString("database.name", "greenattack");
-      String user = this.config.getString("database.user", "");
-      String pass = this.config.getString("database.password", "");
-      int syncSec = Math.max(5, this.config.getInt("database.sync-interval-seconds", 20));
-      String url = (jdbc != null && !jdbc.isBlank()) ? jdbc.trim()
-         : (mariadb ? "jdbc:mariadb://" : "jdbc:mysql://") + host.trim() + ":" + port + "/" + name.trim()
-            + (mariadb ? "?connectTimeout=5000&socketTimeout=10000" : "?connectTimeout=5000&socketTimeout=10000&characterEncoding=UTF-8");
-      if (url.startsWith("jdbc:mariadb:")) mariadb = true;
-      String driver = mariadb ? "org.mariadb.jdbc.Driver" : "com.mysql.cj.jdbc.Driver";
-      String shown = (jdbc != null && !jdbc.isBlank()) ? "(jdbc-url)" : host + ":" + port + "/" + name;
-      return new DbCfg(driver, url, user == null ? "" : user.trim(), pass == null ? "" : pass, table, shown, syncSec);
+
+      // Automatische Anbindung an MySqlPlayerBridge (MPB), sofern sync.parkour aktiv ist
+      MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+      if (mpb != null && mpb.isParkourSyncActive()) {
+         String prefix = mpb.getKristallShopTablePrefix().replaceAll("[^A-Za-z0-9_]", "");
+         if (prefix.isEmpty()) prefix = "player_data_";
+         String table = prefix.endsWith("_") ? prefix + "parkour_scores" : prefix + "_parkour_scores";
+         return new DbCfg(true, "", "", "", "", table, "MySqlPlayerBridge (" + table + ")", syncSec);
+      }
+      return null;
    }
 
    private Connection openDb(DbCfg cfg) throws SQLException {
+      if (cfg.viaMpb()) {
+         MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+         if (mpb == null || !mpb.isParkourSyncActive()) {
+            throw new SQLException("MySqlPlayerBridge-Datenbank ist derzeit nicht bereit.");
+         }
+         return mpb.openKristallShopConnection();
+      }
       try {
          Class.forName(cfg.driver());
       } catch (ClassNotFoundException ex) {
@@ -1640,7 +1679,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
    }
 
-   private void loadAllFromDb(DbCfg cfg) {
+   private void loadAllFromDb(DbCfg cfg, boolean migrateLocalIfEmpty) {
       try (Connection conn = this.openDb(cfg)) {
          this.ensureDbTable(conn, cfg.table());
          Map<UUID, ScoreEntry> loaded = new HashMap<>();
@@ -1658,6 +1697,15 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
                } catch (IllegalArgumentException ignored) {
                }
             }
+         }
+         if (loaded.isEmpty() && migrateLocalIfEmpty && !this.scores.isEmpty()) {
+            for (ScoreEntry local : new ArrayList<>(this.scores.values())) {
+               try {
+                  this.overwriteScoreInDb(cfg, local);
+               } catch (Exception ignored) {
+               }
+            }
+            return;
          }
          this.scores.clear();
          this.scores.putAll(loaded);
@@ -2408,7 +2456,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
                this.send(sender, "&7Legacy-Startpunkt: &f" + start.getWorld().getName()
                   + " (" + start.getBlockX() + ", " + start.getBlockY() + ", " + start.getBlockZ() + ")");
             }
-            this.send(sender, "&7Speicher: " + (this.dbActive && this.dbCfg != null ? "&aDatenbank &8(" + this.dbCfg.shown() + ")" : "&7Lokal (scores.yml)"));
+            this.send(sender, "&7Speicher: " + (this.dbActive && this.dbCfg != null
+               ? (this.dbCfg.viaMpb() ? "&a" + this.dbCfg.shown() : "&aDatenbank &8(" + this.dbCfg.shown() + ")")
+               : "&7Lokal (scores.yml)"));
             this.send(sender, "&7Aktive Läufe: &e" + this.activeRuns.size() + " &8| &7Spieler mit Rekord: &f" + this.scores.size());
             return;
          }

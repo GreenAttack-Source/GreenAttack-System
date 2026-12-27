@@ -149,6 +149,11 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          this.config.set("migrations.daily-quests-v1-applied", true);
          changed = true;
       }
+      if (!this.config.getBoolean("migrations.parkour-v1-applied", false)) {
+         if (!this.config.contains("sync.parkour")) this.config.set("sync.parkour", true);
+         this.config.set("migrations.parkour-v1-applied", true);
+         changed = true;
+      }
       if (changed && this.save()) {
          this.plugin.getLogger().info("MySqlPlayerBridge: Netzwerk-Sync für Inventar, Rüstung, Nebenhand, Geld, Kristalle, Konto, Kristall-Shop & Rucksack ist konfiguriert.");
       }
@@ -256,6 +261,12 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                         quests.onMpbDatabaseReady();
                      }
                   }
+                  if (this.isParkourSyncActive()) {
+                     ParkourFeature parkour = this.plugin.getParkourFeature();
+                     if (parkour != null) {
+                        parkour.onMpbDatabaseReady();
+                     }
+                  }
                } catch (Exception exception) {
                   this.logBridgeError("Datenbankverbindung oder Tabellenerstellung fehlgeschlagen.", exception);
                   if (ResilientJdbc.isTransientConnectionError(exception) && !this.stopping && this.plugin.isEnabled()) {
@@ -324,6 +335,10 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
    public boolean isQuestsSyncActive() {
       return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.quests", true);
+   }
+
+   public boolean isParkourSyncActive() {
+      return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.parkour", true);
    }
 
    public String getKristallShopTablePrefix() {

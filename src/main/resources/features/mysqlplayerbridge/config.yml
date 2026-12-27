@@ -46,6 +46,7 @@ sync:
   backpack: true
   daily: true
   quests: true
+  parkour: true
 
 syncTask:
   delay: 90
