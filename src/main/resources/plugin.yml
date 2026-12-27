@@ -285,7 +285,7 @@ commands:
     aliases: [quest, aufgaben]
     usage: /quests [daily|weekly|reload|reroll|reset]
   trade:
-    description: Startet einen sicheren Split-Screen-Handel für Items, Geld und Kristalle.
+    description: Startet einen sicheren Split-Screen-Handel für Items und Geld (freie Amboss-Eingabe).
     aliases: [handeln]
     usage: /trade <Spieler|accept|deny|toggle>
 permissions:

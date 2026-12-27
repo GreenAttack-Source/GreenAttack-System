@@ -1,8 +1,8 @@
 package de.greenattack.system.features;
 
-import de.greenattack.system.economy.EconomyService;
 import de.greenattack.system.GreenAttackSystemPlugin;
-import java.io.IOException;
+import de.greenattack.system.economy.EconomyService;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,6 +18,7 @@ import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -31,17 +32,25 @@ import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.PrepareAnvilEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.MenuType;
+import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.view.AnvilView;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
- * Sicherer Split-Screen-Spielerhandel (/trade, /handeln) für Items, Geld und Kristalle:
+ * Sicherer Split-Screen-Spielerhandel (/trade, /handeln) für Items & Geld (ohne Kristalle):
  * - Jeder Spieler sieht sein eigenes Angebot links (16 Slots) und den Partner rechts (16 Slots, Live-Spiegelung)
+ * - Freie Geldeingabe über ein Amboss-GUI mit komplett leerer Eingabezeile (wie /pay: 500, 1k, 2.5m, 1b, 0)
+ * - Unterstützt Items vs. Items, Geld vs. Items, Geld vs. Geld sowie kombinierte Angebote (Items + Geld)
  * - 3-Sekunden-Bestätigungs-Countdown: Jede Änderung setzt beide Bereit-Schalter sofort zurück (100 % Scam-Schutz)
  * - Atomarer Tausch im Main-Thread mit doppelter Guthabenprüfung & sicherer 1:1-Rückgabe bei Abbruch/Quit/Tod/Shutdown
  */
@@ -65,11 +74,9 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
    private static final Set<Integer> LEFT_SLOT_SET = Set.of(0, 1, 2, 3, 9, 10, 11, 12, 18, 19, 20, 21, 27, 28, 29, 30);
 
    private static final int SLOT_MY_MONEY = 36;
-   private static final int SLOT_MY_CRYSTALS = 37;
    private static final int SLOT_MY_READY = 45;
    private static final int SLOT_CANCEL = 46;
-   private static final int SLOT_PARTNER_MONEY = 42;
-   private static final int SLOT_PARTNER_CRYSTALS = 43;
+   private static final int SLOT_PARTNER_MONEY = 44;
    private static final int SLOT_PARTNER_READY = 53;
 
    private record PendingRequest(UUID from, UUID to, long expiresAtMs) {
@@ -98,8 +105,6 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       final ItemStack[] itemsB = new ItemStack[16];
       double moneyA = 0.0;
       double moneyB = 0.0;
-      long crystalsA = 0L;
-      long crystalsB = 0L;
       boolean readyA = false;
       boolean readyB = false;
       int countdownSeconds = 0;
@@ -128,14 +133,23 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       ItemStack[] partnerItems(UUID id) {
          return this.isA(id) ? this.itemsB : this.itemsA;
       }
+
+      TradeHolder holderFor(UUID id) {
+         return this.isA(id) ? this.holderA : this.holderB;
+      }
    }
 
+   private final NamespacedKey anvilDummyKey;
    private final Map<UUID, PendingRequest> incomingRequests = new ConcurrentHashMap<>();
    private final Map<UUID, TradeSession> activeSessions = new HashMap<>();
+   private final Map<UUID, Inventory> moneyAnvils = new ConcurrentHashMap<>();
+   private final Set<UUID> switchingToAnvil = ConcurrentHashMap.newKeySet();
+   private final Set<UUID> returningFromAnvil = ConcurrentHashMap.newKeySet();
    private final Set<UUID> tradeDisabledPlayers = ConcurrentHashMap.newKeySet();
 
    public TradeFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "trade");
+      this.anvilDummyKey = new NamespacedKey(plugin, "trade_anvil_dummy");
       if (ConfigDefaults.merge(plugin, this.config, "features/trade/config.yml")) {
          this.save();
       }
@@ -173,12 +187,38 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       return Math.min(Math.max(0.0, maxAllowed), Math.floor(next * 100.0) / 100.0);
    }
 
-   public static long adjustCrystals(long current, long delta, long maxAllowed) {
-      long next = current + delta;
-      if (next < 0L) {
-         return 0L;
+   /**
+    * Parst eine Geldeingabe wie bei /pay (z. B. "0", "500", "1250.5", "1k", "2.5m", "1b", "1t").
+    * Gibt Double.NaN bei ungültiger oder negativer Eingabe zurück.
+    */
+   public static double parseMoneyInput(String raw) {
+      if (raw == null) {
+         return Double.NaN;
       }
-      return Math.min(Math.max(0L, maxAllowed), next);
+      String cleaned = raw.trim();
+      while (!cleaned.isEmpty() && (cleaned.endsWith("$") || cleaned.endsWith("€") || Character.isWhitespace(cleaned.charAt(cleaned.length() - 1)))) {
+         cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
+      }
+      if (cleaned.isEmpty() || cleaned.length() > 20) {
+         return Double.NaN;
+      }
+      try {
+         BigDecimal parsed;
+         char last = Character.toLowerCase(cleaned.charAt(cleaned.length() - 1));
+         if (last == 't') {
+            String base = cleaned.substring(0, cleaned.length() - 1).trim();
+            parsed = CompactAmountParser.parse(base).multiply(BigDecimal.valueOf(1_000_000_000_000L));
+         } else {
+            parsed = CompactAmountParser.parse(cleaned);
+         }
+         double val = parsed.doubleValue();
+         if (!Double.isFinite(val) || val < 0.0) {
+            return Double.NaN;
+         }
+         return Math.floor(val * 100.0) / 100.0;
+      } catch (Exception ex) {
+         return Double.NaN;
+      }
    }
 
    // ------------------------------------------------------------------ Commands (/trade)
@@ -370,25 +410,24 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       String nameA = a != null ? a.getName() : "Spieler";
       String nameB = b != null ? b.getName() : "Spieler";
 
-      this.renderSide(session, session.holderA.inventory, session.playerA, nameB,
+      this.renderSide(session, session.holderA.inventory, a, session.playerB, nameB,
          session.itemsA, session.itemsB, session.moneyA, session.moneyB,
-         session.crystalsA, session.crystalsB, session.readyA, session.readyB);
-      this.renderSide(session, session.holderB.inventory, session.playerB, nameA,
+         session.readyA, session.readyB);
+      this.renderSide(session, session.holderB.inventory, b, session.playerA, nameA,
          session.itemsB, session.itemsA, session.moneyB, session.moneyA,
-         session.crystalsB, session.crystalsA, session.readyB, session.readyA);
+         session.readyB, session.readyA);
    }
 
    private void renderSide(
       TradeSession session,
       Inventory inv,
-      UUID viewerId,
+      Player viewer,
+      UUID partnerId,
       String partnerName,
       ItemStack[] myItems,
       ItemStack[] partnerItems,
       double myMoney,
       double partnerMoney,
-      long myCrystals,
-      long partnerCrystals,
       boolean myReady,
       boolean partnerReady
    ) {
@@ -409,36 +448,26 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       }
 
       ItemStack dark = this.makeItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of());
-      for (int s : new int[]{38, 39, 41, 44, 47, 48, 50, 51, 52}) {
+      for (int s : new int[]{37, 38, 39, 41, 42, 43, 47, 48, 50, 51, 52}) {
          inv.setItem(s, dark.clone());
       }
 
-      double smallMoney = Math.max(1.0, this.config.getDouble("steps.money-small", 100.0));
-      double largeMoney = Math.max(smallMoney, this.config.getDouble("steps.money-large", 1000.0));
-      long smallCrys = Math.max(1L, this.config.getLong("steps.crystals-small", 10L));
-      long largeCrys = Math.max(smallCrys, this.config.getLong("steps.crystals-large", 100L));
+      EconomyService eco = this.plugin.getEconomyService();
+      double viewerBalance = (viewer != null && eco != null) ? eco.balance(viewer) : 0.0;
+      boolean partnerTypingMoney = this.moneyAnvils.containsKey(partnerId);
 
       inv.setItem(SLOT_MY_MONEY, this.makeItem(
          Material.GOLD_INGOT,
-         "&6Dein Geld: &e" + this.formatMoney(myMoney),
+         "&6&lDein Geld: &e" + this.formatMoney(myMoney),
          List.of(
-            "&7Linksklick: &a+" + this.formatMoney(smallMoney),
-            "&7Shift + Links: &a+" + this.formatMoney(largeMoney),
-            "&7Rechtsklick: &c-" + this.formatMoney(smallMoney),
-            "&7Shift + Rechts: &c-" + this.formatMoney(largeMoney),
-            "&7Mittelklick: &7Auf 0 setzen"
-         )
-      ));
-
-      inv.setItem(SLOT_MY_CRYSTALS, this.makeItem(
-         Material.DIAMOND,
-         "&bDeine Kristalle: &f" + KristallShopEngine.formatKristalle(myCrystals) + " ✦",
-         List.of(
-            "&7Linksklick: &a+" + smallCrys + " ✦",
-            "&7Shift + Links: &a+" + largeCrys + " ✦",
-            "&7Rechtsklick: &c-" + smallCrys + " ✦",
-            "&7Shift + Rechts: &c-" + largeCrys + " ✦",
-            "&7Mittelklick: &7Auf 0 setzen"
+            "&8────────────────────────",
+            "&7Dein Guthaben: &f" + this.formatMoney(viewerBalance),
+            "&7Aktuelles Gebot: &e" + this.formatMoney(myMoney),
+            "",
+            "&a▸ Linksklick: &fBetrag im Amboss eingeben",
+            "&8  (z. B. 500, 1k, 2.5m oder 0)",
+            "&c▸ Rechtsklick: &7Auf 0 setzen",
+            "&8────────────────────────"
          )
       ));
 
@@ -447,7 +476,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          myReady ? "&a&l✔ BEREIT" : "&c&l✖ NICHT BEREIT",
          myReady
             ? List.of("&7Du hast den Handel bestätigt.", "&eKlicke zum Zurückziehen.")
-            : List.of("&7Prüfe alle Items, Geld & Kristalle.", "&aKlicke zum Bestätigen!")
+            : List.of("&7Prüfe alle Items & dein Geldgebot.", "&aKlicke zum Bestätigen!")
       ));
 
       inv.setItem(SLOT_CANCEL, this.makeItem(
@@ -456,23 +485,158 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          List.of("&7Gibt alle eingelegten Items sofort zurück.")
       ));
 
+      List<String> partnerMoneyLore = new ArrayList<>();
+      partnerMoneyLore.add("&8────────────────────────");
+      partnerMoneyLore.add("&7Aktuelles Gebot: &e" + this.formatMoney(partnerMoney));
+      if (partnerTypingMoney) {
+         partnerMoneyLore.add("&e✎ Gibt gerade einen Geldbetrag ein...");
+      }
+      partnerMoneyLore.add("&8────────────────────────");
+
       inv.setItem(SLOT_PARTNER_MONEY, this.makeItem(
          Material.GOLD_NUGGET,
          "&6" + partnerName + " bietet Geld:",
-         List.of("&e" + this.formatMoney(partnerMoney))
-      ));
-
-      inv.setItem(SLOT_PARTNER_CRYSTALS, this.makeItem(
-         Material.AMETHYST_SHARD,
-         "&b" + partnerName + " bietet Kristalle:",
-         List.of("&b" + KristallShopEngine.formatKristalle(partnerCrystals) + " ✦")
+         partnerMoneyLore
       ));
 
       inv.setItem(SLOT_PARTNER_READY, this.makeItem(
          partnerReady ? Material.LIME_WOOL : Material.RED_WOOL,
          partnerReady ? "&a&l✔ " + partnerName + " ist BEREIT" : "&c&l✖ " + partnerName + " wartet noch",
-         List.of(session.countdownSeconds > 0 ? "&eAbschluss in " + session.countdownSeconds + "s..." : "&7Jede Änderung setzt Bereit zurück.")
+         List.of(session.countdownSeconds > 0
+            ? "&eAbschluss in " + session.countdownSeconds + "s..."
+            : (partnerTypingMoney ? "&e" + partnerName + " gibt gerade Geld ein..." : "&7Jede Änderung setzt Bereit zurück."))
       ));
+   }
+
+   // ------------------------------------------------------------------ Amboss-GUI für freie Geldeingabe
+
+   private void openMoneyAnvil(Player player, TradeSession session) {
+      UUID id = player.getUniqueId();
+      EconomyService eco = this.plugin.getEconomyService();
+      double balance = eco != null ? eco.balance(player) : 0.0;
+
+      this.invalidateReadiness(session);
+
+      AnvilView view = MenuType.ANVIL.builder()
+         .title(LEGACY.deserialize("&6✦ Geld anbieten &8(z. B. 1k)"))
+         .checkReachable(false)
+         .build(player);
+
+      // Eingabezeile komplett leer halten (Component.empty() als Item-DisplayName in Slot 0)
+      ItemStack blankInput = this.markAnvilDummy(this.makeEmptyNamedItem(
+         Material.GOLD_INGOT,
+         List.of(
+            "&7Gib oben deinen Geldbetrag ein.",
+            "&7Beispiele: &f500&7, &f1k&7, &f2.5m&7, &f0",
+            "&7Dein Guthaben: &e" + this.formatMoney(balance)
+         )
+      ));
+      view.setItem(0, blankInput);
+      view.setRepairCost(0);
+
+      this.switchingToAnvil.add(id);
+      this.moneyAnvils.put(id, view.getTopInventory());
+      try {
+         player.openInventory(view);
+      } finally {
+         this.switchingToAnvil.remove(id);
+      }
+      this.renderSession(session);
+   }
+
+   private ItemStack markAnvilDummy(ItemStack item) {
+      if (item == null) {
+         return null;
+      }
+      ItemMeta meta = item.getItemMeta();
+      if (meta != null) {
+         meta.getPersistentDataContainer().set(this.anvilDummyKey, PersistentDataType.BYTE, (byte) 1);
+         item.setItemMeta(meta);
+      }
+      return item;
+   }
+
+   private boolean isAnvilDummy(ItemStack item) {
+      return item != null
+         && item.hasItemMeta()
+         && item.getItemMeta().getPersistentDataContainer().has(this.anvilDummyKey, PersistentDataType.BYTE);
+   }
+
+   private void clearAnvilSafely(Inventory anvil, Player player) {
+      if (anvil != null) {
+         for (int i = 0; i < anvil.getSize(); i++) {
+            anvil.setItem(i, null);
+         }
+      }
+      if (player != null) {
+         this.purgeAnvilDummies(player);
+         if (this.plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(this.plugin, () -> {
+               if (player.isOnline()) {
+                  this.purgeAnvilDummies(player);
+               }
+            });
+         }
+      }
+   }
+
+   private void purgeAnvilDummies(Player player) {
+      if (this.isAnvilDummy(player.getItemOnCursor())) {
+         player.setItemOnCursor(null);
+      }
+      PlayerInventory inv = player.getInventory();
+      for (int i = 0; i < inv.getSize(); i++) {
+         if (this.isAnvilDummy(inv.getItem(i))) {
+            inv.setItem(i, null);
+         }
+      }
+      if (this.isAnvilDummy(inv.getItemInOffHand())) {
+         inv.setItemInOffHand(null);
+      }
+   }
+
+   @EventHandler
+   public void onMoneyAnvilPrepare(PrepareAnvilEvent event) {
+      if (!(event.getView().getPlayer() instanceof Player player)) {
+         return;
+      }
+      Inventory tracked = this.moneyAnvils.get(player.getUniqueId());
+      if (tracked == null || event.getView().getTopInventory() != tracked) {
+         return;
+      }
+      AnvilView view = event.getView();
+      view.setRepairCost(0);
+      String raw = view.getRenameText();
+      if (raw == null || raw.isBlank()) {
+         event.setResult(null);
+         return;
+      }
+
+      EconomyService eco = this.plugin.getEconomyService();
+      double balance = eco != null ? eco.balance(player) : 0.0;
+      double parsed = parseMoneyInput(raw);
+      if (Double.isNaN(parsed)) {
+         event.setResult(this.markAnvilDummy(this.makeItem(
+            Material.BARRIER,
+            "&c&l✖ Ungültiger Betrag",
+            List.of("&7Eingabe: &f" + raw.trim(), "&7Beispiele: &f500&7, &f1k&7, &f2.5m&7, &f0")
+         )));
+      } else if (parsed > balance) {
+         event.setResult(this.markAnvilDummy(this.makeItem(
+            Material.BARRIER,
+            "&c&l✖ Nicht genug Geld!",
+            List.of("&7Gewünscht: &c" + this.formatMoney(parsed), "&7Dein Guthaben: &e" + this.formatMoney(balance))
+         )));
+      } else {
+         event.setResult(this.markAnvilDummy(this.makeItem(
+            Material.EMERALD,
+            "&a&l✔ Geld setzen: &e" + this.formatMoney(parsed),
+            List.of(
+               "&7Klicke zum Übernehmen in den Handel!",
+               "&8(ESC = Zurück ohne Änderung)"
+            )
+         )));
+      }
    }
 
    private void invalidateReadiness(TradeSession session) {
@@ -487,6 +651,9 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
 
    private void maybeStartCountdown(TradeSession session) {
       if (!session.readyA || !session.readyB || session.countdownTask != null || session.finished) {
+         return;
+      }
+      if (this.moneyAnvils.containsKey(session.playerA) || this.moneyAnvils.containsKey(session.playerB)) {
          return;
       }
       int seconds = Math.max(1, Math.min(10, this.config.getInt("confirm-countdown-seconds", 3)));
@@ -541,17 +708,8 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          this.cancelSession(session, "&cHandel abgebrochen – " + b.getName() + " hat nicht genug Geld!");
          return;
       }
-      KristallFeature kf = this.plugin.getKristallFeature();
-      if (session.crystalsA > 0L && (kf == null || !kf.isEnabled() || kf.getBalance(a.getUniqueId()) < session.crystalsA)) {
-         this.cancelSession(session, "&cHandel abgebrochen – " + a.getName() + " hat nicht genug Kristalle!");
-         return;
-      }
-      if (session.crystalsB > 0L && (kf == null || !kf.isEnabled() || kf.getBalance(b.getUniqueId()) < session.crystalsB)) {
-         this.cancelSession(session, "&cHandel abgebrochen – " + b.getName() + " hat nicht genug Kristalle!");
-         return;
-      }
 
-      // Geld & Kristalle atomar transferieren
+      // Geld atomar transferieren
       if (session.moneyA > 0.0 && eco != null) {
          if (!eco.withdraw(a, session.moneyA)) {
             this.cancelSession(session, "&cGeld-Transfer fehlgeschlagen – Handel abgebrochen.");
@@ -570,22 +728,6 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          }
          eco.deposit(a, session.moneyB);
       }
-      if (session.crystalsA > 0L && kf != null) {
-         try {
-            if (kf.withdrawBalance(a.getUniqueId(), session.crystalsA)) {
-               kf.depositBalance(b.getUniqueId(), session.crystalsA);
-            }
-         } catch (IOException ignored) {
-         }
-      }
-      if (session.crystalsB > 0L && kf != null) {
-         try {
-            if (kf.withdrawBalance(b.getUniqueId(), session.crystalsB)) {
-               kf.depositBalance(a.getUniqueId(), session.crystalsB);
-            }
-         } catch (IOException ignored) {
-         }
-      }
 
       session.finished = true;
       this.activeSessions.remove(session.playerA);
@@ -599,8 +741,22 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       b.closeInventory();
       a.playSound(a.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.85f, 1.25f);
       b.playSound(b.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.85f, 1.25f);
-      this.send(a, "&a&l✦ HANDEL ABGESCHLOSSEN! &7Erfolgreich mit &e" + b.getName() + " &7gehandelt.");
-      this.send(b, "&a&l✦ HANDEL ABGESCHLOSSEN! &7Erfolgreich mit &e" + a.getName() + " &7gehandelt.");
+
+      String moneySummaryA = this.buildMoneyReceipt(session.moneyA, session.moneyB);
+      String moneySummaryB = this.buildMoneyReceipt(session.moneyB, session.moneyA);
+      this.send(a, "&a&l✦ HANDEL ABGESCHLOSSEN! &7Erfolgreich mit &e" + b.getName() + " &7gehandelt." + moneySummaryA);
+      this.send(b, "&a&l✦ HANDEL ABGESCHLOSSEN! &7Erfolgreich mit &e" + a.getName() + " &7gehandelt." + moneySummaryB);
+   }
+
+   private String buildMoneyReceipt(double paid, double received) {
+      List<String> parts = new ArrayList<>();
+      if (paid > 0.0) {
+         parts.add("&c-" + this.formatMoney(paid));
+      }
+      if (received > 0.0) {
+         parts.add("&a+" + this.formatMoney(received));
+      }
+      return parts.isEmpty() ? "" : " &8(" + String.join(" &8| ", parts) + "&8)";
    }
 
    private void cancelSession(TradeSession session, String notice) {
@@ -612,28 +768,31 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       this.activeSessions.remove(session.playerA);
       this.activeSessions.remove(session.playerB);
 
-      Player a = Bukkit.getPlayer(session.playerA);
-      Player b = Bukkit.getPlayer(session.playerB);
-      if (a != null) {
-         this.giveItemsSafely(a, session.itemsA);
-         if (a.getOpenInventory().getTopInventory().getHolder() instanceof TradeHolder) {
-            a.closeInventory();
-         }
-         if (notice != null && !notice.isBlank()) {
-            this.send(a, notice);
-         }
-         a.playSound(a.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+      this.cleanupPlayerOnCancel(Bukkit.getPlayer(session.playerA), session.itemsA, notice);
+      this.cleanupPlayerOnCancel(Bukkit.getPlayer(session.playerB), session.itemsB, notice);
+   }
+
+   private void cleanupPlayerOnCancel(Player player, ItemStack[] returnItems, String notice) {
+      if (player == null) {
+         return;
       }
-      if (b != null) {
-         this.giveItemsSafely(b, session.itemsB);
-         if (b.getOpenInventory().getTopInventory().getHolder() instanceof TradeHolder) {
-            b.closeInventory();
-         }
-         if (notice != null && !notice.isBlank()) {
-            this.send(b, notice);
-         }
-         b.playSound(b.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+      UUID id = player.getUniqueId();
+      Inventory trackedAnvil = this.moneyAnvils.remove(id);
+      if (trackedAnvil != null) {
+         this.clearAnvilSafely(trackedAnvil, player);
       }
+      this.switchingToAnvil.remove(id);
+      this.returningFromAnvil.remove(id);
+      this.giveItemsSafely(player, returnItems);
+
+      Inventory top = player.getOpenInventory().getTopInventory();
+      if (top.getHolder() instanceof TradeHolder || (trackedAnvil != null && top == trackedAnvil)) {
+         player.closeInventory();
+      }
+      if (notice != null && !notice.isBlank()) {
+         this.send(player, notice);
+      }
+      player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
    }
 
    private void cancelAllSessions(String reason) {
@@ -641,6 +800,9 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          this.cancelSession(session, reason);
       }
       this.activeSessions.clear();
+      this.moneyAnvils.clear();
+      this.switchingToAnvil.clear();
+      this.returningFromAnvil.clear();
       this.incomingRequests.clear();
    }
 
@@ -668,7 +830,58 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       if (!(event.getWhoClicked() instanceof Player player)) {
          return;
       }
-      if (!(event.getView().getTopInventory().getHolder() instanceof TradeHolder holder)) {
+      UUID id = player.getUniqueId();
+      Inventory top = event.getView().getTopInventory();
+
+      // 1. Klick im Geldeingabe-Amboss-GUI
+      Inventory trackedAnvil = this.moneyAnvils.get(id);
+      if (trackedAnvil != null && top == trackedAnvil) {
+         event.setCancelled(true);
+         TradeSession session = this.activeSessions.get(id);
+         if (session == null || session.finished) {
+            this.moneyAnvils.remove(id, trackedAnvil);
+            this.clearAnvilSafely(trackedAnvil, player);
+            player.closeInventory();
+            return;
+         }
+         if (event.getClickedInventory() == top && event.getRawSlot() == 2 && event.getView() instanceof AnvilView view) {
+            String raw = view.getRenameText();
+            double parsed = parseMoneyInput(raw);
+            if (Double.isNaN(parsed)) {
+               player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.75f, 1.0f);
+               this.send(player, "&cUngültiger Betrag! &7Beispiele: &f500&7, &f1k&7, &f2.5m&7, &f0");
+               return;
+            }
+            EconomyService eco = this.plugin.getEconomyService();
+            double balance = eco != null ? eco.balance(player) : 0.0;
+            if (parsed > balance) {
+               player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.75f, 1.0f);
+               this.send(player, "&cDu hast nicht genug Geld! &7Dein Guthaben: &e" + this.formatMoney(balance));
+               return;
+            }
+
+            this.returningFromAnvil.add(id);
+            this.moneyAnvils.remove(id, trackedAnvil);
+            this.clearAnvilSafely(trackedAnvil, player);
+            try {
+               if (session.isA(id)) {
+                  session.moneyA = parsed;
+               } else {
+                  session.moneyB = parsed;
+               }
+               this.invalidateReadiness(session);
+               this.renderSession(session);
+               player.openInventory(session.holderFor(id).inventory);
+               player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.75f, 1.25f);
+            } finally {
+               this.returningFromAnvil.remove(id);
+            }
+         }
+         return;
+      }
+
+      // 2. Klick im Split-Screen-Handels-GUI
+      if (!(top.getHolder() instanceof TradeHolder holder)) {
          return;
       }
       TradeSession session = holder.session;
@@ -679,7 +892,6 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       event.setCancelled(true);
 
       int rawSlot = event.getRawSlot();
-      UUID id = player.getUniqueId();
 
       // Klick im eigenen Spielerinventar -> Item in nächsten freien linken Handels-Slot legen!
       if (event.getClickedInventory() == event.getView().getBottomInventory()) {
@@ -708,7 +920,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          return;
       }
 
-      if (event.getClickedInventory() != event.getView().getTopInventory()) {
+      if (event.getClickedInventory() != top) {
          return;
       }
 
@@ -730,51 +942,20 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          return;
       }
 
-      // Geld anpassen
+      // Geld über Amboss-GUI frei eingeben (Rechts-/Mittelklick setzt direkt auf 0)
       if (rawSlot == SLOT_MY_MONEY) {
-         EconomyService eco = this.plugin.getEconomyService();
-         double maxMoney = eco != null ? eco.balance(player) : 0.0;
-         double small = Math.max(1.0, this.config.getDouble("steps.money-small", 100.0));
-         double large = Math.max(small, this.config.getDouble("steps.money-large", 1000.0));
-         double cur = session.isA(id) ? session.moneyA : session.moneyB;
-         double next = switch (event.getClick()) {
-            case LEFT -> adjustAmount(cur, small, maxMoney);
-            case SHIFT_LEFT -> adjustAmount(cur, large, maxMoney);
-            case RIGHT -> adjustAmount(cur, -small, maxMoney);
-            case SHIFT_RIGHT -> adjustAmount(cur, -large, maxMoney);
-            case MIDDLE -> 0.0;
-            default -> cur;
-         };
-         if (Math.abs(next - cur) > 0.0001) {
-            if (session.isA(id)) session.moneyA = next; else session.moneyB = next;
-            this.invalidateReadiness(session);
-            this.renderSession(session);
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 1.15f);
+         if (event.getClick() == ClickType.RIGHT || event.getClick() == ClickType.SHIFT_RIGHT || event.getClick() == ClickType.MIDDLE) {
+            double cur = session.isA(id) ? session.moneyA : session.moneyB;
+            if (cur > 0.0) {
+               if (session.isA(id)) session.moneyA = 0.0; else session.moneyB = 0.0;
+               this.invalidateReadiness(session);
+               this.renderSession(session);
+               player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 0.9f);
+            }
+            return;
          }
-         return;
-      }
-
-      // Kristalle anpassen
-      if (rawSlot == SLOT_MY_CRYSTALS) {
-         KristallFeature kf = this.plugin.getKristallFeature();
-         long maxCrys = (kf != null && kf.isEnabled()) ? kf.getBalance(id) : 0L;
-         long small = Math.max(1L, this.config.getLong("steps.crystals-small", 10L));
-         long large = Math.max(small, this.config.getLong("steps.crystals-large", 100L));
-         long cur = session.isA(id) ? session.crystalsA : session.crystalsB;
-         long next = switch (event.getClick()) {
-            case LEFT -> adjustCrystals(cur, small, maxCrys);
-            case SHIFT_LEFT -> adjustCrystals(cur, large, maxCrys);
-            case RIGHT -> adjustCrystals(cur, -small, maxCrys);
-            case SHIFT_RIGHT -> adjustCrystals(cur, -large, maxCrys);
-            case MIDDLE -> 0L;
-            default -> cur;
-         };
-         if (next != cur) {
-            if (session.isA(id)) session.crystalsA = next; else session.crystalsB = next;
-            this.invalidateReadiness(session);
-            this.renderSession(session);
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 1.25f);
-         }
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
+         this.openMoneyAnvil(player, session);
          return;
       }
 
@@ -804,15 +985,56 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
 
    @EventHandler
    public void onInventoryDrag(InventoryDragEvent event) {
-      if (event.getView().getTopInventory().getHolder() instanceof TradeHolder) {
+      Inventory top = event.getView().getTopInventory();
+      if (top.getHolder() instanceof TradeHolder) {
+         event.setCancelled(true);
+         return;
+      }
+      if (event.getWhoClicked() instanceof Player player && top == this.moneyAnvils.get(player.getUniqueId())) {
+         event.setCancelled(true);
+      }
+   }
+
+   @EventHandler
+   public void onAnvilDummyDrop(PlayerDropItemEvent event) {
+      if (this.isAnvilDummy(event.getItemDrop().getItemStack())) {
+         event.getItemDrop().remove();
          event.setCancelled(true);
       }
    }
 
    @EventHandler
    public void onInventoryClose(InventoryCloseEvent event) {
+      if (!(event.getPlayer() instanceof Player player)) {
+         return;
+      }
+      UUID id = player.getUniqueId();
+
+      // 1. Amboss-GUI wurde per ESC geschlossen -> sauber zurück ins Handels-GUI wechseln!
+      Inventory trackedAnvil = this.moneyAnvils.get(id);
+      if (trackedAnvil != null && event.getView().getTopInventory() == trackedAnvil) {
+         this.moneyAnvils.remove(id, trackedAnvil);
+         this.clearAnvilSafely(trackedAnvil, player);
+         if (!this.returningFromAnvil.contains(id)) {
+            TradeSession session = this.activeSessions.get(id);
+            if (session != null && !session.finished && this.plugin.isEnabled()) {
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
+                  if (player.isOnline() && !session.finished && this.activeSessions.get(id) == session) {
+                     this.renderSession(session);
+                     player.openInventory(session.holderFor(id).inventory);
+                  }
+               });
+            }
+         }
+         return;
+      }
+
+      // 2. Handels-GUI wurde geschlossen (nicht während Wechsel ins Amboss-GUI) -> Handel abbrechen
       if (event.getInventory().getHolder() instanceof TradeHolder holder && !holder.session.finished) {
-         this.cancelSession(holder.session, "&eHandel abgebrochen – &f" + event.getPlayer().getName() + " &ehat das Fenster geschlossen.");
+         if (this.switchingToAnvil.contains(id)) {
+            return;
+         }
+         this.cancelSession(holder.session, "&eHandel abgebrochen – &f" + player.getName() + " &ehat das Fenster geschlossen.");
       }
    }
 
@@ -820,6 +1042,10 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
    public void onPlayerQuit(PlayerQuitEvent event) {
       UUID id = event.getPlayer().getUniqueId();
       this.incomingRequests.remove(id);
+      Inventory trackedAnvil = this.moneyAnvils.remove(id);
+      if (trackedAnvil != null) {
+         this.clearAnvilSafely(trackedAnvil, event.getPlayer());
+      }
       TradeSession session = this.activeSessions.get(id);
       if (session != null) {
          this.cancelSession(session, "&eHandel abgebrochen – &f" + event.getPlayer().getName() + " &ehat den Server verlassen.");
@@ -837,6 +1063,24 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
    private String formatMoney(double amount) {
       EconomyService eco = this.plugin.getEconomyService();
       return eco != null ? eco.format(amount) : String.format(Locale.GERMANY, "%.0f $", amount);
+   }
+
+   private ItemStack makeEmptyNamedItem(Material mat, List<String> loreLines) {
+      ItemStack item = new ItemStack(mat == null || mat.isAir() ? Material.GOLD_INGOT : mat);
+      ItemMeta meta = item.getItemMeta();
+      if (meta != null) {
+         meta.displayName(Component.empty());
+         if (loreLines != null && !loreLines.isEmpty()) {
+            List<Component> lore = new ArrayList<>(loreLines.size());
+            for (String line : loreLines) {
+               lore.add(LEGACY.deserialize(line == null ? "" : line).decoration(TextDecoration.ITALIC, false));
+            }
+            meta.lore(lore);
+         }
+         meta.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ATTRIBUTES);
+         item.setItemMeta(meta);
+      }
+      return item;
    }
 
    private ItemStack makeItem(Material mat, String name, List<String> loreLines) {

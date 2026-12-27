@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 final class TradeFeatureTest {
 
    @Test
-   void leftSlotMappingAndSafeCurrencyAdjustmentsPreventNegativeOrOverCap() {
+   void leftSlotMappingAndSafeMoneyAdjustmentsPreventNegativeOrOverCap() {
       assertEquals(0, TradeFeature.leftSlotToIndex(0));
       assertEquals(3, TradeFeature.leftSlotToIndex(3));
       assertEquals(4, TradeFeature.leftSlotToIndex(9));
@@ -18,9 +18,25 @@ final class TradeFeatureTest {
       assertEquals(100.0, TradeFeature.adjustAmount(0.0, 100.0, 500.0), 0.001);
       assertEquals(500.0, TradeFeature.adjustAmount(450.0, 100.0, 500.0), 0.001);
       assertEquals(0.0, TradeFeature.adjustAmount(50.0, -100.0, 500.0), 0.001);
+   }
 
-      assertEquals(10L, TradeFeature.adjustCrystals(0L, 10L, 50L));
-      assertEquals(50L, TradeFeature.adjustCrystals(45L, 10L, 50L));
-      assertEquals(0L, TradeFeature.adjustCrystals(5L, -10L, 50L));
+   @Test
+   void anvilMoneyParserSupportsPayLikePlainAndSuffixedNumbers() {
+      assertEquals(0.0, TradeFeature.parseMoneyInput("0"), 0.0001);
+      assertEquals(500.0, TradeFeature.parseMoneyInput("500"), 0.0001);
+      assertEquals(1250.5, TradeFeature.parseMoneyInput("1250,50"), 0.0001);
+      assertEquals(1_000.0, TradeFeature.parseMoneyInput("1k"), 0.0001);
+      assertEquals(2_500.0, TradeFeature.parseMoneyInput("2.5K"), 0.0001);
+      assertEquals(1_500_000.0, TradeFeature.parseMoneyInput("1,5m"), 0.0001);
+      assertEquals(2_000_000_000.0, TradeFeature.parseMoneyInput("2B"), 0.0001);
+      assertEquals(1_000_000_000_000.0, TradeFeature.parseMoneyInput("1t"), 0.0001);
+      assertEquals(750.0, TradeFeature.parseMoneyInput(" 750 $ "), 0.0001);
+
+      assertTrue(Double.isNaN(TradeFeature.parseMoneyInput(null)));
+      assertTrue(Double.isNaN(TradeFeature.parseMoneyInput("")));
+      assertTrue(Double.isNaN(TradeFeature.parseMoneyInput("   ")));
+      assertTrue(Double.isNaN(TradeFeature.parseMoneyInput("-100")));
+      assertTrue(Double.isNaN(TradeFeature.parseMoneyInput("abc")));
+      assertTrue(Double.isNaN(TradeFeature.parseMoneyInput("10x")));
    }
 }
