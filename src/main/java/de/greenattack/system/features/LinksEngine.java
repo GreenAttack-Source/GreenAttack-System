@@ -21,7 +21,7 @@ public final class LinksEngine {
       "ga", "greenattack", "help", "reload", "stop", "restart",
       "spawn", "home", "sethome", "delhome", "tp", "tpa", "msg", "r",
       "pay", "eco", "bal", "balance", "market", "markt", "sell", "ah", "order",
-      "clan", "chunk", "claim", "rank", "kristall", "kristallshop", "bp", "backpack",
+      "clan", "chunk", "claim", "rank", "kristall", "kristallshop",
       "daily", "quests", "trade", "parkour", "pk", "duel", "pvp", "konto", "bank",
       "fly", "gm", "gamemode", "invsee", "ecsee", "ec", "news", "code"
    );

@@ -77,8 +77,16 @@ final class KristallShopEngineTest {
       assertEquals(UpgradeType.EXTRA_CHUNKS, UpgradeType.fromKey("chunks"));
       assertEquals(UpgradeType.EXTRA_HOMES, UpgradeType.fromKey("homes"));
       assertEquals(UpgradeType.EXTRA_AH_SLOTS, UpgradeType.fromKey("ah"));
-      assertEquals(UpgradeType.BACKPACK_ROWS, UpgradeType.fromKey("bp"));
+      assertNull(UpgradeType.fromKey("bp"));
+      assertNull(UpgradeType.fromKey("backpack"));
       assertEquals("1.5x", KristallShopEngine.formatMultiplier(1.5));
       assertEquals("1.25x", KristallShopEngine.formatMultiplier(1.25));
+
+      assertTrue(ECFeature.isEcCommandMessage("/ec"));
+      assertTrue(ECFeature.isEcCommandMessage("/ENDERCHEST"));
+      assertTrue(ECFeature.isEcCommandMessage("/essentials:ec"));
+      assertTrue(ECFeature.isEcCommandMessage("/ga ec"));
+      assertFalse(ECFeature.isEcCommandMessage("/ecsee Steve"));
+      assertFalse(ECFeature.isEcCommandMessage("/eco balance"));
    }
 }

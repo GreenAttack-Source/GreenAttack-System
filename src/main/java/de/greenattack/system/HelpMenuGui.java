@@ -790,16 +790,6 @@ public final class HelpMenuGui implements Listener {
                 () -> this.isFeatureEnabled(this.plugin.getKristallShopFeature()),
                 perm(KristallShopFeature.USE_PERMISSION)));
 
-        list.add(new CommandEntry("backpack", "backpack", Category.UTILITY, Material.CHEST,
-                "Öffnet deinen mobilen Rucksack (1–6 Reihen).", "/backpack", List.of("bp", "rucksack"), true, false,
-                () -> this.isFeatureEnabled(this.plugin.getKristallShopFeature()),
-                perm(KristallShopFeature.BACKPACK_PERMISSION)));
-
-        list.add(new CommandEntry("backpackadmin", "backpackadmin", Category.ADMIN, Material.ENDER_CHEST,
-                "Verwaltet Spieler-Rucksäcke (Admin).", "/bpadmin <open|info|setrows|addrows|clear|reset|sync>", List.of("bpadmin", "rucksackadmin"), false, true,
-                () -> this.isFeatureEnabled(this.plugin.getKristallShopFeature()),
-                perm(KristallShopFeature.BACKPACK_ADMIN_PERMISSION)));
-
         list.add(new CommandEntry("daily", "daily", Category.UTILITY, Material.SUNFLOWER,
                 "Tägliche Belohnungen & 28-Tage-Login-Streak.", "/daily", List.of("belohnung", "streak"), true, false,
                 () -> this.isFeatureEnabled(this.plugin.getDailyFeature()),

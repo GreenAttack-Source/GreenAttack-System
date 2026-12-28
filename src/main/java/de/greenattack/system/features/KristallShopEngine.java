@@ -16,7 +16,7 @@ import org.bukkit.Material;
 
 /**
  * Reine Berechnungs- und Regel-Engine für den GreenAttack Kristall-Shop:
- * - Exponentiell/linear skalierende Upgrade-Preise (+Chunks, +Homes, +AH-Slots, +Clan-Tresor, +Rucksack-Reihen)
+ * - Exponentiell/linear skalierende Upgrade-Preise (+Chunks, +Homes, +AH-Slots, +Clan-Tresor)
  * - Globale Server-Booster (XP & Sell) inkl. additiver Restzeit-Verlängerung
  * - Deterministische Wochen-/Monats-Rotation (identisch auf allen Servern eines Netzwerks)
  * - Wochenlimit-Perioden & kompakte Formatierung
@@ -30,8 +30,7 @@ public final class KristallShopEngine {
       EXTRA_CHUNKS("extra-chunks", "Extra-Chunk-Claim", "+1 Chunk-Claim", Material.GRASS_BLOCK, 350L, 1.45, 0),
       EXTRA_HOMES("extra-homes", "Extra-Home-Slot", "+1 Home-Slot", Material.RED_BED, 300L, 1.50, 0),
       EXTRA_AH_SLOTS("extra-ah-slots", "Extra-Auktionshaus-Slot", "+1 AH-Angebot", Material.GOLD_INGOT, 250L, 1.45, 0),
-      EXTRA_CLAN_TRESOR_PAGES("extra-clan-tresor", "Extra-Clan-Tresor-Seite", "+1 Tresor-Seite", Material.ENDER_CHEST, 800L, 1.65, 7),
-      BACKPACK_ROWS("backpack-rows", "Mobiler Rucksack", "+1 Rucksack-Reihe", Material.CHEST, 450L, 1.60, 6);
+      EXTRA_CLAN_TRESOR_PAGES("extra-clan-tresor", "Extra-Clan-Tresor-Seite", "+1 Tresor-Seite", Material.ENDER_CHEST, 800L, 1.65, 7);
 
       private final String configKey;
       private final String displayName;
@@ -95,7 +94,6 @@ public final class KristallShopEngine {
             case "home", "homes" -> EXTRA_HOMES;
             case "ah", "auction", "listings" -> EXTRA_AH_SLOTS;
             case "tresor", "clan-tresor", "clantresor" -> EXTRA_CLAN_TRESOR_PAGES;
-            case "bp", "backpack", "rucksack" -> BACKPACK_ROWS;
             default -> null;
          };
       }

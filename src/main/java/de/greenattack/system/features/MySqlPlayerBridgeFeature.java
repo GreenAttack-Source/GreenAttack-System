@@ -149,7 +149,6 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       }
       if (!this.config.getBoolean("migrations.kristallshop-v1-applied", false)) {
          if (!this.config.contains("sync.kristallshop")) this.config.set("sync.kristallshop", true);
-         if (!this.config.contains("sync.backpack")) this.config.set("sync.backpack", true);
          this.config.set("migrations.kristallshop-v1-applied", true);
          changed = true;
       }
@@ -165,7 +164,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          changed = true;
       }
       if (changed && this.save()) {
-         this.plugin.getLogger().info("MySqlPlayerBridge: Netzwerk-Sync für Inventar, Rüstung, Nebenhand, Geld, Kristalle, Konto, Kristall-Shop & Rucksack ist konfiguriert.");
+         this.plugin.getLogger().info("MySqlPlayerBridge: Netzwerk-Sync für Inventar, Rüstung, Nebenhand, Geld, Kristalle, Konto & Kristall-Shop ist konfiguriert.");
       }
    }
 
@@ -263,7 +262,7 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                         konto.onMpbDatabaseReady();
                      }
                   }
-                  if (this.isKristallShopSyncActive() || this.isBackpackSyncActive()) {
+                  if (this.isKristallShopSyncActive()) {
                      KristallShopFeature kshop = this.plugin.getKristallShopFeature();
                      if (kshop != null) {
                         kshop.onMpbDatabaseReady();
@@ -343,10 +342,6 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
 
    public boolean isKristallShopSyncActive() {
       return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.kristallshop", true);
-   }
-
-   public boolean isBackpackSyncActive() {
-      return this.isEnabled() && this.databaseReady && this.config.getBoolean("sync.backpack", true);
    }
 
    public boolean isDailySyncActive() {

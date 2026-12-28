@@ -271,14 +271,6 @@ commands:
     description: Öffnet den Kristall-Shop (Komfort-Upgrades, globale Server-Booster, Crate-Keys & rotierender Shop).
     aliases: [kshop, cshop]
     usage: /kristallshop [upgrades|booster|keys|rotation|reload|resetrotation|setupgrade]
-  backpack:
-    description: Öffnet deinen mobilen Rucksack (1 bis 6 freischaltbare Reihen).
-    aliases: [bp, rucksack]
-    usage: /backpack [Spieler]
-  backpackadmin:
-    description: Administrative Verwaltung mobiler Rucksäcke (open, info, setrows, addrows, clear, reset, sync, reload).
-    aliases: [bpadmin, rucksackadmin]
-    usage: /bpadmin <open|info|setrows|addrows|clear|reset|sync|reload> [Spieler] [Wert]
   daily:
     description: Öffnet den 28-Tage-Kalender für tägliche Belohnungen und deine Login-Streak.
     aliases: [belohnung, streak]
@@ -361,8 +353,6 @@ permissions:
       system.cookieclicker.admin: true
       system.kristallshop.use: true
       system.kristallshop.admin: true
-      system.backpack.use: true
-      system.backpack.admin: true
       system.daily.use: true
       system.daily.admin: true
       system.quests.use: true
@@ -1138,13 +1128,7 @@ permissions:
     description: Erlaubt das Öffnen und Nutzen des Kristall-Shops (/kristallshop).
     default: true
   system.kristallshop.admin:
-    description: Administrative Verwaltung des Kristall-Shops (Reload, Rotation, Upgrades, fremde Rucksäcke).
-    default: op
-  system.backpack.use:
-    description: Erlaubt das Öffnen des eigenen mobilen Rucksacks (/backpack, /bp).
-    default: true
-  system.backpack.admin:
-    description: Erlaubt alle Admin-Befehle für mobile Rucksäcke (/bpadmin open, info, setrows, addrows, clear, reset, sync, reload).
+    description: Administrative Verwaltung des Kristall-Shops (Reload, Rotation, Upgrades).
     default: op
   system.daily.use:
     description: Erlaubt das Abholen täglicher Belohnungen über /daily.

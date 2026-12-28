@@ -43,7 +43,6 @@ sync:
   kristall: true
   konto: true
   kristallshop: true
-  backpack: true
   daily: true
   quests: true
   parkour: true

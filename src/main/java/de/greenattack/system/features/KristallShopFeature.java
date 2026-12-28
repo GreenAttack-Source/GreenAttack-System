@@ -65,19 +65,16 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
- * GreenAttack Kristall-Shop (/kristallshop, /kshop, /cshop), Mobiler Rucksack (/backpack, /bp)
- * & Rucksack-Administration (/backpackadmin, /bpadmin):
- * - Tab 1: Komfort-Upgrades (+Chunks, +Homes, +AH-Slots, +Clan-Tresor-Seiten, +Rucksack-Reihen)
+ * GreenAttack Kristall-Shop (/kristallshop, /kshop, /cshop):
+ * - Tab 1: Komfort-Upgrades (+Chunks, +Homes, +AH-Slots, +Clan-Tresor-Seiten)
  * - Tab 2: Globale Server-Booster (XP, Sell, Geld-Meta) & Random-Keyall-Upgrades direkt aus GreenAttack-Aushilfe
  * - Tab 3: Rotierender Wochen-/Monatsshop (deterministisch synchron über alle Server)
- * - Nahtlose Anbindung an MySqlPlayerBridge (MPB) für Netzwerk-Sync von Rucksack, Upgrades, Boostern & Limits
+ * - Nahtlose Anbindung an MySqlPlayerBridge (MPB) für Netzwerk-Sync von Upgrades, Boostern & Limits
  */
 public final class KristallShopFeature extends FeatureModule implements CommandExecutor, TabCompleter, Listener {
 
    public static final String USE_PERMISSION = "system.kristallshop.use";
    public static final String ADMIN_PERMISSION = "system.kristallshop.admin";
-   public static final String BACKPACK_PERMISSION = "system.backpack.use";
-   public static final String BACKPACK_ADMIN_PERMISSION = "system.backpack.admin";
 
    private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
 
@@ -138,22 +135,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       }
    }
 
-   private static final class BackpackHolder implements InventoryHolder {
-      final UUID ownerId;
-      final int rows;
-      Inventory inventory;
-
-      BackpackHolder(UUID ownerId, int rows) {
-         this.ownerId = ownerId;
-         this.rows = rows;
-      }
-
-      @Override
-      public Inventory getInventory() {
-         return this.inventory;
-      }
-   }
-
    private record DbCfg(
       boolean viaMpb,
       String jdbcUrl,
@@ -161,8 +142,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       String password,
       String upgradesTable,
       String limitsTable,
-      String boostersTable,
-      String backpacksTable
+      String boostersTable
    ) {
    }
 
@@ -170,9 +150,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
    private final Map<String, Integer> upgradeLevels = new ConcurrentHashMap<>();
    private final Map<String, Integer> purchaseCounts = new ConcurrentHashMap<>();
    private final Map<BoosterType, ActiveBooster> activeBoosters = new ConcurrentHashMap<>();
-   private final Map<UUID, String> backpackData = new ConcurrentHashMap<>();
    private final Map<UUID, String> knownPlayerNames = new ConcurrentHashMap<>();
-   private final Map<UUID, BackpackHolder> openBackpacks = new ConcurrentHashMap<>();
    private final Object saveLock = new Object();
 
    private volatile int rotationSalt = 0;
@@ -205,7 +183,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       if (ConfigDefaults.merge(this.plugin, this.config, "features/kristallshop/config.yml")) {
          this.save();
       }
-      this.saveAllOpenBackpacks();
       this.loadLocalData();
       this.configureDatabase();
       this.startTasks();
@@ -214,7 +191,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
 
    public void shutdownFeature() {
       this.stopTasks();
-      this.closeAndSaveAllBackpacks();
       this.saveLocalData();
       this.clearBossBar();
       this.dbExecutor.shutdown();
@@ -264,13 +240,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       return Math.max(0, this.upgradeLevels.getOrDefault(clanUpgradeKey(clanKey), 0));
    }
 
-   public int getBackpackRows(UUID playerId) {
-      if (!this.isEnabled() || playerId == null || !this.isUpgradeEnabled(UpgradeType.BACKPACK_ROWS)) {
-         return 0;
-      }
-      return Math.max(0, Math.min(6, this.getPlayerUpgradeLevel(playerId, UpgradeType.BACKPACK_ROWS)));
-   }
-
    /**
     * Bridge-API für GreenAttack-Aushilfe (RandomKeyallManager):
     * Liefert alle gekauften Random-Keyall-Glück-Upgrades eines Spielers ({@code categoryId -> Stufe}).
@@ -318,7 +287,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       return KristallShopEngine.formatMultiplier(b.multiplier()) + " (" + KristallShopEngine.formatDuration(b.remainingSeconds(System.currentTimeMillis())) + ")";
    }
 
-   // ------------------------------------------------------------------ Commands (/kristallshop, /backpack, /backpackadmin)
+   // ------------------------------------------------------------------ Commands (/kristallshop)
 
    @Override
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
@@ -326,231 +295,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
          this.send(sender, "&cDer Kristall-Shop ist derzeit deaktiviert.");
          return true;
       }
-      String cmdName = command.getName().toLowerCase(Locale.ROOT);
-      if (cmdName.equals("backpackadmin")) {
-         return this.handleBackpackAdminCommand(sender, args);
-      }
-      if (cmdName.equals("backpack")) {
-         return this.handleBackpackCommand(sender, args);
-      }
       return this.handleShopCommand(sender, args);
-   }
-
-   private boolean hasBackpackAdminPerm(CommandSender sender) {
-      return this.hasFeaturePermission(sender, BACKPACK_ADMIN_PERMISSION) || this.hasFeaturePermission(sender, ADMIN_PERMISSION);
-   }
-
-   private boolean handleBackpackCommand(CommandSender sender, String[] args) {
-      if (!(sender instanceof Player player)) {
-         this.send(sender, "&cDiesen Befehl können nur Spieler verwenden. Nutze &f/bpadmin &cfür die Konsole.");
-         return true;
-      }
-      if (!this.config.getBoolean("backpack.enabled", true)) {
-         this.send(player, "&cDer mobile Rucksack ist derzeit deaktiviert.");
-         return true;
-      }
-      if (args.length >= 1 && this.hasBackpackAdminPerm(player)) {
-         return this.handleBackpackAdminOpen(player, args[0]);
-      }
-      if (!this.hasFeaturePermission(player, BACKPACK_PERMISSION) && !this.hasFeaturePermission(player, USE_PERMISSION)) {
-         this.send(player, "&cDazu hast du keine Rechte.");
-         return true;
-      }
-      if (this.isBackpackBlockedHere(player)) {
-         this.send(player, "&cDein mobiler Rucksack ist hier derzeit gesperrt!");
-         return true;
-      }
-      int rows = this.getBackpackRows(player.getUniqueId());
-      if (rows <= 0) {
-         this.send(player, "&eDu hast noch keinen mobilen Rucksack freigeschaltet! Kaufe dir deine erste Reihe im &b/kristallshop&e.");
-         return true;
-      }
-      this.knownPlayerNames.put(player.getUniqueId(), player.getName());
-      this.openBackpack(player, player.getUniqueId(), player.getName(), rows);
-      return true;
-   }
-
-   private boolean handleBackpackAdminCommand(CommandSender sender, String[] args) {
-      if (!this.hasBackpackAdminPerm(sender)) {
-         this.send(sender, "&cDazu hast du keine Rechte.");
-         return true;
-      }
-      if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
-         this.send(sender, "&e&lRucksack-Admin Befehle (&f/bpadmin&e&l):");
-         this.send(sender, "&f/bpadmin open <Spieler> &8- &7Rucksack öffnen & bearbeiten (online/offline)");
-         this.send(sender, "&f/bpadmin info <Spieler> &8- &7Reihen, belegte Slots & MPB-Sync anzeigen");
-         this.send(sender, "&f/bpadmin setrows <Spieler> <0-6> &8- &7Rucksack-Reihen direkt setzen");
-         this.send(sender, "&f/bpadmin addrows <Spieler> <Anzahl> &8- &7Rucksack-Reihen hinzufügen");
-         this.send(sender, "&f/bpadmin clear <Spieler> &8- &7Alle Items im Rucksack leeren");
-         this.send(sender, "&f/bpadmin reset <Spieler> &8- &7Rucksack leeren & Reihen auf 0 setzen");
-         this.send(sender, "&f/bpadmin sync [Spieler] &8- &7Sofortigen MPB-/DB-Sync auslösen");
-         this.send(sender, "&f/bpadmin reload &8- &7Konfiguration & Daten neu laden");
-         return true;
-      }
-
-      String sub = args[0].toLowerCase(Locale.ROOT);
-      switch (sub) {
-         case "reload" -> {
-            this.reloadFeature();
-            this.send(sender, "&aRucksack & Kristall-Shop wurden neu geladen &8(Sync: &f" + this.getSyncSourceLabel() + "&8)&a.");
-            return true;
-         }
-         case "sync" -> {
-            if (!this.dbActive || this.dbCfg == null) {
-               this.send(sender, "&eDerzeit läuft nur lokaler YAML-Speicher (kein MPB / keine DB aktiv).");
-               return true;
-            }
-            if (args.length >= 2) {
-               ResolvedPlayer target = this.resolveTargetPlayer(args[1]);
-               if (target == null) {
-                  this.send(sender, "&cSpieler &e" + args[1] + " &cwurde nicht gefunden.");
-                  return true;
-               }
-               this.dbExecutor.submit(() -> {
-                  this.syncPlayerFromDatabase(target.uuid());
-                  Bukkit.getScheduler().runTask(this.plugin, () ->
-                     this.send(sender, "&aRucksack & Upgrades für &e" + target.name() + " &aüber &f" + this.getSyncSourceLabel() + " &asynchronisiert."));
-               });
-            } else {
-               this.dbExecutor.submit(() -> {
-                  this.syncFromDatabase();
-                  Bukkit.getScheduler().runTask(this.plugin, () ->
-                     this.send(sender, "&aKompletter Rucksack- & Kristall-Shop-Sync über &f" + this.getSyncSourceLabel() + " &aabgeschlossen."));
-               });
-            }
-            return true;
-         }
-         case "open", "see" -> {
-            if (!(sender instanceof Player admin)) {
-               this.send(sender, "&cNur Spieler können ein Rucksack-Inventar öffnen.");
-               return true;
-            }
-            if (args.length < 2) {
-               this.send(sender, "&7Verwendung: &f/bpadmin open <Spieler>");
-               return true;
-            }
-            return this.handleBackpackAdminOpen(admin, args[1]);
-         }
-         case "info" -> {
-            if (args.length < 2) {
-               this.send(sender, "&7Verwendung: &f/bpadmin info <Spieler>");
-               return true;
-            }
-            ResolvedPlayer target = this.resolveTargetPlayer(args[1]);
-            if (target == null) {
-               this.send(sender, "&cSpieler &e" + args[1] + " &cwurde nicht gefunden.");
-               return true;
-            }
-            int rows = this.getBackpackRows(target.uuid());
-            int usedSlots = this.countUsedBackpackSlots(target.uuid());
-            int totalSlots = rows * 9;
-            this.send(sender, "&e&lRucksack-Info &8» &f" + target.name());
-            this.send(sender, "&7Reihen: &e" + rows + " &8/ &f6 &8(" + usedSlots + "/" + totalSlots + " Slots belegt)");
-            this.send(sender, "&7Extra-Slots: &a+" + this.getExtraChunks(target.uuid()) + " Chunks &8| &b+"
-               + this.getExtraHomes(target.uuid()) + " Homes &8| &6+" + this.getExtraAhSlots(target.uuid()) + " AH");
-            this.send(sender, "&7Sync-Quelle: &f" + this.getSyncSourceLabel());
-            return true;
-         }
-         case "setrows" -> {
-            if (args.length < 3) {
-               this.send(sender, "&7Verwendung: &f/bpadmin setrows <Spieler> <0-6>");
-               return true;
-            }
-            ResolvedPlayer target = this.resolveTargetPlayer(args[1]);
-            if (target == null) {
-               this.send(sender, "&cSpieler &e" + args[1] + " &cwurde nicht gefunden.");
-               return true;
-            }
-            int rows;
-            try {
-               rows = Math.max(0, Math.min(6, Integer.parseInt(args[2])));
-            } catch (NumberFormatException ex) {
-               this.send(sender, "&cBitte gib eine Zahl zwischen 0 und 6 ein.");
-               return true;
-            }
-            this.closeBackpackForOwner(target.uuid(), true);
-            this.setPlayerUpgradeLevel(target.uuid(), UpgradeType.BACKPACK_ROWS, rows);
-            this.send(sender, "&aRucksack von &e" + target.name() + " &aauf &e" + rows + " Reihen &8(" + (rows * 9) + " Slots) &agesetzt.");
-            return true;
-         }
-         case "addrows" -> {
-            if (args.length < 3) {
-               this.send(sender, "&7Verwendung: &f/bpadmin addrows <Spieler> <Anzahl>");
-               return true;
-            }
-            ResolvedPlayer target = this.resolveTargetPlayer(args[1]);
-            if (target == null) {
-               this.send(sender, "&cSpieler &e" + args[1] + " &cwurde nicht gefunden.");
-               return true;
-            }
-            int add;
-            try {
-               add = Integer.parseInt(args[2]);
-            } catch (NumberFormatException ex) {
-               this.send(sender, "&cBitte gib eine gültige Zahl ein.");
-               return true;
-            }
-            int current = this.getBackpackRows(target.uuid());
-            int next = Math.max(0, Math.min(6, current + add));
-            this.closeBackpackForOwner(target.uuid(), true);
-            this.setPlayerUpgradeLevel(target.uuid(), UpgradeType.BACKPACK_ROWS, next);
-            this.send(sender, "&aRucksack von &e" + target.name() + " &aaktualisiert: &7" + current + " → &e" + next + " Reihen&a.");
-            return true;
-         }
-         case "clear" -> {
-            if (args.length < 2) {
-               this.send(sender, "&7Verwendung: &f/bpadmin clear <Spieler>");
-               return true;
-            }
-            ResolvedPlayer target = this.resolveTargetPlayer(args[1]);
-            if (target == null) {
-               this.send(sender, "&cSpieler &e" + args[1] + " &cwurde nicht gefunden.");
-               return true;
-            }
-            this.closeBackpackForOwner(target.uuid(), false);
-            this.backpackData.put(target.uuid(), "");
-            this.saveLocalData();
-            this.pushBackpackToDb(target.uuid(), "");
-            this.send(sender, "&aRucksack-Inhalt von &e" + target.name() + " &awurde vollständig geleert.");
-            return true;
-         }
-         case "reset" -> {
-            if (args.length < 2) {
-               this.send(sender, "&7Verwendung: &f/bpadmin reset <Spieler>");
-               return true;
-            }
-            ResolvedPlayer target = this.resolveTargetPlayer(args[1]);
-            if (target == null) {
-               this.send(sender, "&cSpieler &e" + args[1] + " &cwurde nicht gefunden.");
-               return true;
-            }
-            this.closeBackpackForOwner(target.uuid(), false);
-            this.backpackData.put(target.uuid(), "");
-            this.setPlayerUpgradeLevel(target.uuid(), UpgradeType.BACKPACK_ROWS, 0);
-            this.pushBackpackToDb(target.uuid(), "");
-            this.send(sender, "&aRucksack von &e" + target.name() + " &awurde geleert und auf &e0 Reihen &azurückgesetzt.");
-            return true;
-         }
-         default -> {
-            this.send(sender, "&cUnbekannter Unterbefehl. Nutze &f/bpadmin help&c.");
-            return true;
-         }
-      }
-   }
-
-   private boolean handleBackpackAdminOpen(Player admin, String targetName) {
-      ResolvedPlayer target = this.resolveTargetPlayer(targetName);
-      if (target == null) {
-         this.send(admin, "&cSpieler &e" + targetName + " &cwurde nicht gefunden.");
-         return true;
-      }
-      int rows = this.getBackpackRows(target.uuid());
-      if (rows <= 0) {
-         this.send(admin, "&e" + target.name() + " &7hat noch 0 Rucksack-Reihen. Setze erst mit &f/bpadmin setrows " + target.name() + " 1&7.");
-         return true;
-      }
-      this.openBackpack(admin, target.uuid(), target.name(), rows);
-      return true;
    }
 
    private record ResolvedPlayer(UUID uuid, String name) {
@@ -615,7 +360,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
                return true;
             }
             if (args.length < 4) {
-               this.send(sender, "&7Verwendung: &f/kshop setupgrade <Spieler> <chunks|homes|ah|backpack> <Stufe>");
+               this.send(sender, "&7Verwendung: &f/kshop setupgrade <Spieler> <chunks|homes|ah> <Stufe>");
                return true;
             }
             ResolvedPlayer target = this.resolveTargetPlayer(args[1]);
@@ -625,7 +370,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
             }
             UpgradeType type = UpgradeType.fromKey(args[2]);
             if (type == null || type == UpgradeType.EXTRA_CLAN_TRESOR_PAGES) {
-               this.send(sender, "&cUnbekannter Upgrade-Typ. Nutze: &fchunks, homes, ah, backpack");
+               this.send(sender, "&cUnbekannter Upgrade-Typ. Nutze: &fchunks, homes, ah");
                return true;
             }
             int level;
@@ -673,30 +418,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
          return List.of();
       }
       String partial = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
-      String cmd = command.getName().toLowerCase(Locale.ROOT);
-      if (cmd.equals("backpackadmin")) {
-         if (!this.hasBackpackAdminPerm(sender)) {
-            return List.of();
-         }
-         if (args.length == 1) {
-            return List.of("open", "info", "setrows", "addrows", "clear", "reset", "sync", "reload", "help").stream()
-               .filter(s -> s.startsWith(partial))
-               .toList();
-         }
-         if (args.length == 2 && !args[0].equalsIgnoreCase("reload") && !args[0].equalsIgnoreCase("help")) {
-            return this.suggestPlayerNames(partial);
-         }
-         if (args.length == 3 && (args[0].equalsIgnoreCase("setrows") || args[0].equalsIgnoreCase("addrows"))) {
-            return List.of("0", "1", "2", "3", "4", "5", "6").stream().filter(s -> s.startsWith(partial)).toList();
-         }
-         return List.of();
-      }
-      if (cmd.equals("backpack")) {
-         if (args.length == 1 && this.hasBackpackAdminPerm(sender)) {
-            return this.suggestPlayerNames(partial);
-         }
-         return List.of();
-      }
       if (args.length == 1) {
          List<String> opts = new ArrayList<>(List.of("upgrades", "booster", "keys", "rotation"));
          if (this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
@@ -710,7 +431,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       }
       if (args.length == 3 && (args[0].equalsIgnoreCase("setupgrade") || args[0].equalsIgnoreCase("giveupgrade"))
          && this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
-         return List.of("chunks", "homes", "ah", "backpack").stream().filter(s -> s.startsWith(partial)).toList();
+         return List.of("chunks", "homes", "ah").stream().filter(s -> s.startsWith(partial)).toList();
       }
       return List.of();
    }
@@ -776,7 +497,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       inv.setItem(1, this.makeItem(
          Material.ANVIL,
          active == ShopTab.UPGRADES ? "&a&l✦ Komfort-Upgrades &8(Aktiv)" : "&aKomfort-Upgrades",
-         List.of("&7+Chunks, +Homes, +AH-Slots,", "&7+Clan-Tresor & Mobiler Rucksack", "", "&eKlicke zum Wechseln"),
+         List.of("&7+Chunks, +Homes, +AH-Slots", "&7& +Clan-Tresor-Seiten", "", "&eKlicke zum Wechseln"),
          active == ShopTab.UPGRADES
       ));
       holder.actions.put(1, () -> this.openShopGui(player, ShopTab.UPGRADES));
@@ -803,13 +524,12 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       infoLore.add("");
       infoLore.add("&7XP-Booster: &a" + this.formatBoosterPlaceholder(BoosterType.GLOBAL_XP));
       infoLore.add("&7Sell-Booster: &6" + this.formatBoosterPlaceholder(BoosterType.GLOBAL_SELL));
-      infoLore.add("&7Rucksack: &e" + this.getBackpackRows(player.getUniqueId()) + "/6 Reihen");
       inv.setItem(7, this.makeItem(Material.DIAMOND, "&b&lDein Kristall-Stand", infoLore, true));
    }
 
    private void populateUpgradesTab(Player player, ShopHolder holder, Inventory inv) {
       long balance = this.getKristallBalance(player.getUniqueId());
-      int[] slots = {20, 21, 22, 23, 24};
+      int[] slots = {20, 21, 23, 24};
       UpgradeType[] types = UpgradeType.values();
       ClanFeature clanFeature = this.plugin.getClanFeature();
       String playerClanKey = clanFeature != null ? clanFeature.getPlayerClanKey(player.getUniqueId()) : null;
@@ -862,29 +582,15 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
          holder.actions.put(slot, () -> this.buyUpgrade(player, type));
       }
 
-      int bpRows = this.getBackpackRows(player.getUniqueId());
-      inv.setItem(39, this.makeItem(
-         Material.CHEST,
-         "&e&lMobiler Rucksack öffnen",
-         bpRows > 0
-            ? List.of("&7Größe: &e" + bpRows + " Reihen &8(" + (bpRows * 9) + " Slots)", "&7Auch jederzeit via &f/bp &7erreichbar.", "", "&a▶ Klicke zum Öffnen!")
-            : List.of("&7Noch nicht freigeschaltet.", "&7Kaufe oben deine erste Rucksack-Reihe!"),
-         bpRows > 0
-      ));
-      holder.actions.put(39, () -> {
-         player.closeInventory();
-         Bukkit.getScheduler().runTask(this.plugin, () -> this.handleBackpackCommand(player, new String[0]));
-      });
-
       KontoFeature konto = this.plugin.getKontoFeature();
       if (konto != null && konto.isEnabled()) {
-         inv.setItem(41, this.makeItem(
+         inv.setItem(40, this.makeItem(
             Material.GOLD_BLOCK,
             "&6&lWeitere Bankkonten (/konto)",
             List.of("&7Schalte zusätzliche Bankkonten #2–#4", "&7mit Geld oder Kristallen frei!", "", "&a▶ Klicke zum Öffnen von /konto"),
             false
          ));
-         holder.actions.put(41, () -> {
+         holder.actions.put(40, () -> {
             player.closeInventory();
             player.performCommand("konto");
          });
@@ -1323,9 +1029,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
          this.setPlayerUpgradeLevel(player.getUniqueId(), type, nextLevel);
          this.send(player, "&a&l✦ UPGRADE GEKAUFT! &e" + type.displayName() + " &7ist jetzt auf Stufe &a" + nextLevel
             + " &8(-" + KristallShopEngine.formatKristalle(price) + " Kristalle)&7!");
-         if (type == UpgradeType.BACKPACK_ROWS) {
-            this.send(player, "&7Öffne deinen mobilen Rucksack jederzeit mit &f/backpack &7oder &f/bp&7!");
-         }
       }
       this.playSuccess(player);
       this.openShopGui(player, ShopTab.UPGRADES);
@@ -1452,160 +1155,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       this.openShopGui(player, ShopTab.ROTATION);
    }
 
-   // ------------------------------------------------------------------ Mobiler Rucksack (/backpack)
-
-   private boolean isBackpackBlockedHere(Player player) {
-      if (player == null) {
-         return true;
-      }
-      String worldName = player.getWorld().getName();
-      for (String blocked : this.config.getStringList("backpack.blocked-worlds")) {
-         if (blocked != null && worldName.equalsIgnoreCase(blocked.trim())) {
-            return true;
-         }
-      }
-      if (this.config.getBoolean("backpack.block-in-duel", true)) {
-         DuelFeature duel = this.plugin.getDuelFeature();
-         if (duel != null && duel.isInDuel(player.getUniqueId())) {
-            return true;
-         }
-      }
-      return false;
-   }
-
-   private void openBackpack(Player viewer, UUID ownerId, String ownerName, int rows) {
-      int safeRows = Math.max(1, Math.min(6, rows));
-      BackpackHolder existing = this.openBackpacks.get(ownerId);
-      if (existing != null && existing.inventory != null) {
-         viewer.openInventory(existing.inventory);
-         return;
-      }
-      BackpackHolder holder = new BackpackHolder(ownerId, safeRows);
-      Inventory inv = Bukkit.createInventory(holder, safeRows * 9, LEGACY.deserialize("&e✦ Rucksack &8» &f" + ownerName));
-      holder.inventory = inv;
-
-      String encoded = this.backpackData.get(ownerId);
-      if (encoded != null && !encoded.isBlank()) {
-         this.deserializeIntoInventory(encoded, inv);
-      }
-
-      this.openBackpacks.put(ownerId, holder);
-      viewer.openInventory(inv);
-      viewer.playSound(viewer.getLocation(), Sound.BLOCK_CHEST_OPEN, 0.7f, 1.05f);
-   }
-
-   private void closeBackpackForOwner(UUID ownerId, boolean saveFirst) {
-      BackpackHolder holder = this.openBackpacks.remove(ownerId);
-      if (holder == null) {
-         return;
-      }
-      if (saveFirst) {
-         this.saveBackpackFromHolder(holder);
-      }
-      if (holder.inventory != null) {
-         for (org.bukkit.entity.HumanEntity viewer : new ArrayList<>(holder.inventory.getViewers())) {
-            viewer.closeInventory();
-         }
-      }
-   }
-
-   private int countUsedBackpackSlots(UUID ownerId) {
-      BackpackHolder open = this.openBackpacks.get(ownerId);
-      if (open != null && open.inventory != null) {
-         int cnt = 0;
-         for (ItemStack item : open.inventory.getContents()) {
-            if (item != null && !item.getType().isAir()) {
-               cnt++;
-            }
-         }
-         return cnt;
-      }
-      String encoded = this.backpackData.get(ownerId);
-      if (encoded == null || encoded.isBlank()) {
-         return 0;
-      }
-      int cnt = 0;
-      for (String part : encoded.split(";")) {
-         if (part.indexOf(':') > 0) {
-            cnt++;
-         }
-      }
-      return cnt;
-   }
-
-   private void saveBackpackFromHolder(BackpackHolder holder) {
-      if (holder == null || holder.inventory == null) {
-         return;
-      }
-      String encoded = this.serializeInventory(holder.inventory);
-      this.backpackData.put(holder.ownerId, encoded);
-      this.saveLocalData();
-      this.pushBackpackToDb(holder.ownerId, encoded);
-   }
-
-   private void saveAllOpenBackpacks() {
-      for (BackpackHolder holder : new ArrayList<>(this.openBackpacks.values())) {
-         this.saveBackpackFromHolder(holder);
-      }
-   }
-
-   private void closeAndSaveAllBackpacks() {
-      for (BackpackHolder holder : new ArrayList<>(this.openBackpacks.values())) {
-         this.saveBackpackFromHolder(holder);
-         if (holder.inventory != null) {
-            for (org.bukkit.entity.HumanEntity viewer : new ArrayList<>(holder.inventory.getViewers())) {
-               viewer.closeInventory();
-            }
-         }
-         this.openBackpacks.remove(holder.ownerId);
-      }
-   }
-
-   private String serializeInventory(Inventory inv) {
-      StringBuilder sb = new StringBuilder();
-      for (int slot = 0; slot < inv.getSize(); slot++) {
-         ItemStack item = inv.getItem(slot);
-         if (item == null || item.getType().isAir()) {
-            continue;
-         }
-         try {
-            byte[] bytes = item.serializeAsBytes();
-            if (!sb.isEmpty()) {
-               sb.append(';');
-            }
-            sb.append(slot).append(':').append(Base64.getEncoder().encodeToString(bytes));
-         } catch (Throwable ex) {
-            this.plugin.getLogger().warning("[KristallShop] Rucksack-Slot " + slot + " konnte nicht serialisiert werden: " + ex.getMessage());
-         }
-      }
-      return sb.toString();
-   }
-
-   private void deserializeIntoInventory(String encoded, Inventory inv) {
-      if (encoded == null || encoded.isBlank()) {
-         return;
-      }
-      for (String entry : encoded.split(";")) {
-         int colon = entry.indexOf(':');
-         if (colon <= 0) {
-            continue;
-         }
-         try {
-            int slot = Integer.parseInt(entry.substring(0, colon));
-            if (slot < 0 || slot >= inv.getSize()) {
-               continue;
-            }
-            byte[] bytes = Base64.getDecoder().decode(entry.substring(colon + 1));
-            ItemStack item = ItemStack.deserializeBytes(bytes);
-            if (item != null && !item.getType().isAir()) {
-               inv.setItem(slot, item);
-            }
-         } catch (Throwable ignored) {
-         }
-      }
-   }
-
-   // ------------------------------------------------------------------ Events (GUI, Backpack, XP-Booster, BossBar, MPB-Join-Sync)
+   // ------------------------------------------------------------------ Events (GUI, XP-Booster, BossBar, MPB-Join-Sync)
 
    @EventHandler
    public void onInventoryClick(InventoryClickEvent event) {
@@ -1652,24 +1202,10 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
    }
 
    @EventHandler
-   public void onInventoryClose(InventoryCloseEvent event) {
-      if (event.getInventory().getHolder() instanceof BackpackHolder holder) {
-         this.saveBackpackFromHolder(holder);
-         if (event.getInventory().getViewers().size() <= 1) {
-            this.openBackpacks.remove(holder.ownerId);
-         }
-      }
-   }
-
-   @EventHandler
    public void onPlayerQuit(PlayerQuitEvent event) {
       Player player = event.getPlayer();
       if (this.boosterBossBar != null) {
          this.boosterBossBar.removePlayer(player);
-      }
-      BackpackHolder holder = this.openBackpacks.remove(player.getUniqueId());
-      if (holder != null) {
-         this.saveBackpackFromHolder(holder);
       }
    }
 
@@ -2007,19 +1543,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
                }
             }
          }
-         ConfigurationSection bpSec = yml.getConfigurationSection("backpacks");
-         if (bpSec != null) {
-            for (String uuidStr : bpSec.getKeys(false)) {
-               try {
-                  UUID id = UUID.fromString(uuidStr);
-                  String raw = bpSec.getString(uuidStr, "");
-                  if (raw != null) {
-                     this.backpackData.put(id, raw);
-                  }
-               } catch (IllegalArgumentException ignored) {
-               }
-            }
-         }
          ConfigurationSection nameSec = yml.getConfigurationSection("player-names");
          if (nameSec != null) {
             for (String uuidStr : nameSec.getKeys(false)) {
@@ -2057,9 +1580,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
                yml.set(p + ".triggered-by", b.triggeredBy());
             }
          }
-         for (Map.Entry<UUID, String> e : this.backpackData.entrySet()) {
-            yml.set("backpacks." + e.getKey(), e.getValue());
-         }
          for (Map.Entry<UUID, String> e : this.knownPlayerNames.entrySet()) {
             yml.set("player-names." + e.getKey(), e.getValue());
          }
@@ -2095,7 +1615,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       // 1. Bevorzugt direkt über MySqlPlayerBridge (MPB) verbinden – Zero-Config!
       if (this.config.getBoolean("database.use-mpb-if-available", true)) {
          MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
-         if (mpb != null && (mpb.isKristallShopSyncActive() || mpb.isBackpackSyncActive())) {
+         if (mpb != null && mpb.isKristallShopSyncActive()) {
             String prefix = mpb.getKristallShopTablePrefix().replaceAll("[^a-zA-Z0-9_]", "");
             if (prefix.isEmpty()) {
                prefix = "player_data_";
@@ -2104,8 +1624,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
                true, "", "", "",
                prefix + "kshop_upgrades",
                prefix + "kshop_limits",
-               prefix + "kshop_boosters",
-               prefix + "kshop_backpacks"
+               prefix + "kshop_boosters"
             );
             this.dbCfg = cfg;
             this.dbActive = true;
@@ -2137,8 +1656,7 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
          false, url, user, password,
          prefix + "kshop_upgrades",
          prefix + "kshop_limits",
-         prefix + "kshop_boosters",
-         prefix + "kshop_backpacks"
+         prefix + "kshop_boosters"
       );
       this.dbCfg = cfg;
       this.dbActive = true;
@@ -2165,8 +1683,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
          st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + cfg.boostersTable() + "` ("
             + "`booster_type` VARCHAR(32) PRIMARY KEY, `multiplier` DOUBLE NOT NULL, `started_at` BIGINT NOT NULL, "
             + "`expires_at` BIGINT NOT NULL, `triggered_by` VARCHAR(64) NOT NULL)");
-         st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + cfg.backpacksTable() + "` ("
-            + "`player_uuid` VARCHAR(36) PRIMARY KEY, `contents` MEDIUMTEXT NOT NULL, `updated_at` BIGINT NOT NULL)");
          this.syncFromDatabaseInternal(conn, cfg);
          this.plugin.getLogger().info("[KristallShop] Datenbank-Sync aktiv über " + (cfg.viaMpb() ? "MySqlPlayerBridge (MPB)" : "eigene DB") + ".");
       } catch (Exception ex) {
@@ -2202,18 +1718,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
                }
             }
          }
-         if (!this.openBackpacks.containsKey(playerId)) {
-            try (PreparedStatement ps = conn.prepareStatement(
-               "SELECT `contents` FROM `" + cfg.backpacksTable() + "` WHERE `player_uuid` = ?")) {
-               ps.setString(1, playerId.toString());
-               try (ResultSet rs = ps.executeQuery()) {
-                  if (rs.next()) {
-                     String contents = rs.getString(1);
-                     this.backpackData.put(playerId, contents == null ? "" : contents);
-                  }
-               }
-            }
-         }
       } catch (Exception ex) {
          this.plugin.getLogger().warning("[KristallShop] Spieler-DB-Sync fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
       }
@@ -2246,18 +1750,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
                   if (cur == null || dbBooster.expiresAtMillis() > cur.expiresAtMillis()) {
                      this.activeBoosters.put(type, dbBooster);
                   }
-               }
-            }
-         }
-         try (ResultSet rs = st.executeQuery("SELECT `player_uuid`, `contents` FROM `" + cfg.backpacksTable() + "`")) {
-            while (rs.next()) {
-               try {
-                  UUID id = UUID.fromString(rs.getString(1));
-                  if (!this.openBackpacks.containsKey(id)) {
-                     String contents = rs.getString(2);
-                     this.backpackData.put(id, contents == null ? "" : contents);
-                  }
-               } catch (IllegalArgumentException ignored) {
                }
             }
          }
@@ -2323,26 +1815,6 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
             ps.executeUpdate();
          } catch (Exception ex) {
             this.plugin.getLogger().warning("[KristallShop] DB-Booster-Write fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
-         }
-      });
-   }
-
-   private void pushBackpackToDb(UUID ownerId, String encoded) {
-      DbCfg cfg = this.dbCfg;
-      if (!this.dbActive || cfg == null) {
-         return;
-      }
-      this.dbExecutor.submit(() -> {
-         try (Connection conn = this.openDb(cfg);
-              PreparedStatement ps = conn.prepareStatement(
-                 "INSERT INTO `" + cfg.backpacksTable() + "` (`player_uuid`, `contents`, `updated_at`) VALUES (?, ?, ?) "
-                    + "ON DUPLICATE KEY UPDATE `contents`=VALUES(`contents`), `updated_at`=VALUES(`updated_at`)")) {
-            ps.setString(1, ownerId.toString());
-            ps.setString(2, encoded == null ? "" : encoded);
-            ps.setLong(3, System.currentTimeMillis());
-            ps.executeUpdate();
-         } catch (Exception ex) {
-            this.plugin.getLogger().warning("[KristallShop] DB-Backpack-Write fehlgeschlagen: " + ResilientJdbc.describeCompact(ex));
          }
       });
    }

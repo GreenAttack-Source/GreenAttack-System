@@ -1,16 +1,16 @@
 enabled: true
 
 # ---------------------------------------------------------------------------
-# GreenAttack Kristall-Shop (/kristallshop, /kshop, /cshop) & Mobiler Rucksack (/backpack, /bp)
+# GreenAttack Kristall-Shop (/kristallshop, /kshop, /cshop)
 # Bietet eine langfristige Kristall-Senke für Endgame-Spieler:
-#   - Tab 1: Komfort-Upgrades (+Chunks, +Homes, +AH-Slots, +Clan-Tresor-Seiten, +Rucksack-Reihen)
-#   - Tab 2: Globale Server-Booster (XP, Sell, Geld-Meta) & seltene Crate-Keys mit Wochenlimit
+#   - Tab 1: Komfort-Upgrades (+Chunks, +Homes, +AH-Slots, +Clan-Tresor-Seiten)
+#   - Tab 2: Globale Server-Booster (XP, Sell, Geld-Meta) & Random-Keyall-Upgrades
 #   - Tab 3: Rotierender Wochen- oder Monatsshop (automatisch wechselnde Sonderangebote)
 # ---------------------------------------------------------------------------
 
 # Optionale MySQL-/MariaDB-Synchronisation (für Lobby & Survival im Netzwerk)
-# Wenn MySqlPlayerBridge (MPB) aktiv ist, synchronisiert der Kristall-Shop & Mobiler Rucksack
-# automatisch über die MPB-Datenbank (sync.kristallshop & sync.backpack) – ganz ohne doppelte Zugangsdaten!
+# Wenn MySqlPlayerBridge (MPB) aktiv ist, synchronisiert der Kristall-Shop
+# automatisch über die MPB-Datenbank (sync.kristallshop) – ganz ohne doppelte Zugangsdaten!
 database:
   use-mpb-if-available: true
   enabled: false
@@ -70,17 +70,6 @@ upgrades:
       - "&7Schaltet dauerhaft &d+1 weitere Seite"
       - "&7im gemeinsamen &f/clan tresor &7deines Clans frei."
       - "&8(Gilt für deinen gesamten aktuellen Clan!)"
-  backpack-rows:
-    enabled: true
-    name: "&e+1 Mobiler Rucksack-Reihe"
-    icon: CHEST
-    base-price: 450
-    price-multiplier: 1.60
-    max-level: 6
-    lore:
-      - "&7Schaltet &e+9 Slots (1 Reihe) &7für deinen"
-      - "&7mobilen Rucksack (&f/backpack &7/ &f/bp&7) frei."
-      - "&8(Bis zu 6 volle Reihen = 54 Slots!)"
 
 # ===========================================================================
 # TAB 2: Server-Booster (für ALLE Spieler!) & Seltene Crate-Keys
@@ -213,12 +202,3 @@ rotating-shop:
       item-amount: 16
       lore:
         - "&7Ideal zum Trockenlegen großer Unterwasser-Projekte."
-
-# ===========================================================================
-# Mobiler Rucksack (/backpack, /bp)
-# ===========================================================================
-backpack:
-  enabled: true
-  block-in-duel: true
-  blocked-worlds:
-    - "duel_arena"

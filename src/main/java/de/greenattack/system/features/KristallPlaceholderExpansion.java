@@ -52,7 +52,6 @@ public final class KristallPlaceholderExpansion extends PlaceholderExpansion {
          case "balance_formatted_k" -> formatCompact(balance);
          case "booster_xp" -> kshop == null ? "Inaktiv" : kshop.formatBoosterPlaceholder(KristallShopEngine.BoosterType.GLOBAL_XP);
          case "booster_sell" -> kshop == null ? "Inaktiv" : kshop.formatBoosterPlaceholder(KristallShopEngine.BoosterType.GLOBAL_SELL);
-         case "backpack_rows" -> Integer.toString((kshop == null || player == null) ? 0 : kshop.getBackpackRows(player.getUniqueId()));
          case "extra_chunks" -> Integer.toString((kshop == null || player == null) ? 0 : kshop.getExtraChunks(player.getUniqueId()));
          case "extra_homes" -> Integer.toString((kshop == null || player == null) ? 0 : kshop.getExtraHomes(player.getUniqueId()));
          case "extra_ah" -> Integer.toString((kshop == null || player == null) ? 0 : kshop.getExtraAhSlots(player.getUniqueId()));

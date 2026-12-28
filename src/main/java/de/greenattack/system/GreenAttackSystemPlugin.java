@@ -449,8 +449,6 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("parkour", this.parkourFeature, this.parkourFeature);
       this.registerFeatureCommand("parkouradmin", this.parkourFeature, this.parkourFeature);
       this.registerFeatureCommand("kristallshop", this.kristallShopFeature, this.kristallShopFeature);
-      this.registerFeatureCommand("backpack", this.kristallShopFeature, this.kristallShopFeature);
-      this.registerFeatureCommand("backpackadmin", this.kristallShopFeature, this.kristallShopFeature);
       this.registerFeatureCommand("daily", this.dailyFeature, this.dailyFeature);
       this.registerFeatureCommand("quests", this.questFeature, this.questFeature);
       this.registerFeatureCommand("trade", this.tradeFeature, this.tradeFeature);
@@ -1264,7 +1262,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.cookieClickerFeature, List.of("cookieclicker", "cookies", "cookietop"), List.of("system.cookieclicker.use", "system.cookieclicker.alerts", "system.cookieclicker.admin")),
          new FeatureBinding(this.kontoFeature, List.of("konto", "bankadmin"), List.of("system.konto.use", "system.konto.admin")),
          new FeatureBinding(this.parkourFeature, List.of("parkour", "parkouradmin"), List.of("system.parkour.use", "system.parkour.admin")),
-         new FeatureBinding(this.kristallShopFeature, List.of("kristallshop", "backpack", "backpackadmin"), List.of("system.kristallshop.use", "system.kristallshop.admin", "system.backpack.use", "system.backpack.admin")),
+         new FeatureBinding(this.kristallShopFeature, List.of("kristallshop"), List.of("system.kristallshop.use", "system.kristallshop.admin")),
          new FeatureBinding(this.dailyFeature, List.of("daily"), List.of("system.daily.use", "system.daily.admin")),
          new FeatureBinding(this.questFeature, List.of("quests"), List.of("system.quests.use", "system.quests.admin")),
          new FeatureBinding(this.tradeFeature, List.of("trade"), List.of("system.trade.use")),

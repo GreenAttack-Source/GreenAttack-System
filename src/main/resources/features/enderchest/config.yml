@@ -1,10 +1,12 @@
 enabled: true
+# Wenn allow-command (oder enabled) auf false steht, kann NIEMAND /ec, /enderchest oder /echest nutzen – egal ob LuckPerms-Rechte, Admin oder OP!
+allow-command: true
 
 permissions:
   ec: "system.ec"
 
 messages:
-  disabled: "&cDieses Feature ist deaktiviert."
+  disabled: "&cDer /ec-Befehl ist auf diesem Server deaktiviert."
   no-permission: "&cDafür hast du keine Berechtigung."
   player-only: "&cDiesen Befehl können nur Spieler verwenden."
   usage: "&7Verwendung: &f/ec"
