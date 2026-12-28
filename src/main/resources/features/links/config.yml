@@ -1,0 +1,122 @@
+enabled: true
+
+# ---------------------------------------------------------------------------
+# GreenAttack Links-Feature (/links, /social, /socials + direkte Kurz-Befehle)
+# Alle Links unter "links:" sind nur als Start-Vorlage vorinstalliert.
+# Sobald du sie anpasst, ergänzt oder einzelne Einträge entfernst, bleiben
+# deine Änderungen nach jedem Reload und Server-Neustart dauerhaft erhalten!
+# ---------------------------------------------------------------------------
+
+# Anzeige beim Eingeben von "/links" ohne Parameter:
+#   CHAT = Schicke klickbare Link-Übersicht im Chat (Standard)
+#   GUI  = Öffnet das Links-Auswahl-Menü (/links gui geht immer)
+#   BOTH = Chat-Übersicht + Hinweis auf /links gui
+display-mode: "CHAT"
+
+# Aktiviert direkte Kurz-Befehle wie /discord, /dc, /whatsapp, /wiki, /insta, /facebook usw.
+# (funktioniert auch automatisch für alle eigenen Links, die du unten hinzufügst!
+#  Hinweis: /link und /unlink bleiben immer für Discord-Sync reserviert.)
+direct-commands: true
+
+# Kopf- und Fußzeile der Chat-Übersicht (/links)
+header: "&8&m────────────&r &a&l✦ UNSERE LINKS ✦ &8&m────────────"
+footer: "&8&m──────────────────────────────────────────"
+click-button-text: "&b&l[Link öffnen ↗]"
+click-hover-text: "&aKlicke, um &f{name} &aim Browser zu öffnen!\n&7URL: &e{url}"
+gui-title: "&8✦ &a&lUnsere Links &8» &eKlicke für Link"
+
+# ---------------------------------------------------------------------------
+# Benutzerdefinierte Links (nach Wunsch ändern, ergänzen oder löschen!)
+# Jeder Eintrag unterstützt:
+#   enabled: true/false
+#   name: Anzeigename (unterstützt &-Farbcodes)
+#   url: Ziel-URL (https://...)
+#   description: Kurze Beschreibung
+#   icon: Minecraft-Material für das GUI (/links gui)
+#   aliases: Liste von Kurz-Befehlen (z. B. [dc] -> /dc und /discord)
+#   direct-command: true/false (ob /<id> und /<alias> direkt funktionieren)
+# ---------------------------------------------------------------------------
+links:
+  discord:
+    enabled: true
+    name: "&9&lDiscord"
+    url: "https://discord.gg/dein-server"
+    description: "&7Tritt unserer Community auf Discord bei!"
+    icon: AMETHYST_SHARD
+    aliases:
+      - dc
+    direct-command: true
+  whatsapp:
+    enabled: true
+    name: "&a&lWhatsApp"
+    url: "https://whatsapp.com/channel/dein-kanal"
+    description: "&7Alle News & Updates direkt im WhatsApp-Kanal."
+    icon: LIME_DYE
+    aliases:
+      - wa
+    direct-command: true
+  wiki:
+    enabled: true
+    name: "&b&lWiki"
+    url: "https://wiki.dein-server.de"
+    description: "&7Guides, Befehle, Crafting-Infos und Hilfe."
+    icon: BOOK
+    aliases:
+      - guide
+    direct-command: true
+  instagram:
+    enabled: true
+    name: "&d&lInstagram"
+    url: "https://instagram.com/dein-server"
+    description: "&7Screenshots, Events & Einblicke auf Instagram."
+    icon: PINK_DYE
+    aliases:
+      - insta
+      - ig
+    direct-command: true
+  facebook:
+    enabled: true
+    name: "&9&lFacebook"
+    url: "https://facebook.com/dein-server"
+    description: "&7Besuche unsere offizielle Facebook-Seite."
+    icon: LIGHT_BLUE_DYE
+    aliases:
+      - fb
+    direct-command: true
+  youtube:
+    enabled: true
+    name: "&c&lYouTube"
+    url: "https://youtube.com/@dein-server"
+    description: "&7Trailer, Event-Videos und Server-Highlights."
+    icon: RED_DYE
+    aliases:
+      - yt
+    direct-command: true
+  tiktok:
+    enabled: true
+    name: "&5&lTikTok"
+    url: "https://tiktok.com/@dein-server"
+    description: "&7Kurze Clips & lustige Momente vom Server."
+    icon: MUSIC_DISC_5
+    aliases:
+      - tt
+    direct-command: true
+  website:
+    enabled: true
+    name: "&e&lWebsite"
+    url: "https://dein-server.de"
+    description: "&7Unsere offizielle Server-Homepage."
+    icon: COMPASS
+    aliases:
+      - web
+      - homepage
+    direct-command: true
+  shop:
+    enabled: true
+    name: "&6&lShop"
+    url: "https://shop.dein-server.de"
+    description: "&7Unterstütze den Server in unserem Webshop."
+    icon: EMERALD
+    aliases:
+      - store
+    direct-command: true

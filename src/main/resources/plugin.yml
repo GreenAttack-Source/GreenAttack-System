@@ -288,6 +288,10 @@ commands:
     description: Startet einen sicheren Split-Screen-Handel für Items und Geld inkl. Abholfach (/trade claim).
     aliases: [handeln]
     usage: /trade <Spieler|accept|deny|claim|toggle>
+  links:
+    description: Zeigt konfigurierbare Server- & Social-Links (z. B. Discord, WhatsApp, Wiki, Instagram, Facebook) klickbar im Chat oder GUI.
+    aliases: [social, socials]
+    usage: /links [gui|<Name>|set|add|remove|toggle|list|reload]
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
@@ -361,6 +365,8 @@ permissions:
       system.quests.use: true
       system.quests.admin: true
       system.trade.use: true
+      system.links.use: true
+      system.links.admin: true
       system.konto.use: true
       system.konto.admin: true
       system.parkour.use: true
@@ -1142,3 +1148,9 @@ permissions:
   system.trade.use:
     description: Erlaubt sicheren Spieler-Handel über /trade.
     default: true
+  system.links.use:
+    description: Erlaubt das Aufrufen der konfigurierten Links über /links und direkte Kurz-Befehle (/discord, /whatsapp, /wiki, /insta, /facebook usw.).
+    default: true
+  system.links.admin:
+    description: Administrative Verwaltung der Links (/links set, add, remove, toggle, list, reload).
+    default: op

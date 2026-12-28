@@ -6,6 +6,7 @@ import de.greenattack.system.features.DiscordSyncFeature;
 import de.greenattack.system.features.FeatureModule;
 import de.greenattack.system.features.GeldMetaFeature;
 import de.greenattack.system.features.DailyFeature;
+import de.greenattack.system.features.LinksFeature;
 import de.greenattack.system.features.KontoFeature;
 import de.greenattack.system.features.KristallShopFeature;
 import de.greenattack.system.features.ParkourFeature;
@@ -808,6 +809,11 @@ public final class HelpMenuGui implements Listener {
                 "Sicherer Spieler-Handel für Items & Geld.", "/trade <Spieler|accept|deny|claim|toggle>", List.of("handeln"), false, false,
                 () -> this.isFeatureEnabled(this.plugin.getTradeFeature()),
                 perm(TradeFeature.USE_PERMISSION)));
+
+        list.add(new CommandEntry("links", "links", Category.UTILITY, Material.COMPASS,
+                "Zeigt klickbare Server- & Social-Links.", "/links [gui|<Name>]", List.of("social", "socials"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getLinksFeature()),
+                perm(LinksFeature.USE_PERMISSION)));
 
         // ==================== GEBIETE, PVP & CLANS ====================
         list.add(new CommandEntry("chunk", "chunk", Category.CLAIMS_PVP, Material.GRASS_BLOCK,
