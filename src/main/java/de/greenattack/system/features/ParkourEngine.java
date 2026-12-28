@@ -701,6 +701,14 @@ public final class ParkourEngine {
    }
 
    /**
+    * Verhindert das Starten eines neuen Parkour-Laufs mitten in einem aktiven Lauf,
+    * damit der ursprüngliche Rückkehrpunkt (Startpunkt) nicht durch eine Luft-Position überschrieben wird.
+    */
+   public static boolean canStartNewRun(boolean alreadyInParkour) {
+      return !alreadyInParkour;
+   }
+
+   /**
     * Wählt den Ziel-Rückkehrpunkt beim Beenden/Runterfallen:
     * - Start über Druckplatte + gesetzter Rückpunkt (/pk setreturn) -> nutzt den gesetzten Platten-Rückpunkt
     * - Start über Befehl (/pk / /parkour start) -> kehrt IMMER exakt zur Befehls-Position zurück

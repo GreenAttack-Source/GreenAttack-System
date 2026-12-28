@@ -265,6 +265,10 @@ final class ParkourEngineTest {
       // Befehls-Start (/pk / /parkour start) ignoriert den Platten-Rückpunkt IMMER und kehrt zur Befehls-Position zurück
       assertEquals("CMD_ORIGIN", ParkourEngine.resolveReturnLocation(false, "PLATE_RETURN", "CMD_ORIGIN"));
       assertEquals("CMD_ORIGIN", ParkourEngine.resolveReturnLocation(false, null, "CMD_ORIGIN"));
+
+      // Mitten im laufenden Parkour darf kein neuer Parkour gestartet werden (schützt den ursprünglichen Rückkehrpunkt)
+      assertTrue(ParkourEngine.canStartNewRun(false));
+      assertFalse(ParkourEngine.canStartNewRun(true));
    }
 
    private static String stripColors(String s) {

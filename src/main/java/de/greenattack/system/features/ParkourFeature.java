@@ -675,12 +675,26 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       return playerId != null && this.activeRuns.containsKey(playerId);
    }
 
+   private boolean blockStartIfAlreadyRunning(Player player) {
+      if (player == null || ParkourEngine.canStartNewRun(this.activeRuns.containsKey(player.getUniqueId()))) {
+         return false;
+      }
+      if (this.config == null || this.config.getBoolean("gameplay.sounds", true)) {
+         player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+      }
+      this.send(player, "&cDu bist bereits in einem laufenden Parkour! &7Beende ihn zuerst mit &f/parkour leave&7.");
+      return true;
+   }
+
    private void startRun(Player player, Location returnLocOverride, int rawFixedDifficultyLevel) {
       this.startRun(player, returnLocOverride, rawFixedDifficultyLevel, false);
    }
 
    private void startRun(Player player, Location returnLocOverride, int rawFixedDifficultyLevel, boolean startedFromPlate) {
       if (player == null || !player.isOnline()) {
+         return;
+      }
+      if (this.blockStartIfAlreadyRunning(player)) {
          return;
       }
       int fixedLevel = (rawFixedDifficultyLevel >= 1 && rawFixedDifficultyLevel <= ParkourEngine.MAX_DIFFICULTY_LEVEL)
@@ -697,16 +711,6 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       if (area == null || area.world() == null) {
          this.send(player, "&cDie Parkour-Welt ist derzeit nicht geladen! Prüfe &f/parkouradmin info&c.");
          return;
-      }
-
-      // Falls schon ein Run läuft, ursprüngliche Rückkehr-Position sichern und sauber neu starten
-      Location carriedReturn = null;
-      boolean effectiveFromPlate = startedFromPlate;
-      ActiveRun existingRun = this.activeRuns.get(player.getUniqueId());
-      if (existingRun != null) {
-         carriedReturn = existingRun.returnLocation;
-         effectiveFromPlate = effectiveFromPlate || existingRun.startedFromPlate;
-         this.endRun(player, false, false, null);
       }
 
       World world = area.world();
@@ -750,13 +754,12 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          this.placeParkourBlock(world, secondJump, 2, fixedLevel, selfId);
       }
 
-      Location returnLoc = returnLocOverride != null ? returnLocOverride.clone()
-         : (carriedReturn != null ? carriedReturn.clone() : player.getLocation().clone());
+      Location returnLoc = returnLocOverride != null ? returnLocOverride.clone() : player.getLocation().clone();
 
       int bestBefore = this.getBestScore(player.getUniqueId());
       ActiveRun run = new ActiveRun(
          player.getUniqueId(), world.getName(), prevFly, bestBefore, fixedLevel,
-         returnLoc, effectiveFromPlate, startBlock, true, firstJump, secondJump
+         returnLoc, startedFromPlate, startBlock, true, firstJump, secondJump
       );
       this.activeRuns.put(player.getUniqueId(), run);
 
@@ -1944,7 +1947,19 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
 
       this.putSortBtn(holder, 48, Material.FEATHER, SortMode.BEST, mode, player);
-      putGui(holder, 49, guiItem(Material.LIME_DYE, "§a§lParkour starten", List.of("§7Öffnet die Schwierigkeits-Auswahl", "§7(Dynamisch oder Stufe 1–10)!"), true), () -> {
+      boolean alreadyRunning = this.activeRuns.containsKey(player.getUniqueId());
+      putGui(holder, 49, guiItem(
+         alreadyRunning ? Material.GRAY_DYE : Material.LIME_DYE,
+         alreadyRunning ? "§c§lParkour läuft bereits" : "§a§lParkour starten",
+         alreadyRunning
+            ? List.of("§cDu bist bereits in einem aktiven Parkour!", "§7Beende ihn zuerst mit §f/parkour leave§7.")
+            : List.of("§7Öffnet die Schwierigkeits-Auswahl", "§7(Dynamisch oder Stufe 1–10)!"),
+         !alreadyRunning
+      ), () -> {
+         if (this.blockStartIfAlreadyRunning(player)) {
+            player.closeInventory();
+            return;
+         }
          player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
          this.openDifficultyGui(player, player.getLocation().clone(), false);
       });
@@ -1970,6 +1985,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    };
 
    private void openDifficultyGui(Player player, Location returnLocOverride, boolean startedFromPlate) {
+      if (this.blockStartIfAlreadyRunning(player)) {
+         return;
+      }
       TopHolder holder = new TopHolder();
       Inventory inv = Bukkit.createInventory(holder, 36, "§8✦ §a§lParkour-Schwierigkeit wählen");
       holder.inventory = inv;
@@ -2167,6 +2185,9 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          case "play": {
             if (!(sender instanceof Player p)) {
                this.send(sender, "&cNur Spieler können Parkour starten.");
+               return true;
+            }
+            if (this.blockStartIfAlreadyRunning(p)) {
                return true;
             }
             if (args.length >= 2) {
