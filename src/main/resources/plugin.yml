@@ -141,8 +141,8 @@ commands:
     usage: /balancetop
     aliases: [baltop]
   sell:
-    description: Öffnet ein Menü zum Verkaufen ausgewählter Items.
-    usage: /sell
+    description: Verkaufsmenü & Schnellverkauf inkl. Kisten- & Verzauberungs-Wertung.
+    usage: /sell [hand|all|preis|reload]
   rank:
     description: Öffnet den Rangmarkt und verwaltet aufsteigende Ränge (/rank grant).
     aliases: [ränge]
@@ -717,6 +717,11 @@ permissions:
   system.sell:
     description: Allows selling sellable inventory items with /sell.
     default: false
+  system.sell.admin:
+    description: Allows reloading the sell feature configuration.
+    default: false
+    children:
+      system.sell: true
   system.market.use:
     description: Allows buying and selling items through the category market.
     default: true

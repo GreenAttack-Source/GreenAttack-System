@@ -23,7 +23,7 @@ header: "&8&m────────────&r &a&l✦ UNSERE LINKS ✦ &8&
 footer: "&8&m──────────────────────────────────────────"
 click-button-text: "&b&l[Link öffnen ↗]"
 click-hover-text: "&aKlicke, um &f{name} &aim Browser zu öffnen!\n&7URL: &e{url}"
-gui-title: "&8✦ &a&lUnsere Links &8» &eKlicke für Link"
+gui-title: "&8✦ &a&lLinks &8» &eAuswahl"
 
 # ---------------------------------------------------------------------------
 # Benutzerdefinierte Links (nach Wunsch ändern, ergänzen oder löschen!)

@@ -413,7 +413,7 @@ public final class LinksFeature extends FeatureModule implements CommandExecutor
       }
       int rows = active.size() <= 7 ? 3 : (active.size() <= 14 ? 4 : 5);
       LinksGuiHolder holder = new LinksGuiHolder();
-      String title = this.config.getString("gui-title", "&8✦ &a&lUnsere Links &8» &eKlicke für Link");
+      String title = this.config.getString("gui-title", "&8✦ &a&lLinks &8» &eAuswahl");
       Inventory inv = Bukkit.createInventory(holder, rows * 9, LEGACY.deserialize(title));
       holder.inventory = inv;
 

@@ -1837,7 +1837,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       int page = Math.max(1, Math.min(rawPage, maxPages));
 
       TopHolder holder = new TopHolder();
-      Inventory inv = Bukkit.createInventory(holder, 54, "§8✦ §a§lParkour-Rangliste §8» §e" + mode.label);
+      String shortMode = mode == SortMode.WEEK ? "Woche" : "Gesamt";
+      Inventory inv = Bukkit.createInventory(holder, 54, "§8✦ §a§lParkour Top §8» §e" + shortMode);
       holder.inventory = inv;
 
       ItemStack darkPane = guiItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of(), false);
@@ -1989,7 +1990,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
       TopHolder holder = new TopHolder();
-      Inventory inv = Bukkit.createInventory(holder, 36, "§8✦ §a§lParkour-Schwierigkeit wählen");
+      Inventory inv = Bukkit.createInventory(holder, 36, "§8✦ §a§lParkour §8» §eSchwierigkeit");
       holder.inventory = inv;
 
       ItemStack darkPane = guiItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of(), false);

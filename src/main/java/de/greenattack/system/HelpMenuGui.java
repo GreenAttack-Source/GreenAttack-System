@@ -735,7 +735,7 @@ public final class HelpMenuGui implements Listener {
                 perm("system.pay.admin")));
 
         list.add(new CommandEntry("sell", "sell", Category.ECONOMY, Material.GOLD_INGOT,
-                "Öffnet das Item-Verkaufsmenü.", "/sell", List.of(), true, false,
+                "Verkauft Items (GUI, hand, all, preis).", "/sell [hand|all|preis]", List.of(), true, false,
                 () -> this.isFeatureEnabled(this.plugin.getSellFeature()),
                 perm("system.sell")));
 
