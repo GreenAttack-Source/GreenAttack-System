@@ -64,6 +64,7 @@ import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.bukkit.event.weather.WeatherChangeEvent;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.generator.WorldInfo;
@@ -206,6 +207,31 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
 
    public boolean isInDuel(UUID playerId) {
       return playerId != null && (this.activeDuels.containsKey(playerId) || this.postDuelStates.containsKey(playerId));
+   }
+
+   /** Striktes Flugverbot für alle aktiven Duell-Kämpfer (inkl. Admins & OPs; Zuschauer im Spectator-Modus bleiben ausgenommen). */
+   public boolean isFlyBlockedFor(Player player) {
+      if (player == null) {
+         return false;
+      }
+      UUID id = player.getUniqueId();
+      if (this.activeDuels.containsKey(id)) {
+         return true;
+      }
+      return this.postDuelStates.containsKey(id) && player.getGameMode() != GameMode.SPECTATOR;
+   }
+
+   private void disableFlightImmediately(Player player) {
+      if (player == null || !player.isOnline()) {
+         return;
+      }
+      if (player.isFlying()) {
+         player.setFlying(false);
+         player.setFallDistance(0.0F);
+      }
+      if (player.getAllowFlight()) {
+         player.setAllowFlight(false);
+      }
    }
 
    public boolean isSpectatingDuel(UUID playerId) {
@@ -1335,7 +1361,19 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
          this.applySavedKit(player, kitKey);
       }
       player.teleport(arenaSpawn);
+      this.disableFlightImmediately(player);
       player.updateInventory();
+      // Nach Weltwechsel nochmals Flugrechte entfernen (greift auch bei OPs & externen Fly-Plugins)
+      Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+         if (player.isOnline() && this.isFlyBlockedFor(player)) {
+            this.disableFlightImmediately(player);
+         }
+      }, 1L);
+      Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+         if (player.isOnline() && this.isFlyBlockedFor(player)) {
+            this.disableFlightImmediately(player);
+         }
+      }, 5L);
    }
 
    private void finishDuel(ActiveDuel duel, UUID winnerId, UUID loserId, boolean loserForfeitedOrQuit, boolean loserDisconnected, boolean viaDeathEvent) {
@@ -1854,6 +1892,9 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       if (!this.isDuelWorld(to.getWorld())) {
          return;
       }
+      if (this.isFlyBlockedFor(player) && (player.isFlying() || player.getAllowFlight())) {
+         this.disableFlightImmediately(player);
+      }
       double maxDist = radius - 0.5;
       double maxY = spectatorBounds ? ARENA_FLOOR_Y + 32.0 : Double.MAX_VALUE;
       if (Math.abs(to.getX() - centerX) > maxDist || Math.abs(to.getZ() - centerZ) > maxDist || to.getY() < ARENA_FLOOR_Y - 2 || to.getY() > maxY) {
@@ -1885,6 +1926,17 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       if (!this.isDuelWorld(to.getWorld()) || Math.abs(to.getX() - duel.centerX) > maxDist || Math.abs(to.getZ() - duel.centerZ) > maxDist) {
          event.setCancelled(true);
       }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+   public void onDuelToggleFlight(PlayerToggleFlightEvent event) {
+      Player player = event.getPlayer();
+      if (!this.isFlyBlockedFor(player)) {
+         return;
+      }
+      event.setCancelled(true);
+      this.disableFlightImmediately(player);
+      this.sendPath(player, "messages.fly-blocked", "&cFliegen ist während eines Duells für alle Spieler (auch Admins/OPs) verboten!");
    }
 
    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
