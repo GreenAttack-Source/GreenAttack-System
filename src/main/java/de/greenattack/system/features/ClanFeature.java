@@ -1352,6 +1352,51 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          String targetName = target != null ? target.name : targetId.toString().substring(0, 8);
          this.tellSub(actor, "role-assigned", "&a&f%player% &ahat jetzt die Untergruppen-Rolle &e%role%&a.",
             "player", targetName, "role", nextRole.name);
+         this.notifyPlayerWorldwide(
+            targetId,
+            "&aDeine Rolle in der Untergruppe &e" + sub.name + " &aist jetzt &e" + nextRole.name + " &8(von &f" + actor.getName() + "&8)&a."
+         );
+      }
+   }
+
+   boolean isMemberOnlineAnywhere(UUID uuid) {
+      if (uuid == null) {
+         return false;
+      }
+      if (Bukkit.getPlayer(uuid) != null) {
+         return true;
+      }
+      MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
+      return bridge != null && bridge.isOnlineAnywhere(uuid);
+   }
+
+   String memberOnlineStatusLabel(UUID uuid) {
+      if (uuid == null) {
+         return "&7Offline";
+      }
+      if (Bukkit.getPlayer(uuid) != null) {
+         return "&aOnline";
+      }
+      MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
+      if (bridge != null && bridge.isOnlineAnywhere(uuid)) {
+         String srv = bridge.getOnlineServerLabel(uuid);
+         return (srv == null || srv.isBlank()) ? "&aOnline" : "&aOnline &8(&e" + srv + "&8)";
+      }
+      return "&7Offline";
+   }
+
+   void notifyPlayerWorldwide(UUID targetUuid, String bodyMessage) {
+      if (targetUuid == null || bodyMessage == null || bodyMessage.isBlank()) {
+         return;
+      }
+      Player local = Bukkit.getPlayer(targetUuid);
+      if (local != null && local.isOnline()) {
+         this.send(local, bodyMessage);
+         return;
+      }
+      MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
+      if (bridge != null && bridge.isNetworkPresenceReady()) {
+         bridge.sendPlayerMessageWorldwide(targetUuid, this.rawPrefix() + bodyMessage);
       }
    }
 
@@ -1507,6 +1552,15 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             return current.role(clan.key, member.roleKey).name;
          case "members":
             return Integer.toString(current.membersOf(clan.key).size());
+         case "online": {
+            int onlineCount = 0;
+            for (MemberData m : current.membersOf(clan.key)) {
+               if (this.isMemberOnlineAnywhere(m.uuid)) {
+                  onlineCount++;
+               }
+            }
+            return Integer.toString(onlineCount);
+         }
          case "rank": {
             List<ClanTopRanking.RankedClan> ranked = this.rankedClans(ClanTopRanking.TopSortMode.UPGRADES);
             for (ClanTopRanking.RankedClan rc : ranked) {
@@ -1704,7 +1758,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          boolean ownerOnline = false;
          int onlineCount = 0;
          for (MemberData m : members) {
-            boolean online = Bukkit.getPlayer(m.uuid) != null;
+            boolean online = this.isMemberOnlineAnywhere(m.uuid);
             if (online) {
                onlineCount++;
             }
@@ -1718,7 +1772,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             MemberData first = members.get(0);
             ownerUuid = first.uuid;
             ownerName = first.name;
-            ownerOnline = Bukkit.getPlayer(first.uuid) != null;
+            ownerOnline = this.isMemberOnlineAnywhere(first.uuid);
          }
          int chunks = this.countClanChunks(clan.key);
          int subgroups = (subEnabled && this.subgroupManager != null)
@@ -1883,7 +1937,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
             break;
          }
-         case "setrole": {
+         case "setrole":
+         case "rolle": {
             Player player = this.requirePlayer(sender);
             if (player != null && this.requireArgs(sender, args, 3, "setrole <Spieler> <Rolle>")) {
                this.setRole(player, args[1], args[2], null);
@@ -2631,7 +2686,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       List<String> formattedMembers = new ArrayList<>(members.size());
       List<String> plainMembers = new ArrayList<>(members.size());
       for (MemberData member : members) {
-         boolean isOnline = Bukkit.getPlayer(member.uuid) != null;
+         boolean isOnline = this.isMemberOnlineAnywhere(member.uuid);
          if (isOnline) {
             online++;
          }
@@ -2687,8 +2742,17 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       members.sort(Comparator.<MemberData>comparingInt(member -> -current.weight(member)).thenComparing(member -> member.name.toLowerCase(Locale.ROOT)));
       this.send(sender, this.msg("messages.members-header", "&aMitglieder von &e%clan%&a:", "clan", current.clans.get(me.clanKey).name));
       for (MemberData member : members) {
+         boolean onlineNow = this.isMemberOnlineAnywhere(member.uuid);
+         String srvTag = "";
+         if (onlineNow && Bukkit.getPlayer(member.uuid) == null) {
+            MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
+            String srv = bridge == null ? null : bridge.getOnlineServerLabel(member.uuid);
+            if (srv != null && !srv.isBlank()) {
+               srvTag = " §8[§e" + srv + "§8]";
+            }
+         }
          this.send(sender, this.msg("messages.members-line", "&8- %state%%player% &7(%role%)",
-            "state", Bukkit.getPlayer(member.uuid) != null ? "§a" : "§7", "player", member.name, "role", current.role(member.clanKey, member.roleKey).name));
+            "state", onlineNow ? "§a" : "§7", "player", member.name + srvTag, "role", current.role(member.clanKey, member.roleKey).name));
       }
    }
 
@@ -2885,10 +2949,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          } else if (!this.commonError(player, result)) {
             String[] parts = result.b.split("\\|", 2);
             this.tell(player, "messages.setrole-done", "&e%player% &ahat jetzt die Rolle &e%role%&a.", "player", result.a, "role", parts[0]);
-            Player online = Bukkit.getPlayer(UUID.fromString(parts[1]));
-            if (online != null) {
-               this.tell(online, "messages.setrole-target", "&aDeine Rolle im Clan ist jetzt &e%role%&a.", "role", parts[0]);
-            }
+            UUID targetUuid = UUID.fromString(parts[1]);
+            String targetMsg = this.msg("messages.setrole-target", "&aDeine Rolle im Clan ist jetzt &e%role%&a.", "role", parts[0]);
+            this.notifyPlayerWorldwide(targetUuid, targetMsg);
          }
          this.finish(after);
       });
@@ -2973,16 +3036,26 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          return;
       }
       if (args.length < 3) {
-         this.tell(sender, "messages.usage-role", "&7Verwendung: &f/clan role <create <Name> <Gewicht> | delete <Name> | weight <Name> <Gewicht> | perm <Name> <Recht> [on|off] | info <Name>>");
+         this.tell(sender, "messages.usage-role", "&7Verwendung: &f/clan role <assign <Spieler> <Rolle> | create <Name> <Gewicht> | delete <Name> | weight <Name> <Gewicht> | perm <Name> <Recht> [on|off] | info <Name>>");
          return;
       }
       String sub = args[1].toLowerCase(Locale.ROOT);
       switch (sub) {
+         case "assign":
+         case "set":
+         case "give": {
+            if (args.length < 4) {
+               this.tell(sender, "messages.usage-role-assign", "&7Verwendung: &f/clan role assign <Spieler> <Rolle> &8(oder &f/clan setrole <Spieler> <Rolle>&8)");
+            } else {
+               this.setRole(player, args[2], args[3], null);
+            }
+            break;
+         }
          case "create":
          case "weight": {
             Integer weight = args.length >= 4 && args[3].matches("-?[0-9]{1,6}") ? Integer.valueOf(args[3]) : null;
             if (weight == null) {
-               this.tell(sender, "messages.usage-role", "&7Verwendung: &f/clan role <create <Name> <Gewicht> | delete <Name> | weight <Name> <Gewicht> | perm <Name> <Recht> [on|off] | info <Name>>");
+               this.tell(sender, "messages.usage-role", "&7Verwendung: &f/clan role <assign <Spieler> <Rolle> | create <Name> <Gewicht> | delete <Name> | weight <Name> <Gewicht> | perm <Name> <Recht> [on|off] | info <Name>>");
             } else if (sub.equals("create")) {
                this.roleCreate(player, args[2], weight, null);
             } else {
@@ -3021,7 +3094,12 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             break;
          }
          default:
-            this.tell(sender, "messages.usage-role", "&7Verwendung: &f/clan role <create <Name> <Gewicht> | delete <Name> | weight <Name> <Gewicht> | perm <Name> <Recht> [on|off] | info <Name>>");
+            // Direkt-Kurzform: /clan role <Spieler> <Rolle>
+            if (args.length == 3) {
+               this.setRole(player, args[1], args[2], null);
+            } else {
+               this.tell(sender, "messages.usage-role", "&7Verwendung: &f/clan role <assign <Spieler> <Rolle> | create <Name> <Gewicht> | delete <Name> | weight <Name> <Gewicht> | perm <Name> <Recht> [on|off] | info <Name>>");
+            }
             break;
       }
    }
@@ -6700,7 +6778,23 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                   options.addAll(Arrays.asList("normal", "bold"));
                   break;
                case "role":
-                  options.addAll(Arrays.asList("create", "delete", "weight", "perm", "info"));
+                  options.addAll(Arrays.asList("assign", "set", "create", "delete", "weight", "perm", "info"));
+                  if (me != null) {
+                     for (MemberData member : current.membersOf(me.clanKey)) {
+                        if (!member.uuid.equals(player.getUniqueId())) {
+                           options.add(member.name);
+                        }
+                     }
+                  }
+                  break;
+               case "rolle":
+                  if (me != null) {
+                     for (MemberData member : current.membersOf(me.clanKey)) {
+                        if (!member.uuid.equals(player.getUniqueId())) {
+                           options.add(member.name);
+                        }
+                     }
+                  }
                   break;
                case "settings":
                   options.addAll(completeClanSettingsArgs(args));
@@ -6736,15 +6830,23 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
          } else if (args.length == 3) {
             String first = args[0].toLowerCase(Locale.ROOT);
-            if (first.equals("setrole") && me != null) {
+            if ((first.equals("setrole") || first.equals("rolle")) && me != null) {
                for (RoleData role : current.rolesOf(me.clanKey)) {
                   if (!ClanModel.OWNER.equals(role.key)) {
                      options.add(role.name);
                   }
                }
+            } else if (first.equals("role") && me != null && (args[1].equalsIgnoreCase("assign") || args[1].equalsIgnoreCase("set") || args[1].equalsIgnoreCase("give"))) {
+               for (MemberData member : current.membersOf(me.clanKey)) {
+                  if (!member.uuid.equals(player.getUniqueId())) {
+                     options.add(member.name);
+                  }
+               }
             } else if (first.equals("role") && me != null && !args[1].equalsIgnoreCase("create")) {
                for (RoleData role : current.rolesOf(me.clanKey)) {
-                  options.add(role.name);
+                  if (!ClanModel.OWNER.equals(role.key) || args[1].equalsIgnoreCase("info")) {
+                     options.add(role.name);
+                  }
                }
             } else if (first.equals("settings")) {
                options.addAll(completeClanSettingsArgs(args));
@@ -6768,6 +6870,13 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             }
          } else if (args.length == 4 && args[0].equalsIgnoreCase("role") && args[1].equalsIgnoreCase("perm")) {
             options.addAll(ClanModel.PERMISSIONS);
+         } else if (args.length == 4 && args[0].equalsIgnoreCase("role") && me != null
+            && (args[1].equalsIgnoreCase("assign") || args[1].equalsIgnoreCase("set") || args[1].equalsIgnoreCase("give"))) {
+            for (RoleData role : current.rolesOf(me.clanKey)) {
+               if (!ClanModel.OWNER.equals(role.key)) {
+                  options.add(role.name);
+               }
+            }
          } else if (args.length == 5 && args[0].equalsIgnoreCase("role") && args[1].equalsIgnoreCase("perm")) {
             options.addAll(Arrays.asList("on", "off"));
          }

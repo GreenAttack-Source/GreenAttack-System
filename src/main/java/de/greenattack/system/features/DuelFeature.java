@@ -611,10 +611,12 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
             "&7Du kämpfst mit deinen aktuell",
             "&7gefarmten Items & Rüstung.",
             "",
-            "&c⚠ Keep-Inventory: AUS",
-            "&7Der Verlierer verliert seine Items!",
+            "&a✔ Keep-Inventory: JA &8(wählbar)",
+            "&c⚠ Keep-Inventory: NEIN &8(wählbar)",
+            "&7Shulker-Kisten können platziert",
+            "&7& geöffnet werden!",
             "",
-            "&eKlicke zum Herausfordern"
+            "&eKlicke zur Auswahl"
          )
       ));
 
@@ -643,6 +645,52 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       ));
 
       inv.setItem(22, createItem(Material.RED_STAINED_GLASS_PANE, "&cAbbrechen", List.of("&7Schließt dieses Menü.")));
+      challenger.openInventory(inv);
+   }
+
+   private void openStandardModeSelectionGui(Player challenger, UUID targetUuid, String targetName) {
+      DuelStandardGuiHolder holder = new DuelStandardGuiHolder(targetUuid, targetName);
+      Inventory inv = Bukkit.createInventory(holder, 27, color("&8Standard-Duel &8» &e" + targetName));
+      holder.inventory = inv;
+
+      ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, "&7 ", List.of());
+      for (int i = 0; i < 27; i++) {
+         inv.setItem(i, filler);
+      }
+
+      inv.setItem(11, createItem(
+         Material.TOTEM_OF_UNDYING,
+         "&a&lKeep-Inventory: JA",
+         List.of(
+            "&7Kämpfe mit deinen eigenen Items,",
+            "&7aber &aohne Verlustrisiko&7!",
+            "",
+            "&a✔ Beide bekommen nach dem Kampf",
+            "&a  ihre eigenen Items komplett zurück",
+            "&7  (genau wie im Kit-Modus).",
+            "&7✔ Shulker-Kisten platzier- & öffenbar",
+            "&7✔ Arena wird danach sauber gecleart",
+            "",
+            "&eKlicke zum Herausfordern"
+         )
+      ));
+
+      inv.setItem(15, createItem(
+         Material.NETHERITE_SWORD,
+         "&c&lKeep-Inventory: NEIN",
+         List.of(
+            "&7Echter Risiko-Kampf mit eigenen Items!",
+            "",
+            "&c⚠ Der Verlierer verliert seine Items!",
+            "&7Der Gewinner kann den Loot einsammeln.",
+            "&7✔ Shulker-Kisten platzier- & öffenbar",
+            "&7✔ Arena wird danach sauber gecleart",
+            "",
+            "&eKlicke zum Herausfordern"
+         )
+      ));
+
+      inv.setItem(22, createItem(Material.ARROW, "&e← Zurück", List.of("&7Zurück zur Modus-Auswahl.")));
       challenger.openInventory(inv);
    }
 
@@ -695,6 +743,39 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
    @EventHandler
    public void onGuiClick(InventoryClickEvent event) {
       Inventory top = event.getView().getTopInventory();
+      if (top.getHolder() instanceof DuelStandardGuiHolder stdHolder) {
+         event.setCancelled(true);
+         if (!(event.getWhoClicked() instanceof Player challenger) || event.getClickedInventory() != top) {
+            return;
+         }
+         int slot = event.getRawSlot();
+         if (slot == 22) {
+            Player target = Bukkit.getPlayer(stdHolder.targetUuid);
+            if (target != null && target.isOnline()) {
+               this.openModeSelectionGui(challenger, target);
+            } else {
+               challenger.closeInventory();
+            }
+            return;
+         }
+         if (slot != 11 && slot != 15) {
+            return;
+         }
+         challenger.closeInventory();
+         Player target = Bukkit.getPlayer(stdHolder.targetUuid);
+         if (target == null || !target.isOnline()) {
+            this.send(challenger, this.text("messages.player-not-found", "&cSpieler &e%player% &cist nicht online.").replace("%player%", stdHolder.targetName));
+            return;
+         }
+         if (this.isInDuel(challenger.getUniqueId()) || this.isInDuel(target.getUniqueId())) {
+            this.sendPath(challenger, "messages.already-in-duel", "&cEiner der Spieler befindet sich bereits in einem aktiven Duel.");
+            return;
+         }
+         DuelMode chosen = slot == 11 ? DuelMode.STANDARD_KEEP : DuelMode.STANDARD;
+         this.sendInvite(challenger, target, chosen, null);
+         return;
+      }
+
       if (top.getHolder() instanceof DuelKitGuiHolder kitHolder) {
          event.setCancelled(true);
          if (!(event.getWhoClicked() instanceof Player challenger) || event.getClickedInventory() != top) {
@@ -745,17 +826,7 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
          return;
       }
       if (slot == 11) {
-         challenger.closeInventory();
-         Player target = Bukkit.getPlayer(holder.targetUuid);
-         if (target == null || !target.isOnline()) {
-            this.send(challenger, this.text("messages.player-not-found", "&cSpieler &e%player% &cist nicht online.").replace("%player%", holder.targetName));
-            return;
-         }
-         if (this.isInDuel(challenger.getUniqueId()) || this.isInDuel(target.getUniqueId())) {
-            this.sendPath(challenger, "messages.already-in-duel", "&cEiner der Spieler befindet sich bereits in einem aktiven Duel.");
-            return;
-         }
-         this.sendInvite(challenger, target, DuelMode.STANDARD, null);
+         this.openStandardModeSelectionGui(challenger, holder.targetUuid, holder.targetName);
          return;
       }
       if (slot == 15) {
@@ -786,7 +857,7 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
    @EventHandler
    public void onGuiDrag(InventoryDragEvent event) {
       InventoryHolder holder = event.getView().getTopInventory().getHolder();
-      if (holder instanceof DuelGuiHolder || holder instanceof DuelKitGuiHolder) {
+      if (holder instanceof DuelGuiHolder || holder instanceof DuelKitGuiHolder || holder instanceof DuelStandardGuiHolder) {
          event.setCancelled(true);
       }
    }
@@ -817,9 +888,14 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
             .replace("%player%", target.getName())
       );
 
-      String modeWarning = mode == DuelMode.STANDARD
-         ? "&cStandard (Eigene Items — Verlierer verliert seine Items!)"
-         : "&aKit-Modus &e(" + this.kitDisplayName(kitKey) + ") &7— eigene Items bleiben sicher";
+      String modeWarning;
+      if (mode == DuelMode.STANDARD) {
+         modeWarning = "&cStandard-PvP (Eigene Items — &c&lKeep-Inventory: NEIN / Items verlieren!&c)";
+      } else if (mode == DuelMode.STANDARD_KEEP) {
+         modeWarning = "&aStandard-PvP (Eigene Items — &a&lKeep-Inventory: JA &7— Items bleiben sicher!&a)";
+      } else {
+         modeWarning = "&aKit-Modus &e(" + this.kitDisplayName(kitKey) + ") &7— eigene Items bleiben sicher";
+      }
       this.send(target, "&e" + challenger.getName() + " &7fordert dich zu einem Duel heraus! Modus: " + modeWarning);
 
       Component prefixComp = LEGACY.deserialize(this.prefix());
@@ -1162,7 +1238,7 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       PlayerSnapshot snap1 = PlayerSnapshot.capture(p1);
       PlayerSnapshot snap2 = PlayerSnapshot.capture(p2);
 
-      if (mode == DuelMode.KIT) {
+      if (mode.restoresInventoryOnEnd()) {
          this.saveBackupToDisk(p1.getUniqueId(), snap1);
          this.saveBackupToDisk(p2.getUniqueId(), snap2);
       } else {
@@ -1293,7 +1369,7 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
          ? loser.getLocation().clone().add(0.0, 1.5, 0.0)
          : (duelWorld != null ? new Location(duelWorld, duel.centerX + 0.5, ARENA_FLOOR_Y + 3.0, duel.centerZ + 0.5) : null);
 
-      boolean restoreKit = duel.mode == DuelMode.KIT;
+      boolean restoreKit = duel.mode.restoresInventoryOnEnd();
       boolean loserStaysOnline = shouldEnterPostDuelSpectator(loserDisconnected, loser != null && loser.isOnline(), viaDeathEvent);
 
       // Eigene Duell-Ergebnis-Nachricht (ohne Standard-Todesmeldung & ohne Item-Namen)
@@ -1389,10 +1465,10 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
 
       // Track online participants for the synchronized 5-second return
       PostDuelState winnerState = (winner != null && winner.isOnline())
-         ? new PostDuelState(winnerId, winnerSnap, restoreKit, duel.mode, duel.centerX, duel.centerZ, duel.radius)
+         ? new PostDuelState(winnerId, winnerSnap, restoreKit, duel.mode, duel.centerX, duel.centerZ, duel.radius, duel.placedBlocks)
          : null;
       PostDuelState loserState = loserStaysOnline
-         ? new PostDuelState(loserId, loserSnap, restoreKit, duel.mode, duel.centerX, duel.centerZ, duel.radius)
+         ? new PostDuelState(loserId, loserSnap, restoreKit, duel.mode, duel.centerX, duel.centerZ, duel.radius, duel.placedBlocks)
          : null;
 
       if (winnerState != null) {
@@ -1443,11 +1519,27 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       }
    }
 
+   private void clearArenaPlacedBlocks(World w, ActiveDuel duel) {
+      if (w == null || duel == null) {
+         return;
+      }
+      for (ArenaBlockPos pos : new ArrayList<>(duel.placedBlocks)) {
+         Block b = w.getBlockAt(pos.x(), pos.y(), pos.z());
+         if (b.getState() instanceof org.bukkit.block.Container container) {
+            container.getInventory().clear();
+         }
+         b.setType(Material.AIR, false);
+      }
+      duel.placedBlocks.clear();
+   }
+
    private void releaseArenaLater(ActiveDuel duel, long delayTicks) {
       Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
          this.endSpectatorsForDuel(duel, true);
          World w = Bukkit.getWorld(this.duelWorldName());
          if (w != null) {
+            this.clearArenaPlacedBlocks(w, duel);
+            this.buildArenaPlatform(w, duel.centerX, duel.centerZ, duel.radius);
             for (Entity entity : w.getEntities()) {
                if (entity instanceof Player) {
                   continue;
@@ -1473,11 +1565,15 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
          duel.countdownTask.cancel();
       }
       this.endSpectatorsForDuel(duel, true);
+      World w = Bukkit.getWorld(this.duelWorldName());
+      if (w != null) {
+         this.clearArenaPlacedBlocks(w, duel);
+      }
       for (UUID id : List.of(duel.player1, duel.player2)) {
          Player player = Bukkit.getPlayer(id);
          PlayerSnapshot snap = duel.snapshotOf(id);
          if (player != null && player.isOnline()) {
-            if (duel.mode == DuelMode.KIT) {
+            if (duel.mode.restoresInventoryOnEnd()) {
                this.restoreKitSnapshotAndTeleport(player, snap);
             } else {
                this.restoreBasicStateAndTeleport(player, snap);
@@ -1584,13 +1680,13 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       }
       event.deathMessage(null);
       event.setDeathMessage(null);
-      if (duel.mode == DuelMode.KIT) {
+      if (duel.mode.restoresInventoryOnEnd()) {
          event.setKeepInventory(true);
          event.setKeepLevel(true);
          event.getDrops().clear();
          event.setDroppedExp(0);
       } else {
-         // Standard Mode: Keep-Inventory AUS -> Verlierer verliert seine Items!
+         // Standard Mode (Keep-Inventory: NEIN) -> Verlierer verliert seine Items!
          event.setKeepInventory(false);
          event.setKeepLevel(false);
       }
@@ -1635,25 +1731,68 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
          return;
       }
       PostDuelState post = this.postDuelStates.get(player.getUniqueId());
-      if (post != null && post.mode == DuelMode.KIT) {
+      if (post != null && post.mode.restoresInventoryOnEnd()) {
          event.setCancelled(true);
       }
    }
 
+   private static boolean isAllowedDuelPlaceableBlock(Material material) {
+      if (material == null) {
+         return false;
+      }
+      return org.bukkit.Tag.SHULKER_BOXES.isTagged(material);
+   }
+
+   private static boolean isInsideArenaInterior(Block block, int centerX, int centerZ, int radius) {
+      if (block == null) {
+         return false;
+      }
+      int x = block.getX();
+      int y = block.getY();
+      int z = block.getZ();
+      return Math.abs(x - centerX) < radius
+         && Math.abs(z - centerZ) < radius
+         && y > ARENA_FLOOR_Y
+         && y < ARENA_FLOOR_Y + ARENA_WALL_HEIGHT;
+   }
+
    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
    public void onDuelWorldBlockBreak(BlockBreakEvent event) {
-      if (this.isDuelWorld(event.getBlock().getWorld()) && !this.hasFeaturePermission(event.getPlayer(), this.config.getString("permissions.admin", ADMIN_PERMISSION))) {
+      Player player = event.getPlayer();
+      Block block = event.getBlock();
+      ArenaBlockPos pos = new ArenaBlockPos(block.getX(), block.getY(), block.getZ());
+
+      ActiveDuel duel = this.activeDuels.get(player.getUniqueId());
+      if (duel != null && this.isDuelWorld(block.getWorld()) && duel.placedBlocks.contains(pos)) {
+         duel.placedBlocks.remove(pos);
+         return;
+      }
+      PostDuelState post = this.postDuelStates.get(player.getUniqueId());
+      if (post != null && post.mode == DuelMode.STANDARD && this.isDuelWorld(block.getWorld()) && post.placedBlocks.contains(pos)) {
+         post.placedBlocks.remove(pos);
+         return;
+      }
+      if (this.isDuelWorld(block.getWorld()) && !this.hasFeaturePermission(player, this.config.getString("permissions.admin", ADMIN_PERMISSION))) {
          event.setCancelled(true);
-      } else if (this.isInDuel(event.getPlayer().getUniqueId())) {
+      } else if (this.isInDuel(player.getUniqueId())) {
          event.setCancelled(true);
       }
    }
 
    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
    public void onDuelWorldBlockPlace(BlockPlaceEvent event) {
-      if (this.isDuelWorld(event.getBlock().getWorld()) && !this.hasFeaturePermission(event.getPlayer(), this.config.getString("permissions.admin", ADMIN_PERMISSION))) {
+      Player player = event.getPlayer();
+      Block block = event.getBlockPlaced();
+      ActiveDuel duel = this.activeDuels.get(player.getUniqueId());
+      if (duel != null && this.isDuelWorld(block.getWorld())
+         && isAllowedDuelPlaceableBlock(block.getType())
+         && isInsideArenaInterior(block, duel.centerX, duel.centerZ, duel.radius)) {
+         duel.placedBlocks.add(new ArenaBlockPos(block.getX(), block.getY(), block.getZ()));
+         return;
+      }
+      if (this.isDuelWorld(block.getWorld()) && !this.hasFeaturePermission(player, this.config.getString("permissions.admin", ADMIN_PERMISSION))) {
          event.setCancelled(true);
-      } else if (this.isInDuel(event.getPlayer().getUniqueId())) {
+      } else if (this.isInDuel(player.getUniqueId())) {
          event.setCancelled(true);
       }
    }
@@ -2612,7 +2751,8 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
    }
 
    public enum DuelMode {
-      STANDARD("Standard (Eigene Items)"),
+      STANDARD("Standard (Items verlieren)"),
+      STANDARD_KEEP("Standard (Keep-Inventory)"),
       KIT("Kit-Modus");
 
       final String displayName;
@@ -2620,6 +2760,13 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       DuelMode(String displayName) {
          this.displayName = displayName;
       }
+
+      boolean restoresInventoryOnEnd() {
+         return this == KIT || this == STANDARD_KEEP;
+      }
+   }
+
+   private record ArenaBlockPos(int x, int y, int z) {
    }
 
    private record DuelInvite(
@@ -2643,6 +2790,7 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       final UUID player2;
       final PlayerSnapshot snapshot1;
       final PlayerSnapshot snapshot2;
+      final Set<ArenaBlockPos> placedBlocks = ConcurrentHashMap.newKeySet();
       volatile boolean fighting = false;
       volatile boolean finished = false;
       BukkitTask countdownTask;
@@ -2687,9 +2835,10 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       final int centerX;
       final int centerZ;
       final int radius;
+      final Set<ArenaBlockPos> placedBlocks;
       BukkitTask returnTask;
 
-      PostDuelState(UUID playerId, PlayerSnapshot snapshot, boolean restoreKitItems, DuelMode mode, int centerX, int centerZ, int radius) {
+      PostDuelState(UUID playerId, PlayerSnapshot snapshot, boolean restoreKitItems, DuelMode mode, int centerX, int centerZ, int radius, Set<ArenaBlockPos> placedBlocks) {
          this.playerId = playerId;
          this.snapshot = snapshot;
          this.restoreKitItems = restoreKitItems;
@@ -2697,6 +2846,7 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
          this.centerX = centerX;
          this.centerZ = centerZ;
          this.radius = radius;
+         this.placedBlocks = placedBlocks;
       }
    }
 
@@ -2850,6 +3000,22 @@ public final class DuelFeature extends FeatureModule implements CommandExecutor,
       Inventory inventory;
 
       DuelGuiHolder(UUID targetUuid, String targetName) {
+         this.targetUuid = targetUuid;
+         this.targetName = targetName;
+      }
+
+      @Override
+      public Inventory getInventory() {
+         return this.inventory;
+      }
+   }
+
+   private static final class DuelStandardGuiHolder implements InventoryHolder {
+      final UUID targetUuid;
+      final String targetName;
+      Inventory inventory;
+
+      DuelStandardGuiHolder(UUID targetUuid, String targetName) {
          this.targetUuid = targetUuid;
          this.targetName = targetName;
       }

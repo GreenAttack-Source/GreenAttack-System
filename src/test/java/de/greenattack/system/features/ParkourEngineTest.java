@@ -92,7 +92,7 @@ final class ParkourEngineTest {
       double lateDistSum = 0.0;
       int lateCount = 0;
 
-      for (int score = 0; score < 70; score++) {
+      for (int score = 0; score < 210; score++) {
          BlockPos preview = ParkourEngine.pickNextJump(next, current, score + 1, airBox, pos -> true, rng);
          assertNotNull(preview, "Vorschau-Block bei Sprung " + score + " darf nicht null sein");
          assertTrue(ParkourEngine.isSafePreviewBlock(current, next, preview),
@@ -102,10 +102,10 @@ final class ParkourEngineTest {
 
          double jumpDist = Math.hypot(preview.x() - next.x(), preview.z() - next.z())
             + (preview.y() - next.y() == 1 ? 0.55 : 0.0);
-         if (score < 7) {
+         if (score < 14) {
             earlyDistSum += jumpDist;
             earlyCount++;
-         } else if (score >= 45) {
+         } else if (score >= 165) {
             lateDistSum += jumpDist;
             lateCount++;
          }
@@ -120,8 +120,8 @@ final class ParkourEngineTest {
    }
 
    @Test
-   void allTenDifficultyTiersScaleMonotonically() {
-      int[] checkpoints = {0, 5, 10, 16, 23, 31, 41, 53, 68, 85};
+   void allTenDifficultyTiersScaleMonotonicallyAndHaveNoIce() {
+      int[] checkpoints = {0, 15, 35, 60, 90, 125, 165, 210, 260, 315};
       double prevMin = 0.0;
       double prevTarget = 0.0;
       for (int i = 0; i < checkpoints.length; i++) {
@@ -130,6 +130,9 @@ final class ParkourEngineTest {
          assertTrue(tier.minDist() > prevMin, "minDist muss bei jeder Stufe steigen");
          assertTrue(tier.targetDist() > prevTarget, "targetDist muss bei jeder Stufe steigen");
          assertTrue(tier.palette() != null && tier.palette().length >= 3, "Jede Stufe braucht Block-Palette");
+         for (String blockName : tier.palette()) {
+            assertFalse(blockName.toUpperCase(java.util.Locale.ROOT).contains("ICE"), "Kein rutschiges Eis im Parkour: " + blockName);
+         }
          prevMin = tier.minDist();
          prevTarget = tier.targetDist();
       }

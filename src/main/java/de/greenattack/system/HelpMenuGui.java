@@ -725,9 +725,14 @@ public final class HelpMenuGui implements Listener {
                 perm("system.eco.balance", "system.eco")));
 
         list.add(new CommandEntry("pay", "pay", Category.ECONOMY, Material.SUNFLOWER,
-                "Überweist Geld an einen Spieler.", "/pay <Spieler> <Betrag>", List.of(), false, false,
+                "Überweist Geld weltweit an einen Spieler.", "/pay <Spieler> <Betrag>", List.of(), false, false,
                 () -> this.isFeatureEnabled(this.plugin.getPayFeature()),
                 perm("system.pay")));
+
+        list.add(new CommandEntry("payall", "payall", Category.ECONOMY, Material.GOLD_BLOCK,
+                "Überweist jedem Online-Spieler weltweit Geld.", "/payall <Betrag>", List.of(), false, false,
+                () -> this.isFeatureEnabled(this.plugin.getPayFeature()),
+                perm("system.payall")));
 
         list.add(new CommandEntry("payinfo", "payinfo", Category.ECONOMY, Material.PAPER,
                 "Zeigt letzte Geld-Überweisungen.", "/payinfo [Anzahl]", List.of(), true, true,

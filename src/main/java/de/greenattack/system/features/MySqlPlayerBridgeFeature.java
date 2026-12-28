@@ -72,6 +72,9 @@ import org.bukkit.scheduler.BukkitTask;
 
 public final class MySqlPlayerBridgeFeature extends FeatureModule implements Listener {
    private static final String PLAYER_INDEX_TABLE = "mpb_player_index";
+   private static final String NETWORK_MESSAGES_TABLE = "ga_network_messages";
+   private static final long PRESENCE_STALE_MS = 180_000L;
+   private static final long MESSAGE_TTL_MS = 7L * 24L * 3600L * 1000L;
    private static final String LOCK_PREFIX = "gcplayer_";
    private static final long JOIN_LOCK_SECONDS = 5L;
    static final long SERVER_SWITCH_WAIT_MAX_MS = 6000L;
@@ -84,16 +87,23 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
    private final Map<UUID, Double> cachedNetworkBalances = new ConcurrentHashMap<>();
    private final Map<UUID, String> cachedNetworkNames = new ConcurrentHashMap<>();
    private final Map<UUID, PendingMoneyPush> pendingMoneyPushes = new ConcurrentHashMap<>();
+   private final Map<UUID, NetworkOnlinePlayer> networkOnlineCache = new ConcurrentHashMap<>();
    private volatile ExecutorService databaseExecutor;
    private volatile ExecutorService moneyQueryExecutor;
+   private volatile ExecutorService networkMessagingExecutor;
    private volatile boolean databaseReady;
    private volatile boolean initializing;
    private volatile boolean stopping;
    private volatile boolean networkMoneySnapshotLoaded;
    private volatile boolean networkMoneyRefreshing;
+   private volatile boolean networkPollRunning;
    private volatile long lastNetworkMoneyFetchMs;
+   private volatile long lastPresenceFetchMs;
+   private volatile long lastPresenceHeartbeatMs;
+   private volatile long lastMessageCleanupMs;
    private BukkitTask periodicTask;
    private BukkitTask moneySyncTask;
+   private BukkitTask networkPresenceTask;
    private CommandMap commandMap;
    private Command adminCommand;
    private MySqlPlayerBridgeFeature.ItemArrayCodec itemCodec;
@@ -201,11 +211,21 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
                return thread;
             });
          }
+         this.networkMessagingExecutor = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "GreenAttack-NetworkPresence");
+            thread.setDaemon(true);
+            return thread;
+         });
+         this.networkOnlineCache.clear();
+         this.lastPresenceFetchMs = 0L;
+         this.lastPresenceHeartbeatMs = 0L;
+         this.networkPollRunning = false;
          this.initializeDatabase();
          for (Player online : Bukkit.getOnlinePlayers()) {
             this.loadedPlayers.add(online.getUniqueId());
             this.localOnlinePlayers.add(online.getUniqueId());
          }
+         this.networkPresenceTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::tickNetworkPresenceAndMessages, 40L, 40L);
          if (syncModulesEnabled) {
             long delaySeconds = Math.max(1L, this.config.getLong("syncTask.delay", 90L));
             this.periodicTask = Bukkit.getScheduler().runTaskTimer(this.plugin, this::saveOnlinePlayers, delaySeconds * 20L, delaySeconds * 20L);
@@ -547,6 +567,17 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       try (Statement statement = connection.createStatement()) {
          statement.executeUpdate(
             "CREATE TABLE IF NOT EXISTS `mpb_player_index` (`uuid` VARCHAR(36) NOT NULL PRIMARY KEY, `player_name` VARCHAR(32), `timestamp` TEXT, `online` BOOLEAN, `server_id` TEXT) ENGINE=InnoDB"
+         );
+         statement.executeUpdate(
+            "CREATE TABLE IF NOT EXISTS `" + NETWORK_MESSAGES_TABLE + "` ("
+               + "`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, "
+               + "`target_uuid` VARCHAR(36) NOT NULL, "
+               + "`action_type` VARCHAR(16) NOT NULL, "
+               + "`payload` TEXT NOT NULL, "
+               + "`money_delta` DOUBLE NOT NULL DEFAULT 0, "
+               + "`created_at` BIGINT NOT NULL, "
+               + "INDEX `idx_target` (`target_uuid`)"
+               + ") ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
          );
 
          for (MySqlPlayerBridgeFeature.Module module : MySqlPlayerBridgeFeature.Module.values()) {
@@ -1251,6 +1282,307 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       } finally {
          APPLYING_SYNC.remove();
       }
+   }
+
+   public record NetworkOnlinePlayer(UUID uuid, String name, String serverId, boolean local) {
+   }
+
+   public boolean isNetworkPresenceReady() {
+      return this.isEnabled() && this.databaseReady && !this.stopping;
+   }
+
+   public String localServerLabel() {
+      String configured = this.config.getString("settings.server-id", "").trim();
+      return configured.isEmpty() ? "Server" : configured;
+   }
+
+   /** Liefert alle aktuell weltweit (über alle verbundenen Server + lokal) online befindlichen Spieler. */
+   public Map<UUID, NetworkOnlinePlayer> getNetworkOnlinePlayers() {
+      Map<UUID, NetworkOnlinePlayer> merged = new LinkedHashMap<>();
+      if (this.isNetworkPresenceReady()) {
+         merged.putAll(this.networkOnlineCache);
+      }
+      String localServer = this.localServerLabel();
+      for (Player p : Bukkit.getOnlinePlayers()) {
+         merged.put(p.getUniqueId(), new NetworkOnlinePlayer(p.getUniqueId(), p.getName(), localServer, true));
+      }
+      return merged;
+   }
+
+   /** Prüft, ob der Spieler lokal ODER auf einem anderen Server im Netzwerk online ist. */
+   public boolean isOnlineAnywhere(UUID uuid) {
+      if (uuid == null) {
+         return false;
+      }
+      if (Bukkit.getPlayer(uuid) != null) {
+         return true;
+      }
+      return this.isNetworkPresenceReady() && this.networkOnlineCache.containsKey(uuid);
+   }
+
+   /** Liefert den Servernamen, auf dem der Spieler aktuell online ist (oder null, wenn offline). */
+   public String getOnlineServerLabel(UUID uuid) {
+      if (uuid == null) {
+         return null;
+      }
+      if (Bukkit.getPlayer(uuid) != null) {
+         return this.localServerLabel();
+      }
+      if (!this.isNetworkPresenceReady()) {
+         return null;
+      }
+      NetworkOnlinePlayer remote = this.networkOnlineCache.get(uuid);
+      if (remote == null) {
+         return null;
+      }
+      return (remote.serverId() == null || remote.serverId().isBlank()) ? "Netzwerk" : remote.serverId();
+   }
+
+   /** Sucht einen online befindlichen Spieler lokal oder auf einem anderen Server anhand des Namens. */
+   public NetworkOnlinePlayer findNetworkOnlineByName(String rawName) {
+      if (rawName == null || rawName.isBlank()) {
+         return null;
+      }
+      String trimmed = rawName.trim();
+      Player local = Bukkit.getPlayerExact(trimmed);
+      if (local != null && local.isOnline()) {
+         return new NetworkOnlinePlayer(local.getUniqueId(), local.getName(), this.localServerLabel(), true);
+      }
+      if (this.isNetworkPresenceReady()) {
+         for (NetworkOnlinePlayer p : this.networkOnlineCache.values()) {
+            if (p.name() != null && p.name().equalsIgnoreCase(trimmed)) {
+               return p;
+            }
+         }
+      }
+      return null;
+   }
+
+   /** Sendet eine formatierte Nachricht an genau diesen Spieler – sofort lokal oder weltweit über die DB-Queue. */
+   public void sendPlayerMessageWorldwide(UUID targetUuid, String formattedLegacyMessage) {
+      if (targetUuid == null || formattedLegacyMessage == null || formattedLegacyMessage.isBlank()) {
+         return;
+      }
+      Player local = Bukkit.getPlayer(targetUuid);
+      if (local != null && local.isOnline()) {
+         Runnable deliver = () -> {
+            if (local.isOnline()) {
+               local.sendMessage(color(formattedLegacyMessage));
+            }
+         };
+         if (Bukkit.isPrimaryThread()) {
+            deliver.run();
+         } else {
+            Bukkit.getScheduler().runTask(this.plugin, deliver);
+         }
+         return;
+      }
+      this.enqueueNetworkMessageAsync(targetUuid, "MESSAGE", formattedLegacyMessage, 0.0);
+   }
+
+   /** Schreibt einem Spieler auf einem anderen Server atomar Geld gut und zeigt ihm dort sofort die Nachricht. */
+   public void deliverCrossServerMoneyCredit(UUID targetUuid, double amount, String formattedLegacyMessage) {
+      if (targetUuid == null || !Double.isFinite(amount) || amount <= 0.0) {
+         return;
+      }
+      this.enqueueNetworkMessageAsync(targetUuid, "MONEY_CREDIT", formattedLegacyMessage == null ? "" : formattedLegacyMessage, amount);
+   }
+
+   private void enqueueNetworkMessageAsync(UUID targetUuid, String actionType, String payload, double moneyDelta) {
+      if (!this.isNetworkPresenceReady()) {
+         return;
+      }
+      ExecutorService exec = this.networkMessagingExecutor;
+      if (exec == null || exec.isShutdown()) {
+         return;
+      }
+      final long now = System.currentTimeMillis();
+      exec.execute(() -> {
+         try (Connection conn = this.openConnection();
+              PreparedStatement ps = conn.prepareStatement(
+                 "INSERT INTO `" + NETWORK_MESSAGES_TABLE + "` (`target_uuid`, `action_type`, `payload`, `money_delta`, `created_at`) VALUES (?, ?, ?, ?, ?)"
+              )) {
+            ps.setString(1, targetUuid.toString());
+            ps.setString(2, actionType);
+            ps.setString(3, payload);
+            ps.setDouble(4, moneyDelta);
+            ps.setLong(5, now);
+            ps.executeUpdate();
+         } catch (Exception ex) {
+            this.logBridgeError("Weltweite Nachricht/Gutschrift konnte nicht gespeichert werden.", ex);
+         }
+      });
+   }
+
+   private void tickNetworkPresenceAndMessages() {
+      if (!this.isNetworkPresenceReady() || this.networkPollRunning) {
+         return;
+      }
+      ExecutorService exec = this.networkMessagingExecutor;
+      if (exec == null || exec.isShutdown()) {
+         return;
+      }
+      List<Map.Entry<UUID, String>> localSnapshot = new ArrayList<>();
+      for (Player p : Bukkit.getOnlinePlayers()) {
+         localSnapshot.add(Map.entry(p.getUniqueId(), p.getName()));
+      }
+      final String localServer = this.localServerLabel();
+      final long now = System.currentTimeMillis();
+      final boolean doHeartbeat = !localSnapshot.isEmpty() && (now - this.lastPresenceHeartbeatMs >= 25_000L);
+      final boolean doPresenceFetch = (now - this.lastPresenceFetchMs >= 4_000L);
+      final boolean doCleanup = (now - this.lastMessageCleanupMs >= 300_000L);
+
+      this.networkPollRunning = true;
+      exec.execute(() -> {
+         try (Connection conn = this.openConnection()) {
+            if (doHeartbeat) {
+               this.lastPresenceHeartbeatMs = now;
+               String nowStr = Long.toString(now);
+               try (PreparedStatement ps = conn.prepareStatement(
+                  "INSERT INTO `mpb_player_index` (`uuid`, `player_name`, `timestamp`, `online`, `server_id`) VALUES (?, ?, ?, TRUE, ?) "
+                     + "ON DUPLICATE KEY UPDATE `player_name`=VALUES(`player_name`), `timestamp`=VALUES(`timestamp`), `online`=TRUE, `server_id`=VALUES(`server_id`)"
+               )) {
+                  for (Map.Entry<UUID, String> entry : localSnapshot) {
+                     ps.setString(1, entry.getKey().toString());
+                     ps.setString(2, entry.getValue());
+                     ps.setString(3, nowStr);
+                     ps.setString(4, localServer);
+                     ps.addBatch();
+                  }
+                  ps.executeBatch();
+               }
+            }
+
+            if (doPresenceFetch) {
+               this.lastPresenceFetchMs = now;
+               Map<UUID, NetworkOnlinePlayer> fresh = new LinkedHashMap<>();
+               try (PreparedStatement ps = conn.prepareStatement(
+                  "SELECT `uuid`, `player_name`, `server_id`, `timestamp` FROM `mpb_player_index` WHERE `online` = TRUE"
+               );
+                    ResultSet rs = ps.executeQuery()) {
+                  while (rs.next()) {
+                     String rawUuid = rs.getString(1);
+                     if (rawUuid == null || rawUuid.isBlank()) continue;
+                     UUID id;
+                     try {
+                        id = UUID.fromString(rawUuid.trim());
+                     } catch (IllegalArgumentException ignored) {
+                        continue;
+                     }
+                     String name = rs.getString(2);
+                     String srv = rs.getString(3);
+                     long ts = 0L;
+                     try {
+                        String rawTs = rs.getString(4);
+                        if (rawTs != null && !rawTs.isBlank()) {
+                           ts = Long.parseLong(rawTs.trim());
+                        }
+                     } catch (NumberFormatException ignored) {
+                     }
+                     boolean isLocalSrv = srv != null && srv.equalsIgnoreCase(localServer);
+                     // Veraltete Einträge (z. B. nach Server-Crash) nach 3 Minuten ignorieren
+                     if (ts > 0L && (now - ts) > PRESENCE_STALE_MS) {
+                        continue;
+                     }
+                     if (!isLocalSrv) {
+                        fresh.put(id, new NetworkOnlinePlayer(
+                           id,
+                           (name == null || name.isBlank()) ? id.toString().substring(0, 8) : name.trim(),
+                           (srv == null || srv.isBlank()) ? "Netzwerk" : srv.trim(),
+                           false
+                        ));
+                     }
+                  }
+               }
+               this.networkOnlineCache.clear();
+               this.networkOnlineCache.putAll(fresh);
+            }
+
+            if (!localSnapshot.isEmpty()) {
+               StringBuilder inClause = new StringBuilder();
+               for (int i = 0; i < localSnapshot.size(); i++) {
+                  if (i > 0) inClause.append(',');
+                  inClause.append('?');
+               }
+               List<PendingNetworkMessage> toDeliver = new ArrayList<>();
+               try (PreparedStatement ps = conn.prepareStatement(
+                  "SELECT `id`, `target_uuid`, `action_type`, `payload`, `money_delta` FROM `" + NETWORK_MESSAGES_TABLE
+                     + "` WHERE `target_uuid` IN (" + inClause + ") ORDER BY `id` ASC LIMIT 50"
+               )) {
+                  for (int i = 0; i < localSnapshot.size(); i++) {
+                     ps.setString(i + 1, localSnapshot.get(i).getKey().toString());
+                  }
+                  try (ResultSet rs = ps.executeQuery()) {
+                     while (rs.next()) {
+                        long id = rs.getLong(1);
+                        UUID targetUuid = UUID.fromString(rs.getString(2));
+                        String action = rs.getString(3);
+                        String payload = rs.getString(4);
+                        double delta = rs.getDouble(5);
+                        toDeliver.add(new PendingNetworkMessage(id, targetUuid, action, payload, delta));
+                     }
+                  }
+               }
+               if (!toDeliver.isEmpty()) {
+                  List<PendingNetworkMessage> claimed = new ArrayList<>();
+                  try (PreparedStatement del = conn.prepareStatement("DELETE FROM `" + NETWORK_MESSAGES_TABLE + "` WHERE `id` = ?")) {
+                     for (PendingNetworkMessage msg : toDeliver) {
+                        del.setLong(1, msg.id());
+                        if (del.executeUpdate() == 1) {
+                           claimed.add(msg);
+                        }
+                     }
+                  }
+                  if (!claimed.isEmpty() && this.plugin.isEnabled()) {
+                     Bukkit.getScheduler().runTask(this.plugin, () -> this.deliverClaimedNetworkMessages(claimed));
+                  }
+               }
+            }
+
+            if (doCleanup) {
+               this.lastMessageCleanupMs = now;
+               try (PreparedStatement delOld = conn.prepareStatement("DELETE FROM `" + NETWORK_MESSAGES_TABLE + "` WHERE `created_at` < ?")) {
+                  delOld.setLong(1, now - MESSAGE_TTL_MS);
+                  delOld.executeUpdate();
+               }
+            }
+         } catch (Exception ex) {
+            // Stille Toleranz bei kurzzeitigem DB-Hickup
+         } finally {
+            this.networkPollRunning = false;
+         }
+      });
+   }
+
+   private void deliverClaimedNetworkMessages(List<PendingNetworkMessage> claimed) {
+      EconomyService economy = this.plugin.getEconomyService();
+      for (PendingNetworkMessage msg : claimed) {
+         Player online = Bukkit.getPlayer(msg.targetUuid());
+         if (online == null || !online.isOnline()) {
+            // Spieler ist exakt in diesem Tick gewechselt -> wieder einreihen, damit nichts verloren geht!
+            this.enqueueNetworkMessageAsync(msg.targetUuid(), msg.actionType(), msg.payload(), msg.moneyDelta());
+            continue;
+         }
+         if ("MONEY_CREDIT".equalsIgnoreCase(msg.actionType()) && msg.moneyDelta() > 0.0 && economy != null) {
+            economy.deposit(online, msg.moneyDelta());
+            if (msg.payload() != null && !msg.payload().isBlank()) {
+               online.sendMessage(color(msg.payload()));
+            }
+            try {
+               online.playSound(online.getLocation(), "entity.experience_orb.pickup", 0.75F, 1.25F);
+            } catch (Throwable ignored) {
+            }
+         } else if (msg.payload() != null && !msg.payload().isBlank()) {
+            online.sendMessage(color(msg.payload()));
+            try {
+               online.playSound(online.getLocation(), "block.note_block.chime", 0.65F, 1.3F);
+            } catch (Throwable ignored) {
+            }
+         }
+      }
+   }
+
+   private record PendingNetworkMessage(long id, UUID targetUuid, String actionType, String payload, double moneyDelta) {
    }
 
    public boolean isMoneySyncActive() {
@@ -2130,6 +2462,16 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
          this.moneySyncTask.cancel();
          this.moneySyncTask = null;
       }
+      if (this.networkPresenceTask != null) {
+         this.networkPresenceTask.cancel();
+         this.networkPresenceTask = null;
+      }
+      ExecutorService netExec = this.networkMessagingExecutor;
+      if (netExec != null) {
+         netExec.shutdownNow();
+         this.networkMessagingExecutor = null;
+      }
+      this.networkOnlineCache.clear();
       ExecutorService queryExec = this.moneyQueryExecutor;
       if (queryExec != null) {
          queryExec.shutdownNow();

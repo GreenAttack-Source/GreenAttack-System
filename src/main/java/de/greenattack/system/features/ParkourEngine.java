@@ -132,7 +132,7 @@ public final class ParkourEngine {
       new DifficultyTier(2, "Leicht", "§2", 2.3, 3.1, 2.7, false, false,
          new String[] {"EMERALD_BLOCK", "GREEN_CONCRETE", "BAMBOO_MOSAIC", "MELON"}),
       new DifficultyTier(3, "Normal", "§b", 2.6, 3.4, 3.0, true, false,
-         new String[] {"LIGHT_BLUE_CONCRETE", "PRISMARINE_BRICKS", "PACKED_ICE", "LIGHT_BLUE_WOOL"}),
+         new String[] {"LIGHT_BLUE_CONCRETE", "PRISMARINE_BRICKS", "SEA_LANTERN", "LIGHT_BLUE_WOOL"}),
       new DifficultyTier(4, "Fortgeschritten", "§3", 2.8, 3.6, 3.25, true, false,
          new String[] {"CYAN_CONCRETE", "DIAMOND_BLOCK", "WARPED_PLANKS", "DARK_PRISMARINE"}),
       new DifficultyTier(5, "Knifflig", "§e", 3.0, 3.85, 3.45, true, false,
@@ -165,19 +165,19 @@ public final class ParkourEngine {
       return fixedLevel >= 1 && fixedLevel <= MAX_DIFFICULTY_LEVEL ? tierByLevel(fixedLevel) : tierForScore(score);
    }
 
-   /** Liefert die passende Schwierigkeitsstufe (1 bis 10) anhand der erreichten Sprünge. */
+   /** Liefert die passende Schwierigkeitsstufe (1 bis 10) anhand der erreichten Sprünge (jede Stufe dauert länger als die vorherige). */
    public static DifficultyTier tierForScore(int score) {
       int s = Math.max(0, score);
-      if (s < 5) return TIERS[0];
-      if (s < 10) return TIERS[1];
-      if (s < 16) return TIERS[2];
-      if (s < 23) return TIERS[3];
-      if (s < 31) return TIERS[4];
-      if (s < 41) return TIERS[5];
-      if (s < 53) return TIERS[6];
-      if (s < 68) return TIERS[7];
-      if (s < 85) return TIERS[8];
-      return TIERS[9];
+      if (s < 15) return TIERS[0];   // Stufe 1:  0..14  (15 Sprünge)
+      if (s < 35) return TIERS[1];   // Stufe 2: 15..34  (+20 Sprünge)
+      if (s < 60) return TIERS[2];   // Stufe 3: 35..59  (+25 Sprünge)
+      if (s < 90) return TIERS[3];   // Stufe 4: 60..89  (+30 Sprünge)
+      if (s < 125) return TIERS[4];  // Stufe 5: 90..124 (+35 Sprünge)
+      if (s < 165) return TIERS[5];  // Stufe 6: 125..164 (+40 Sprünge)
+      if (s < 210) return TIERS[6];  // Stufe 7: 165..209 (+45 Sprünge)
+      if (s < 260) return TIERS[7];  // Stufe 8: 210..259 (+50 Sprünge)
+      if (s < 315) return TIERS[8];  // Stufe 9: 260..314 (+55 Sprünge)
+      return TIERS[9];               // Stufe 10: ab 315 Sprüngen
    }
 
    private ParkourEngine() {

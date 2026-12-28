@@ -378,9 +378,9 @@ public final class ClanMenus {
       boolean manage = current.can(me, "kick") || current.can(me, "role_assign");
       for (int index = 0; index < members.size() && index < 45; index++) {
          MemberData member = members.get(index);
-         boolean online = Bukkit.getPlayer(member.uuid) != null;
+         boolean online = this.feature.isMemberOnlineAnywhere(member.uuid);
          boolean lower = current.weight(member) < current.weight(me);
-         List<String> lore = lines("&7Rolle: &f" + current.role(member.clanKey, member.roleKey).name, online ? "&aOnline" : "&7Offline");
+         List<String> lore = lines("&7Rolle: &f" + current.role(member.clanKey, member.roleKey).name, this.feature.memberOnlineStatusLabel(member.uuid));
          if (manage && lower) {
             lore.add("&aKlick zum Verwalten");
          }
@@ -1170,7 +1170,7 @@ public final class ClanMenus {
       ClanSubgroupManager sm = this.feature.subgroups();
       for (int i = 0; i < clanMembers.size() && i < SUBGROUP_SLOTS.length; i++) {
          MemberData m = clanMembers.get(i);
-         boolean online = Bukkit.getPlayer(m.uuid) != null;
+         String onlineLabel = this.feature.memberOnlineStatusLabel(m.uuid);
          ClanSubgroupManager.SubgroupData otherSub = sm.findOtherSubgroupOfPlayer(me.clanKey, m.uuid, existingSubgroupKey);
          final UUID targetId = m.uuid;
          if (otherSub != null) {
@@ -1183,7 +1183,7 @@ public final class ClanMenus {
          }
          this.put(holder, SUBGROUP_SLOTS[i], this.playerHead(m.uuid, m.name, "&a&l" + m.name, lines(
             "&7Rolle: &f" + current.role(me.clanKey, m.roleKey).name,
-            "&7Status: " + (online ? "&aOnline" : "&7Offline"),
+            "&7Status: " + onlineLabel,
             "",
             "&a▸ Klick als Besitzer festlegen")),
             (p, right) -> {
@@ -1303,7 +1303,7 @@ public final class ClanMenus {
          if (idx >= SUBGROUP_SLOTS.length) {
             break;
          }
-         boolean online = Bukkit.getPlayer(m.uuid) != null;
+         String onlineLabel = this.feature.memberOnlineStatusLabel(m.uuid);
          ClanSubgroupManager.SubgroupData otherSub = sm.findOtherSubgroupOfPlayer(me.clanKey, m.uuid, subKey);
          final UUID targetId = m.uuid;
          if (otherSub != null) {
@@ -1316,7 +1316,7 @@ public final class ClanMenus {
          }
          this.put(holder, SUBGROUP_SLOTS[idx++], this.playerHead(m.uuid, m.name, "&a&l" + m.name, lines(
             "&7Rolle: &f" + current.role(me.clanKey, m.roleKey).name,
-            "&7Status: " + (online ? "&aOnline" : "&7Offline"),
+            "&7Status: " + onlineLabel,
             "",
             "&a▸ Klick zum Hinzufügen")),
             (p, right) -> {
@@ -1830,7 +1830,7 @@ public final class ClanMenus {
       int shown = Math.min(12, sortedMembers.size());
       for (int i = 0; i < shown; i++) {
          MemberData m = sortedMembers.get(i);
-         boolean online = Bukkit.getPlayer(m.uuid) != null;
+         boolean online = this.feature.isMemberOnlineAnywhere(m.uuid);
          String roleName = current.role(clanKey, m.roleKey).name;
          memberLore.add((online ? "&a● " : "&8● ") + "&f" + m.name + " &8(" + roleName + ")");
       }

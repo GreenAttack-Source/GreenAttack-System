@@ -415,6 +415,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("playtime", this.playtimeFeature, this.playtimeFeature);
       this.registerFeatureCommand("veinminer", this.oneClickFeature, null);
       this.registerFeatureCommand("pay", this.payFeature, this.payFeature);
+      this.registerFeatureCommand("payall", this.payFeature, this.payFeature);
       this.registerFeatureCommand("payinfo", this.payFeature, this.payFeature);
       this.registerFeatureCommand("eco", this.economyFeature, this.economyFeature);
       this.registerFeatureCommand("balance", this.economyFeature, this.economyFeature);
@@ -1241,7 +1242,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.homeFeature, List.of("home", "sethome", "delhome", "renamehome", "homeadmin"), this.homePermissionsList()),
          new FeatureBinding(this.playtimeFeature, List.of("playtime"), List.of("system.playtime.use", "system.playtime.admin")),
          new FeatureBinding(this.oneClickFeature, List.of("veinminer"), List.of("system.veinminer")),
-         new FeatureBinding(this.payFeature, List.of("pay", "payinfo"), List.of("system.pay", "system.pay.admin")),
+         new FeatureBinding(this.payFeature, List.of("pay", "payall", "payinfo"), List.of("system.pay", "system.payall", "system.pay.admin")),
          new FeatureBinding(this.economyFeature, List.of("eco", "balance", "balancetop"), List.of("system.eco", "system.eco.balance")),
          new FeatureBinding(this.sellFeature, List.of("sell"), List.of("system.sell")),
          new FeatureBinding(this.gamemodeFeature, List.of("gamemode"), List.of("system.gamemode", "system.gamemode.survival", "system.gamemode.creative", "system.gamemode.adventure", "system.gamemode.spectator", "system.gamemode.other", "system.gamemode.admin")),

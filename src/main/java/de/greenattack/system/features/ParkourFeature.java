@@ -992,9 +992,10 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
    }
 
    private void tickActiveRuns() {
-      if (!this.isEnabled() || this.activeRuns.isEmpty()) {
+      if (this.activeRuns.isEmpty()) {
          return;
       }
+      this.expelIntrudersFromParkourBlocks();
       double fallThreshold = this.config == null ? 3.5 : Math.max(1.5, this.config.getDouble("gameplay.fall-threshold", 3.5));
       for (Map.Entry<UUID, ActiveRun> e : new ArrayList<>(this.activeRuns.entrySet())) {
          Player p = Bukkit.getPlayer(e.getKey());
@@ -1169,6 +1170,17 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
 
+      // Fremde Spieler dürfen niemals auf oder durch aktive Parkour-Blöcke anderer Spieler laufen
+      if (this.isIntrudingOnForeignParkourBlock(player.getUniqueId(), to)) {
+         Location safeBelow = this.findSafeLocationBelow(to);
+         if (safeBelow != null) {
+            event.setTo(safeBelow);
+            player.setFallDistance(0.0f);
+            this.send(player, "&eFremde Parkour-Blöcke sind geschützt – du wurdest sicher nach unten teleportiert.");
+         }
+         return;
+      }
+
       ActiveRun run = this.activeRuns.get(player.getUniqueId());
       if (run != null) {
          if (this.isStandingOn(player, to, run.nextBlock)) {
@@ -1205,6 +1217,148 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       if ((onPlate || (this.config != null && this.config.getBoolean("start-hologram.step-to-start", true) && onStartPoint))) {
          this.triggerPlateDifficultyGui(player, to);
       }
+   }
+
+   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+   public void onCreatureSpawnNearParkour(org.bukkit.event.entity.CreatureSpawnEvent event) {
+      if (!this.isEnabled() || this.activeRuns.isEmpty()) {
+         return;
+      }
+      Location loc = event.getLocation();
+      if (loc.getWorld() == null) {
+         return;
+      }
+      if (this.isNearAnyActiveParkourBlock(loc.getWorld().getName(), loc, 4.0)) {
+         event.setCancelled(true);
+      }
+   }
+
+   private boolean isNearAnyActiveParkourBlock(String worldName, Location loc, double horizRadius) {
+      if (worldName == null || loc == null) {
+         return false;
+      }
+      double rSq = horizRadius * horizRadius;
+      for (ActiveRun run : this.activeRuns.values()) {
+         if (run == null || !worldName.equals(run.worldName)) {
+            continue;
+         }
+         if (isNearBlock(loc, run.currentBlock, rSq, 3.0)
+            || isNearBlock(loc, run.nextBlock, rSq, 3.0)
+            || isNearBlock(loc, run.previewBlock, rSq, 3.0)) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   private static boolean isNearBlock(Location loc, BlockPos pos, double horizSq, double maxDy) {
+      if (loc == null || pos == null) {
+         return false;
+      }
+      double dx = loc.getX() - (pos.x() + 0.5);
+      double dz = loc.getZ() - (pos.z() + 0.5);
+      double dy = Math.abs(loc.getY() - (pos.y() + 1.0));
+      return (dx * dx + dz * dz) <= horizSq && dy <= maxDy;
+   }
+
+   private boolean isIntrudingOnForeignParkourBlock(UUID playerId, Location loc) {
+      if (this.activeBlockOwners.isEmpty() || loc == null || loc.getWorld() == null) {
+         return false;
+      }
+      String worldName = loc.getWorld().getName();
+      int bx = loc.getBlockX();
+      int by = loc.getBlockY();
+      int bz = loc.getBlockZ();
+      // Prüft Block direkt unter den Füßen, auf Fußhöhe und Kopfhöhe sowie 1-Block-Umgebung
+      for (int dx = -1; dx <= 1; dx++) {
+         for (int dz = -1; dz <= 1; dz++) {
+            for (int dy = -1; dy <= 1; dy++) {
+               BlockPos p = new BlockPos(bx + dx, by + dy, bz + dz);
+               UUID owner = this.activeBlockOwners.get(p.key(worldName));
+               if (owner != null && !owner.equals(playerId)) {
+                  double distX = Math.abs(loc.getX() - (p.x() + 0.5));
+                  double distZ = Math.abs(loc.getZ() - (p.z() + 0.5));
+                  double yRel = loc.getY() - p.y();
+                  if (distX <= 1.05 && distZ <= 1.05 && yRel >= -0.3 && yRel <= 2.2) {
+                     return true;
+                  }
+               }
+            }
+         }
+      }
+      return false;
+   }
+
+   private void expelIntrudersFromParkourBlocks() {
+      if (this.activeBlockOwners.isEmpty()) {
+         return;
+      }
+      for (ActiveRun run : new ArrayList<>(this.activeRuns.values())) {
+         if (run == null) {
+            continue;
+         }
+         World world = Bukkit.getWorld(run.worldName);
+         if (world == null) {
+            continue;
+         }
+         for (BlockPos pos : new BlockPos[] {run.currentBlock, run.nextBlock, run.previewBlock}) {
+            if (pos == null) {
+               continue;
+            }
+            Location center = new Location(world, pos.x() + 0.5, pos.y() + 1.2, pos.z() + 0.5);
+            for (Entity entity : world.getNearbyEntities(center, 1.35, 1.8, 1.35)) {
+               if (entity instanceof Player other) {
+                  if (other.getUniqueId().equals(run.playerId) || other.getGameMode() == GameMode.SPECTATOR) {
+                     continue;
+                  }
+                  if (this.activeRuns.containsKey(other.getUniqueId())) {
+                     continue;
+                  }
+                  Location safeBelow = this.findSafeLocationBelow(other.getLocation());
+                  if (safeBelow != null) {
+                     other.teleport(safeBelow);
+                     other.setFallDistance(0.0f);
+                     this.send(other, "&eFremde Parkour-Blöcke sind geschützt – du wurdest sicher nach unten teleportiert.");
+                  }
+               } else if (entity instanceof org.bukkit.entity.LivingEntity living
+                  && !(entity instanceof org.bukkit.entity.ArmorStand)) {
+                  Location safeBelow = this.findSafeLocationBelow(living.getLocation());
+                  if (safeBelow != null) {
+                     living.teleport(safeBelow);
+                     living.setFallDistance(0.0f);
+                  } else {
+                     living.remove();
+                  }
+               }
+            }
+         }
+      }
+   }
+
+   private Location findSafeLocationBelow(Location from) {
+      if (from == null || from.getWorld() == null) {
+         return null;
+      }
+      World world = from.getWorld();
+      int bx = from.getBlockX();
+      int bz = from.getBlockZ();
+      int minY = world.getMinHeight();
+      String worldName = world.getName();
+      for (int y = from.getBlockY() - 2; y >= minY; y--) {
+         Block ground = world.getBlockAt(bx, y, bz);
+         if (ground.getType().isSolid() && !this.activeBlockOwners.containsKey(new BlockPos(bx, y, bz).key(worldName))) {
+            Block head1 = world.getBlockAt(bx, y + 1, bz);
+            Block head2 = world.getBlockAt(bx, y + 2, bz);
+            if (!head1.getType().isSolid() && !head2.getType().isSolid()) {
+               return new Location(world, bx + 0.5, y + 1.0, bz + 0.5, from.getYaw(), from.getPitch());
+            }
+         }
+      }
+      Location plateRet = this.getPlateReturnLocation();
+      if (plateRet != null && plateRet.getWorld() != null) {
+         return plateRet.clone();
+      }
+      return world.getSpawnLocation().clone();
    }
 
    private void triggerPlateDifficultyGui(Player player, Location plateStepLoc) {
@@ -1978,11 +2132,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       player.openInventory(inv);
    }
 
-   // ------------------------------------------------------------------ 4-Reihen Schwierigkeits-Auswahl-GUI (/pk start)
+   // ------------------------------------------------------------------ 5-Reihen Schwierigkeits-Auswahl-GUI (/pk start)
 
    private static final int[] DIFFICULTY_SLOTS = {
-      11, 12, 13, 14, 15,
-      20, 21, 22, 23, 24
+      20, 21, 22, 23, 24,
+      29, 30, 31, 32, 33
    };
 
    private void openDifficultyGui(Player player, Location returnLocOverride, boolean startedFromPlate) {
@@ -1990,27 +2144,47 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          return;
       }
       TopHolder holder = new TopHolder();
-      Inventory inv = Bukkit.createInventory(holder, 36, "§8✦ §a§lParkour §8» §eSchwierigkeit");
+      Inventory inv = Bukkit.createInventory(holder, 45, "§8✦ §a§lParkour §8» §eSchwierigkeit");
       holder.inventory = inv;
 
       ItemStack darkPane = guiItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of(), false);
-      ItemStack greenPane = guiItem(Material.LIME_STAINED_GLASS_PANE, " ", List.of(), false);
-      for (int i = 0; i < 36; i++) inv.setItem(i, darkPane);
-      inv.setItem(3, greenPane);
-      inv.setItem(5, greenPane);
+      ItemStack limeHintLeft = guiItem(Material.LIME_STAINED_GLASS_PANE, "§a§l▶ Normaler Parkour (Dynamisch) ▶", List.of(
+         "§7Klicke hier oder auf den Stern in der Mitte,",
+         "§7um direkt den normalen Parkour zu starten!"
+      ), true);
+      ItemStack limeHintRight = guiItem(Material.LIME_STAINED_GLASS_PANE, "§a§l◀ Normaler Parkour (Dynamisch) ◀", List.of(
+         "§7Klicke hier oder auf den Stern in der Mitte,",
+         "§7um direkt den normalen Parkour zu starten!"
+      ), true);
+      for (int i = 0; i < 45; i++) inv.setItem(i, darkPane);
 
       ScoreEntry own = this.scores.get(player.getUniqueId());
       int best = own == null ? 0 : own.bestScore();
       String bestTime = (own == null || own.bestTimeMs() <= 0L) ? "00:00.0" : ParkourEngine.formatDurationMs(own.bestTimeMs());
-      inv.setItem(4, guiItem(Material.NETHER_STAR, "§a§l✦ ENDLOS-PARKOUR STARTEN ✦", List.of(
-         "§8§m────────────────────────",
-         "§7Wähle deine Wunsch-Stufe (§f1§7–§f10§7)",
-         "§7oder starte im §aDynamisch-Modus§7!",
+
+      Runnable startDynamicAction = () -> {
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.75f, 1.3f);
+         player.closeInventory();
+         this.startRun(player, returnLocOverride, 0, startedFromPlate);
+      };
+
+      // Große, unübersehbare Haupt-Kachel ganz oben mittig für den normalen Dynamisch-Parkour!
+      putGui(holder, 3, limeHintLeft, startDynamicAction);
+      putGui(holder, 4, guiItem(Material.NETHER_STAR, "§a§l★ NORMALER PARKOUR §e§l(DYNAMISCH) §a§l★", List.of(
+         "§8§m──────────────────────────────",
+         "§e§l★ EMPFOHLEN FÜR ALLE SPIELER! ★",
+         "",
+         "§7Startet entspannt auf §aStufe 1",
+         "§7und wird automatisch mit jedem",
+         "§7Meilenstein schwerer (§a1 §7→ §4§l10§7)!",
          "",
          "§7Dein Rekord: §a" + ParkourEngine.formatInt(best) + " Sprünge §8| §e" + bestTime,
-         "§8§m────────────────────────"
-      ), true));
+         "§8§m──────────────────────────────",
+         "§a§l▶ HIER KLICKEN ZUM STARTEN! ◀"
+      ), true), startDynamicAction);
+      putGui(holder, 5, limeHintRight, startDynamicAction);
 
+      // Optionale Direkt-Auswahl einzelner Stufen (1..10) in Reihe 3 & 4
       List<ParkourEngine.DifficultyTier> tiers = ParkourEngine.allTiers();
       for (int i = 0; i < tiers.size() && i < DIFFICULTY_SLOTS.length; i++) {
          ParkourEngine.DifficultyTier tier = tiers.get(i);
@@ -2027,7 +2201,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             "§7Sprung-Art: " + verticalInfo,
             "§7Modus: §eFeste Stufe " + level + "/10",
             "§8§m────────────────────────",
-            "§a▸ Klick zum Starten auf Stufe " + level + "!"
+            "§e▸ Klick für Trainings-Start auf Stufe " + level
          ), level == ParkourEngine.MAX_DIFFICULTY_LEVEL);
          putGui(holder, DIFFICULTY_SLOTS[i], btn, () -> {
             player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f + level * 0.08f);
@@ -2036,25 +2210,12 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          });
       }
 
-      putGui(holder, 30, guiItem(Material.EXPERIENCE_BOTTLE, "§a§l★ Dynamisch §8(§eStufe 1 → 10§8)", List.of(
-         "§8§m────────────────────────",
-         "§7Startet entspannt auf §aStufe 1",
-         "§7und steigert sich automatisch",
-         "§7bis §4§lStufe 10 (Legende)§7!",
-         "§8§m────────────────────────",
-         "§a▸ Klick zum Starten!"
-      ), true), () -> {
-         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.75f, 1.3f);
-         player.closeInventory();
-         this.startRun(player, returnLocOverride, 0, startedFromPlate);
-      });
-
-      putGui(holder, 31, guiItem(Material.GOLD_BLOCK, "§6§lTop-Rangliste", List.of("§7Öffnet das §e/parkour top §7Podium-GUI"), false), () -> {
+      putGui(holder, 39, guiItem(Material.GOLD_BLOCK, "§6§lTop-Rangliste", List.of("§7Öffnet das §e/parkour top §7Podium-GUI"), false), () -> {
          player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
          this.openTopGui(player, SortMode.BEST, 1);
       });
 
-      putGui(holder, 32, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
+      putGui(holder, 41, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
 
       player.openInventory(inv);
    }

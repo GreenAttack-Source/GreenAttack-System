@@ -124,8 +124,11 @@ commands:
     description: Setzt die aktuelle Welt als Server-Hauptwelt für den nächsten Neustart.
     usage: /haupt-world
   pay:
-    description: Sendet Geld an einen Spieler auf diesem Paper-Server.
+    description: Sendet Geld weltweit an einen Spieler im Netzwerk.
     usage: /pay <Spieler> <Betrag|1k|1m>
+  payall:
+    description: Sendet jedem Online-Spieler weltweit denselben Betrag.
+    usage: /payall <Betrag|1k|1m>
   payinfo:
     description: Zeigt die letzten lokalen Economy-Zahlungen.
     usage: /payinfo [Anzahl]
@@ -701,7 +704,12 @@ permissions:
       system.gamemode.spectator: true
       system.gamemode.other: true
   system.pay:
-    description: Allows sending money to online players on this Paper server.
+    description: Allows sending money to players across the network.
+    default: false
+    children:
+      system.payall: true
+  system.payall:
+    description: Allows paying every online player across the network with /payall.
     default: false
   system.pay.admin:
     description: Allows viewing the local payment log with /payinfo.
