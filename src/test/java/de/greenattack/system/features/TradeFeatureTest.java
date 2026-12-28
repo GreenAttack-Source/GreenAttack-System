@@ -39,4 +39,19 @@ final class TradeFeatureTest {
       assertTrue(Double.isNaN(TradeFeature.parseMoneyInput("abc")));
       assertTrue(Double.isNaN(TradeFeature.parseMoneyInput("10x")));
    }
+
+   @Test
+   void stackSplitAndBottomOnlyDragHelpersWorkAccurately() {
+      assertEquals(0, TradeFeature.computeHalfPickup(0));
+      assertEquals(1, TradeFeature.computeHalfPickup(1));
+      assertEquals(1, TradeFeature.computeHalfPickup(2));
+      assertEquals(2, TradeFeature.computeHalfPickup(3));
+      assertEquals(32, TradeFeature.computeHalfPickup(64));
+      assertEquals(32, TradeFeature.computeHalfPickup(63));
+
+      assertTrue(TradeFeature.isBottomOnlyDrag(java.util.Set.of(54, 55, 80), 54));
+      assertFalse(TradeFeature.isBottomOnlyDrag(java.util.Set.of(0, 54), 54));
+      assertFalse(TradeFeature.isBottomOnlyDrag(java.util.Set.of(5, 6), 54));
+      assertFalse(TradeFeature.isBottomOnlyDrag(java.util.Set.of(), 54));
+   }
 }

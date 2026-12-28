@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -79,6 +80,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
    private static final Set<Integer> LEFT_SLOT_SET = Set.of(0, 1, 2, 3, 9, 10, 11, 12, 18, 19, 20, 21, 27, 28, 29, 30);
 
    private static final int SLOT_MY_MONEY = 36;
+   private static final int SLOT_SORT = 37;
    private static final int SLOT_MY_READY = 45;
    private static final int SLOT_CANCEL = 46;
    private static final int SLOT_PARTNER_MONEY = 44;
@@ -188,6 +190,24 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          }
       }
       return -1;
+   }
+
+   /** Berechnet die exakte Anzahl, die bei einem Rechtsklick auf einen Stapel (ohne Cursor-Item) aufgenommen wird (Hälfte aufgerundet). */
+   public static int computeHalfPickup(int stackAmount) {
+      return stackAmount <= 0 ? 0 : (stackAmount + 1) / 2;
+   }
+
+   /** Prüft, ob ein Drag-Event ausschließlich im eigenen unteren Inventar stattfindet und daher nativ erlaubt werden darf. */
+   public static boolean isBottomOnlyDrag(Set<Integer> rawSlots, int topInventorySize) {
+      if (rawSlots == null || rawSlots.isEmpty()) {
+         return false;
+      }
+      for (int slot : rawSlots) {
+         if (slot < topInventorySize) {
+            return false;
+         }
+      }
+      return true;
    }
 
    public static double adjustAmount(double current, double delta, double maxAllowed) {
@@ -466,9 +486,25 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       }
 
       ItemStack dark = this.makeItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of());
-      for (int s : new int[]{37, 38, 39, 41, 42, 43, 47, 48, 50, 51, 52}) {
+      for (int s : new int[]{38, 39, 41, 42, 43, 47, 48, 50, 51, 52}) {
          inv.setItem(s, dark.clone());
       }
+
+      inv.setItem(SLOT_SORT, this.makeItem(
+         Material.HOPPER,
+         "&b&l⇅ Sortieren & Stapeln",
+         List.of(
+            "&8────────────────────────",
+            "&a▸ Linksklick: &fDeine Handels-Slots sortieren",
+            "&b▸ Rechtsklick: &fDein Inventar sortieren",
+            "",
+            "&7Steuerung für einzelne Items:",
+            "&f• Rechtsklick: &71 Item ablegen / Stapel halbieren",
+            "&f• Shift + Rechtsklick: &71 Item direkt rein/raus",
+            "&f• Shift + Linksklick: &7Ganzen Stapel rein/raus",
+            "&8────────────────────────"
+         )
+      ));
 
       EconomyService eco = this.plugin.getEconomyService();
       double viewerBalance = (viewer != null && eco != null) ? eco.balance(viewer) : 0.0;
@@ -529,6 +565,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
    // ------------------------------------------------------------------ Amboss-GUI für freie Geldeingabe
 
    private void openMoneyAnvil(Player player, TradeSession session) {
+      this.returnCursorSafely(player);
       UUID id = player.getUniqueId();
       EconomyService eco = this.plugin.getEconomyService();
       double balance = eco != null ? eco.balance(player) : 0.0;
@@ -751,6 +788,10 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       this.activeSessions.remove(session.playerA);
       this.activeSessions.remove(session.playerB);
 
+      // Eventuell noch gehaltene Cursor-Items sicher zurücklegen
+      this.returnCursorSafely(a);
+      this.returnCursorSafely(b);
+
       // Items sicher übergeben (A bekommt itemsB, B bekommt itemsA)
       this.giveItemsSafely(a, session.itemsB);
       this.giveItemsSafely(b, session.itemsA);
@@ -802,6 +843,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       if (trackedAnvil != null) {
          this.clearAnvilSafely(trackedAnvil, player);
       }
+      this.returnCursorSafely(player);
       this.giveItemsSafely(player, returnItems);
 
       Inventory top = player.getOpenInventory().getTopInventory();
@@ -1078,71 +1120,194 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
          event.setCancelled(true);
          return;
       }
-      event.setCancelled(true);
 
       int rawSlot = event.getRawSlot();
+      ClickType click = event.getClick();
 
-      // Klick im eigenen Spielerinventar -> Item in nächsten freien linken Handels-Slot legen!
-      if (event.getClickedInventory() == event.getView().getBottomInventory()) {
-         ItemStack clicked = event.getCurrentItem();
-         if (clicked == null || clicked.getType().isAir()) {
-            return;
-         }
-         ItemStack[] myItems = session.ownItems(id);
-         int freeIdx = -1;
-         for (int i = 0; i < myItems.length; i++) {
-            if (myItems[i] == null || myItems[i].getType().isAir()) {
-               freeIdx = i;
-               break;
-            }
-         }
-         if (freeIdx < 0) {
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
-            this.send(player, "&eAlle 16 Handels-Slots sind bereits belegt.");
-            return;
-         }
-         myItems[freeIdx] = clicked.clone();
-         event.getClickedInventory().setItem(event.getSlot(), null);
-         this.invalidateReadiness(session);
-         this.renderSession(session);
-         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 1.2f);
+      // Doppelklick (COLLECT_TO_CURSOR) immer blockieren, damit keine Partner- oder GUI-Items eingesaugt werden
+      if (click == ClickType.DOUBLE_CLICK) {
+         event.setCancelled(true);
          return;
       }
+
+      // Klick im eigenen unteren Spielerinventar:
+      // - Shift+Linksklick: ganzer Stapel direkt in die Handels-Slots
+      // - Shift+Rechtsklick: genau 1 Item (z. B. 1 Brot) direkt in die Handels-Slots
+      // - Normale Klicks (Links/Rechts/Zahlen/Tausch): nativ erlaubt zum Teilen & Sortieren im eigenen Inventar!
+      if (event.getClickedInventory() == event.getView().getBottomInventory()) {
+         if (click == ClickType.SHIFT_LEFT || click == ClickType.SHIFT_RIGHT) {
+            event.setCancelled(true);
+            ItemStack clicked = event.getCurrentItem();
+            if (clicked == null || clicked.getType().isAir()) {
+               return;
+            }
+            int wantToMove = click == ClickType.SHIFT_RIGHT ? 1 : clicked.getAmount();
+            ItemStack[] myItems = session.ownItems(id);
+            int moved = this.addAmountToOfferSlots(myItems, clicked, wantToMove);
+            if (moved <= 0) {
+               player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+               this.send(player, "&eAlle 16 Handels-Slots sind bereits belegt.");
+               return;
+            }
+            int remaining = clicked.getAmount() - moved;
+            event.getClickedInventory().setItem(event.getSlot(), remaining <= 0 ? null : withAmount(clicked, remaining));
+            this.invalidateReadiness(session);
+            this.renderSession(session);
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 1.2f);
+            return;
+         }
+         // Normales Aufnehmen, Halbieren, 1 Item ablegen & Umsortieren im eigenen Inventar nativ erlauben!
+         return;
+      }
+
+      event.setCancelled(true);
 
       if (event.getClickedInventory() != top) {
          return;
       }
 
-      // Klick auf eigenes linkes Angebot -> Item zurück ins eigene Inventar nehmen!
+      // Klick auf einen der eigenen 16 linken Handels-Slots:
+      // Unterstützt einzelnes Ablegen (Rechtsklick = 1 Item), Halbieren, Tauschen/Sortieren, Hotbar-Swap & Shift-Rückgabe!
       if (LEFT_SLOT_SET.contains(rawSlot)) {
          int idx = leftSlotToIndex(rawSlot);
+         if (idx < 0) {
+            return;
+         }
          ItemStack[] myItems = session.ownItems(id);
-         if (idx >= 0 && myItems[idx] != null && !myItems[idx].getType().isAir()) {
-            ItemStack returning = myItems[idx];
-            myItems[idx] = null;
-            Map<Integer, ItemStack> overflow = player.getInventory().addItem(returning);
-            if (!overflow.isEmpty()) {
-               List<ItemStack> extras = new ArrayList<>();
-               for (ItemStack extra : overflow.values()) {
-                  if (extra != null && !extra.getType().isAir()) {
-                     extras.add(extra.clone());
-                  }
+         ItemStack slotItem = myItems[idx];
+         if (slotItem != null && slotItem.getType().isAir()) {
+            slotItem = null;
+         }
+         ItemStack cursor = player.getItemOnCursor();
+         if (cursor != null && cursor.getType().isAir()) {
+            cursor = null;
+         }
+
+         boolean changed = false;
+
+         if (click == ClickType.SHIFT_LEFT) {
+            if (slotItem != null) {
+               myItems[idx] = null;
+               this.returnSingleStackToInventory(player, slotItem);
+               changed = true;
+            }
+         } else if (click == ClickType.SHIFT_RIGHT) {
+            if (slotItem != null) {
+               ItemStack one = withAmount(slotItem, 1);
+               int remain = slotItem.getAmount() - 1;
+               myItems[idx] = remain <= 0 ? null : withAmount(slotItem, remain);
+               this.returnSingleStackToInventory(player, one);
+               changed = true;
+            }
+         } else if (click == ClickType.NUMBER_KEY) {
+            int hotbar = event.getHotbarButton();
+            if (hotbar >= 0 && hotbar < 9) {
+               ItemStack hotbarItem = player.getInventory().getItem(hotbar);
+               if (hotbarItem != null && hotbarItem.getType().isAir()) {
+                  hotbarItem = null;
                }
-               if (!extras.isEmpty()) {
-                  this.addToClaimBox(id, extras);
-                  this.sendClaimNotice(player, extras.size(), true);
+               if (slotItem != null || hotbarItem != null) {
+                  myItems[idx] = hotbarItem == null ? null : hotbarItem.clone();
+                  player.getInventory().setItem(hotbar, slotItem == null ? null : slotItem.clone());
+                  changed = true;
                }
             }
+         } else if (click == ClickType.LEFT) {
+            if (cursor == null) {
+               if (slotItem != null) {
+                  player.setItemOnCursor(slotItem.clone());
+                  myItems[idx] = null;
+                  changed = true;
+               }
+            } else if (slotItem == null) {
+               myItems[idx] = cursor.clone();
+               player.setItemOnCursor(null);
+               changed = true;
+            } else if (slotItem.isSimilar(cursor)) {
+               int space = slotItem.getMaxStackSize() - slotItem.getAmount();
+               if (space > 0) {
+                  int add = Math.min(space, cursor.getAmount());
+                  slotItem.setAmount(slotItem.getAmount() + add);
+                  int rem = cursor.getAmount() - add;
+                  player.setItemOnCursor(rem <= 0 ? null : withAmount(cursor, rem));
+                  changed = true;
+               }
+            } else {
+               myItems[idx] = cursor.clone();
+               player.setItemOnCursor(slotItem.clone());
+               changed = true;
+            }
+         } else if (click == ClickType.RIGHT) {
+            if (cursor == null) {
+               if (slotItem != null) {
+                  int take = computeHalfPickup(slotItem.getAmount());
+                  int stay = slotItem.getAmount() - take;
+                  player.setItemOnCursor(withAmount(slotItem, take));
+                  myItems[idx] = stay <= 0 ? null : withAmount(slotItem, stay);
+                  changed = true;
+               }
+            } else if (slotItem == null) {
+               myItems[idx] = withAmount(cursor, 1);
+               int rem = cursor.getAmount() - 1;
+               player.setItemOnCursor(rem <= 0 ? null : withAmount(cursor, rem));
+               changed = true;
+            } else if (slotItem.isSimilar(cursor)) {
+               if (slotItem.getAmount() < slotItem.getMaxStackSize()) {
+                  slotItem.setAmount(slotItem.getAmount() + 1);
+                  int rem = cursor.getAmount() - 1;
+                  player.setItemOnCursor(rem <= 0 ? null : withAmount(cursor, rem));
+                  changed = true;
+               }
+            } else {
+               myItems[idx] = cursor.clone();
+               player.setItemOnCursor(slotItem.clone());
+               changed = true;
+            }
+         }
+
+         if (changed) {
             this.invalidateReadiness(session);
             this.renderSession(session);
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 0.9f);
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.55f, 1.1f);
+         }
+         return;
+      }
+
+      // Sortieren & Stapeln: Linksklick = Handels-Slots, Rechtsklick = Eigenes Inventar (Slots 9..35)
+      if (rawSlot == SLOT_SORT) {
+         this.returnCursorSafely(player);
+         if (click == ClickType.RIGHT || click == ClickType.SHIFT_RIGHT) {
+            PlayerInventory pInv = player.getInventory();
+            ItemStack[] mainSlots = new ItemStack[27];
+            for (int i = 0; i < 27; i++) {
+               mainSlots[i] = pInv.getItem(i + 9);
+            }
+            boolean sorted = this.sortAndCompactSlots(mainSlots);
+            if (sorted) {
+               for (int i = 0; i < 27; i++) {
+                  pInv.setItem(i + 9, mainSlots[i]);
+               }
+               player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.65f, 1.35f);
+            } else {
+               player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.5f, 0.95f);
+            }
+            return;
+         }
+         ItemStack[] myItems = session.ownItems(id);
+         if (this.sortAndCompactSlots(myItems)) {
+            this.invalidateReadiness(session);
+            this.renderSession(session);
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.65f, 1.35f);
+         } else {
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.5f, 0.95f);
          }
          return;
       }
 
       // Geld über Amboss-GUI frei eingeben (Rechts-/Mittelklick setzt direkt auf 0)
       if (rawSlot == SLOT_MY_MONEY) {
-         if (event.getClick() == ClickType.RIGHT || event.getClick() == ClickType.SHIFT_RIGHT || event.getClick() == ClickType.MIDDLE) {
+         this.returnCursorSafely(player);
+         if (click == ClickType.RIGHT || click == ClickType.SHIFT_RIGHT || click == ClickType.MIDDLE) {
             double cur = session.isA(id) ? session.moneyA : session.moneyB;
             if (cur > 0.0) {
                if (session.isA(id)) session.moneyA = 0.0; else session.moneyB = 0.0;
@@ -1159,6 +1324,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
 
       // Bereit umschalten
       if (rawSlot == SLOT_MY_READY) {
+         this.returnCursorSafely(player);
          if (session.isA(id)) {
             session.readyA = !session.readyA;
          } else {
@@ -1177,6 +1343,7 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
       }
 
       if (rawSlot == SLOT_CANCEL) {
+         this.returnCursorSafely(player);
          this.cancelSession(session, "&eHandel wurde von &f" + player.getName() + " &eabgebrochen.");
       }
    }
@@ -1184,12 +1351,156 @@ public final class TradeFeature extends FeatureModule implements CommandExecutor
    @EventHandler
    public void onInventoryDrag(InventoryDragEvent event) {
       Inventory top = event.getView().getTopInventory();
-      if (top.getHolder() instanceof TradeHolder) {
-         event.setCancelled(true);
+      if (top.getHolder() instanceof TradeHolder holder) {
+         if (holder.session.finished || !isBottomOnlyDrag(event.getRawSlots(), top.getSize())) {
+            event.setCancelled(true);
+         }
          return;
       }
       if (event.getWhoClicked() instanceof Player player && top == this.moneyAnvils.get(player.getUniqueId())) {
          event.setCancelled(true);
+      }
+   }
+
+   private static ItemStack withAmount(ItemStack template, int amount) {
+      ItemStack copy = template.clone();
+      copy.setAmount(amount);
+      return copy;
+   }
+
+   private int addAmountToOfferSlots(ItemStack[] slots, ItemStack source, int maxToMove) {
+      if (slots == null || source == null || source.getType().isAir() || maxToMove <= 0) {
+         return 0;
+      }
+      int remaining = Math.min(maxToMove, source.getAmount());
+      int maxStack = Math.max(1, source.getMaxStackSize());
+
+      // 1. Zuerst in passende bestehende Stapel auffüllen
+      for (int i = 0; i < slots.length && remaining > 0; i++) {
+         ItemStack existing = slots[i];
+         if (existing != null && !existing.getType().isAir() && existing.isSimilar(source)) {
+            int space = maxStack - existing.getAmount();
+            if (space > 0) {
+               int add = Math.min(space, remaining);
+               existing.setAmount(existing.getAmount() + add);
+               remaining -= add;
+            }
+         }
+      }
+
+      // 2. Danach leere Handels-Slots befüllen
+      for (int i = 0; i < slots.length && remaining > 0; i++) {
+         if (slots[i] == null || slots[i].getType().isAir()) {
+            int place = Math.min(maxStack, remaining);
+            slots[i] = withAmount(source, place);
+            remaining -= place;
+         }
+      }
+
+      return Math.min(maxToMove, source.getAmount()) - remaining;
+   }
+
+   private boolean sortAndCompactSlots(ItemStack[] slots) {
+      if (slots == null || slots.length == 0) {
+         return false;
+      }
+      ItemStack[] before = new ItemStack[slots.length];
+      for (int i = 0; i < slots.length; i++) {
+         before[i] = (slots[i] == null || slots[i].getType().isAir()) ? null : slots[i].clone();
+      }
+
+      List<ItemStack> compacted = new ArrayList<>();
+      for (ItemStack item : before) {
+         if (item == null || item.getType().isAir()) {
+            continue;
+         }
+         int remaining = item.getAmount();
+         int maxStack = Math.max(1, item.getMaxStackSize());
+         for (ItemStack existing : compacted) {
+            if (remaining <= 0) {
+               break;
+            }
+            if (existing.isSimilar(item)) {
+               int space = maxStack - existing.getAmount();
+               if (space > 0) {
+                  int add = Math.min(space, remaining);
+                  existing.setAmount(existing.getAmount() + add);
+                  remaining -= add;
+               }
+            }
+         }
+         while (remaining > 0) {
+            int put = Math.min(maxStack, remaining);
+            compacted.add(withAmount(item, put));
+            remaining -= put;
+         }
+      }
+
+      compacted.sort(Comparator
+         .comparing((ItemStack is) -> is.getType().name())
+         .thenComparing(this::sortDisplayKey, String.CASE_INSENSITIVE_ORDER)
+         .thenComparing(Comparator.comparingInt(ItemStack::getAmount).reversed()));
+
+      for (int i = 0; i < slots.length; i++) {
+         slots[i] = i < compacted.size() ? compacted.get(i) : null;
+      }
+
+      for (int i = 0; i < slots.length; i++) {
+         ItemStack a = before[i];
+         ItemStack b = slots[i];
+         if (a == null && b == null) {
+            continue;
+         }
+         if (a == null || b == null || !a.equals(b)) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   private String sortDisplayKey(ItemStack item) {
+      if (item == null || !item.hasItemMeta()) {
+         return "";
+      }
+      ItemMeta meta = item.getItemMeta();
+      if (meta == null || !meta.hasDisplayName()) {
+         return "";
+      }
+      Component comp = meta.displayName();
+      return comp == null ? "" : LEGACY.serialize(comp);
+   }
+
+   private void returnCursorSafely(Player player) {
+      if (player == null) {
+         return;
+      }
+      ItemStack cursor = player.getItemOnCursor();
+      if (cursor == null || cursor.getType().isAir()) {
+         return;
+      }
+      player.setItemOnCursor(null);
+      if (this.isAnvilDummy(cursor)) {
+         return;
+      }
+      this.returnSingleStackToInventory(player, cursor);
+   }
+
+   private void returnSingleStackToInventory(Player player, ItemStack stack) {
+      if (player == null || stack == null || stack.getType().isAir()) {
+         return;
+      }
+      Map<Integer, ItemStack> overflow = player.getInventory().addItem(stack);
+      if (!overflow.isEmpty()) {
+         List<ItemStack> extras = new ArrayList<>();
+         for (ItemStack extra : overflow.values()) {
+            if (extra != null && !extra.getType().isAir()) {
+               extras.add(extra.clone());
+            }
+         }
+         if (!extras.isEmpty()) {
+            this.addToClaimBox(player.getUniqueId(), extras);
+            this.sendClaimNotice(player, extras.size(), true);
+         }
       }
    }
 
