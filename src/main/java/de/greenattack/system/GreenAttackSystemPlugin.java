@@ -47,6 +47,7 @@ import de.greenattack.system.features.RankFeature;
 import de.greenattack.system.features.RtpFeature;
 import de.greenattack.system.features.SellFeature;
 import de.greenattack.system.features.SpawnFeature;
+import de.greenattack.system.features.SpawnerBreakFeature;
 import de.greenattack.system.features.TeleportFeature;
 import io.papermc.paper.event.player.PlayerServerFullCheckEvent;
 import java.io.IOException;
@@ -94,7 +95,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private static final Set<String> CURRENT_FEATURE_FOLDERS = Set.of(
       "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "cookieclicker", "create-cmds", "daily", "db", "discordsync", "duel", "economy", "enderchest",
       "fly", "gamemode", "geldmeta", "home", "inventory", "isign", "kit", "konto", "kristall", "kristallshop", "links", "market",
-      "monitoring", "msg", "mysqlplayerbridge", "news", "parkour", "playtime", "pvp", "quests", "rank", "rtp", "sell", "spawn", "teleportsystem", "trade", "veinminer"
+      "monitoring", "msg", "mysqlplayerbridge", "news", "parkour", "playtime", "pvp", "quests", "rank", "rtp", "sell", "spawn", "spawnerbreak", "teleportsystem", "trade", "veinminer"
    );
    private static final String DEFAULT_BYPASS_PERMISSION = "system.playerlimitbreak";
    private static final String ADMIN_BYPASS_PERMISSION = "system.playerlimitbreak.admin";
@@ -139,6 +140,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private QuestFeature questFeature;
    private TradeFeature tradeFeature;
    private LinksFeature linksFeature;
+   private SpawnerBreakFeature spawnerBreakFeature;
    private UpdateChecker updateChecker;
    private HelpMenuGui helpMenuGui;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
@@ -399,6 +401,11 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          this.linksFeature = new LinksFeature(this);
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"LinksFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.spawnerBreakFeature = new SpawnerBreakFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"SpawnerBreakFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
       this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
       this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
@@ -747,6 +754,10 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
    public OneClickFeature getOneClickFeature() {
       return this.oneClickFeature;
+   }
+
+   public SpawnerBreakFeature getSpawnerBreakFeature() {
+      return this.spawnerBreakFeature;
    }
 
    public boolean isPlayerInClan(UUID playerId, String clanKey) {
@@ -1267,6 +1278,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.questFeature, List.of("quests"), List.of("system.quests.use", "system.quests.admin")),
          new FeatureBinding(this.tradeFeature, List.of("trade"), List.of("system.trade.use")),
          new FeatureBinding(this.linksFeature, List.of("links"), List.of("system.links.use", "system.links.admin")),
+         new FeatureBinding(this.spawnerBreakFeature, List.of(), List.of()),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
       );
@@ -1574,6 +1586,7 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       count += this.reloadModule(this.questFeature, () -> this.questFeature.reloadFeature(), failed);
       count += this.reloadModule(this.tradeFeature, () -> this.tradeFeature.reloadFeature(), failed);
       count += this.reloadModule(this.linksFeature, () -> this.linksFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.spawnerBreakFeature, () -> this.spawnerBreakFeature.reloadFeature(), failed);
 
       this.reloadSafely("Feature-Commands", this::syncEnabledFeatures, failed);
       this.reloadSafely("Placeholders", this::syncPlaceholderExpansions, failed);

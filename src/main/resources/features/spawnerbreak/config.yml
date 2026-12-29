@@ -1,0 +1,36 @@
+# ==============================================================
+# GreenAttack-System – Spawner Break (Behutsamkeit / Silk Touch)
+# ==============================================================
+
+# Feature komplett aktivieren (true) oder deaktivieren (false)
+enabled: true
+
+# Braucht man zum Abbauen von Spawnern mit Behutsamkeit eine Berechtigung?
+# false = Jeder Spieler darf Spawner mit Behutsamkeit abbauen
+# true  = Nur Spieler mit der unten konfigurierten Permission dürfen Spawner mit Behutsamkeit abbauen
+require-permission: false
+
+# Frei benutzerdefiniert einstellbare Berechtigung (wird nur geprüft, wenn require-permission: true)
+# Beispiel: "system.spawnerbreak" oder "greenattack.vip.spawner"
+permission: "system.spawnerbreak"
+
+# Wenn require-permission: true und der Spieler die Berechtigung NICHT hat:
+# true  = Abbau mit Behutsamkeit wird abgebrochen (schützt vor versehentlichem Zerstören des Spawners)
+# false = Spawner zerbricht normal wie in Vanilla (ohne Spawner-Drop)
+cancel-without-permission: true
+
+# true  = Nur Spitzhacken (*_PICKAXE) mit Behutsamkeit droppen Spawner (empfohlen)
+# false = Jedes Werkzeug/Item mit Behutsamkeit droppt Spawner
+require-pickaxe: true
+
+# true  = Der genaue Mob-Typ (z. B. Zombie, Skelett, Lohe) bleibt im gedroppten Spawner erhalten
+#         und wird beim erneuten Platzieren (auch ohne OP) wiederhergestellt
+preserve-mob-type: true
+
+# true  = Kein XP-Drop beim erfolgreichen Abbauen mit Behutsamkeit (verhindert unendliches XP-Farmen)
+prevent-xp-drop-on-silk-break: true
+
+# Optionale Nachrichten (leer lassen "" = keine Nachricht)
+messages:
+  broken: "&aDu hast einen &e%mob%-Spawner &amit Behutsamkeit abgebaut!"
+  no-permission: "&cDu benötigst die Berechtigung &e%permission%&c, um Spawner mit Behutsamkeit abzubauen."
