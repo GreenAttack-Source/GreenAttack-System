@@ -207,7 +207,9 @@ final class ParkourEngineTest {
       assertFalse(title1.contains("✦"));
 
       String badge1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "badge"));
-      assertEquals("✦ 84 Sprünge | 01:02.0", badge1);
+      assertEquals("✦ 84 Sprünge", badge1);
+      String badgeTime1 = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "badge_time"));
+      assertEquals("✦ 84 Sprünge | 01:02.0", badgeTime1);
       assertEquals("01:02.0", ParkourEngine.resolveTopField(ranked, SortMode.BEST, 1, "time"));
 
       String emptyTitle = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "title"));
@@ -218,7 +220,8 @@ final class ParkourEngineTest {
       assertEquals("Freier Platz", stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "display")));
 
       String emptyBadge = stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "badge"));
-      assertEquals("✦ 0 Sprünge | 00:00.0", emptyBadge);
+      assertEquals("✦ 0 Sprünge", emptyBadge);
+      assertEquals("✦ 0 Sprünge | 00:00.0", stripColors(ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "badge_time")));
       assertEquals("00:00.0", ParkourEngine.resolveTopField(ranked, SortMode.BEST, 5, "time"));
 
       TopPlaceholderQuery qWeek = ParkourEngine.parseTopPlaceholder("top_week_1_player");
