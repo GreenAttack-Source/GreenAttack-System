@@ -116,8 +116,12 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       final String worldName;
       final boolean prevAllowFlight;
       final int initialBest;
-      final int fixedDifficultyLevel; // 0 = Dynamisch (1->10), 1..10 = Feste Wunsch-Stufe
+      final int fixedDifficultyLevel; // 0 = Normal (Dynamisch 1->10, gewertet), 1..10 = Training (feste Stufe, NICHT gewertet)
       final Location returnLocation;
+
+      boolean isTraining() {
+         return this.fixedDifficultyLevel > 0;
+      }
       final boolean startedFromPlate;
       long timerStartedAtMs;
       long lastJumpAtMs;
@@ -789,11 +793,14 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          player.spawnParticle(Particle.HAPPY_VILLAGER, new Location(world, firstJump.x() + 0.5, firstJump.y() + 1.15, firstJump.z() + 0.5), 8, 0.25, 0.15, 0.25, 0.0);
       }
       ParkourEngine.DifficultyTier startTier = ParkourEngine.resolveTier(0, fixedLevel);
-      String modeLabel = fixedLevel > 0
-         ? startTier.colorCode() + "Stufe " + fixedLevel + "/10 (" + startTier.name() + ")"
-         : "&aDynamisch (Stufe 1 → 10)";
-      this.sendActionBar(player, "§a§l✦ PARKOUR GESTARTET! §8| §7Rekord: §e" + ParkourEngine.formatInt(bestBefore));
-      this.send(player, "&aEndlos-Parkour gestartet! &8[" + modeLabel + "&8] &7Timer startet bei Sprung 1 – &f/parkour leave &7zum Beenden.");
+      if (run.isTraining()) {
+         this.sendActionBar(player, "§b§l✦ TRAINING GESTARTET! §8| " + startTier.colorCode() + "Stufe " + fixedLevel + "/10 §8(§7nicht gewertet§8)");
+         this.send(player, "&bParkour-Training gestartet! &8[" + startTier.colorCode() + "Stufe " + fixedLevel + "/10 ("
+            + startTier.name() + ") &8| &7Übungsmodus – nicht gewertet&8] &7/parkour leave zum Beenden.");
+      } else {
+         this.sendActionBar(player, "§a§l✦ PARKOUR GESTARTET! §8| §7Rekord: §e" + ParkourEngine.formatInt(bestBefore));
+         this.send(player, "&aNormaler Parkour gestartet! &8[&aDynamisch (Stufe 1 → 10)&8] &7Timer startet bei Sprung 1 – &f/parkour leave &7zum Beenden.");
+      }
    }
 
    private void advanceJump(Player player, ActiveRun run, boolean skippedToPreview) {
@@ -830,9 +837,11 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          run.timerStartedAtMs = jumpNow;
       }
       run.lastJumpAtMs = jumpNow;
-      QuestFeature quests = this.plugin.getQuestFeature();
-      if (quests != null) {
-         quests.recordProgress(player, QuestEngine.QuestType.PARKOUR_JUMPS, 1L);
+      if (!run.isTraining()) {
+         QuestFeature quests = this.plugin.getQuestFeature();
+         if (quests != null) {
+            quests.recordProgress(player, QuestEngine.QuestType.PARKOUR_JUMPS, 1L);
+         }
       }
 
       AreaContext area = this.resolveAreaContext(run.returnLocation);
@@ -868,8 +877,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       }
 
       ParkourEngine.DifficultyTier newTier = ParkourEngine.resolveTier(run.score, run.fixedDifficultyLevel);
-      boolean tierUp = run.fixedDifficultyLevel == 0 && newTier.level() > prevTierLevel;
-      boolean isNewBest = run.score > run.initialBest;
+      boolean tierUp = !run.isTraining() && newTier.level() > prevTierLevel;
+      boolean isNewBest = !run.isTraining() && run.score > run.initialBest;
       if (this.config.getBoolean("gameplay.sounds", true)) {
          float pitch = Math.min(2.0f, 0.7f + (run.score % 12) * 0.1f);
          player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.75f, pitch);
@@ -924,7 +933,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       long durationMs = (run.score > 0 && run.timerStartedAtMs > 0L)
          ? Math.max(100L, run.lastJumpAtMs - run.timerStartedAtMs) : 0L;
       boolean beatRecord = false;
-      if (run.score > 0) {
+      if (!run.isTraining() && run.score > 0) {
          beatRecord = this.recordCompletedRun(player.getUniqueId(), player.getName(), run.score, durationMs);
       }
 
@@ -955,19 +964,29 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          if (customNotice != null && !customNotice.isBlank()) {
             this.send(player, customNotice);
          }
-         int best = this.getBestScore(player.getUniqueId());
-         if (beatRecord) {
+         if (run.isTraining()) {
+            ParkourEngine.DifficultyTier trainTier = ParkourEngine.resolveTier(run.score, run.fixedDifficultyLevel);
             if (this.config.getBoolean("gameplay.sounds", true)) {
-               player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.1f);
+               player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.65f, 1.0f);
             }
-            this.send(player, "&6&l★ NEUER REKORD! &e" + run.score + " Sprünge &8| &7Zeit: &b"
-               + ParkourEngine.formatDurationMs(durationMs));
+            this.send(player, "&bTraining beendet! &7Sprünge: &f" + run.score + " &8| &7Stufe: " + trainTier.colorCode()
+               + run.fixedDifficultyLevel + "/" + ParkourEngine.MAX_DIFFICULTY_LEVEL
+               + " &8| &7Zeit: &b" + ParkourEngine.formatDurationMs(durationMs) + " &8(&7Übungsmodus – nicht gewertet&8)");
          } else {
-            if (this.config.getBoolean("gameplay.sounds", true)) {
-               player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.65f, 1.0f);
+            int best = this.getBestScore(player.getUniqueId());
+            if (beatRecord) {
+               if (this.config.getBoolean("gameplay.sounds", true)) {
+                  player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.1f);
+               }
+               this.send(player, "&6&l★ NEUER REKORD! &e" + run.score + " Sprünge &8| &7Zeit: &b"
+                  + ParkourEngine.formatDurationMs(durationMs));
+            } else {
+               if (this.config.getBoolean("gameplay.sounds", true)) {
+                  player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.65f, 1.0f);
+               }
+               this.send(player, "&cParkour beendet! &7Sprünge: &f" + run.score + " &8| &7Dein Rekord: &e" + best
+                  + " &8| &7Zeit: &b" + ParkourEngine.formatDurationMs(durationMs));
             }
-            this.send(player, "&cParkour beendet! &7Sprünge: &f" + run.score + " &8| &7Dein Rekord: &e" + best
-               + " &8| &7Zeit: &b" + ParkourEngine.formatDurationMs(durationMs));
          }
          this.sendActionBar(player, "");
       }
@@ -1033,9 +1052,14 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
 
    private void updateRunActionBar(Player player, ActiveRun run) {
       long elapsed = run.timerStartedAtMs > 0L ? (System.currentTimeMillis() - run.timerStartedAtMs) : 0L;
-      int displayedBest = Math.max(run.initialBest, run.score);
       ParkourEngine.DifficultyTier tier = ParkourEngine.resolveTier(run.score, run.fixedDifficultyLevel);
       String tierLabel = tier.colorCode() + "Stufe " + tier.level() + "/" + ParkourEngine.MAX_DIFFICULTY_LEVEL;
+      if (run.isTraining()) {
+         this.sendActionBar(player, "§b§lTRAINING §8| §aSprünge: §f§l" + run.score + " §8| " + tierLabel
+            + " §8| §b" + ParkourEngine.formatDurationMs(elapsed));
+         return;
+      }
+      int displayedBest = Math.max(run.initialBest, run.score);
       String msg = (run.score > run.initialBest && run.score > 0)
          ? "§6§l★ REKORD! §e" + run.score + " §8| " + tierLabel + " §8| §b" + ParkourEngine.formatDurationMs(elapsed)
          : "§a✦ Sprünge: §f§l" + run.score + " §8| " + tierLabel + " §8| §eRekord: §f" + displayedBest + " §8| §b" + ParkourEngine.formatDurationMs(elapsed);
@@ -2108,7 +2132,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          alreadyRunning ? "§c§lParkour läuft bereits" : "§a§lParkour starten",
          alreadyRunning
             ? List.of("§cDu bist bereits in einem aktiven Parkour!", "§7Beende ihn zuerst mit §f/parkour leave§7.")
-            : List.of("§7Öffnet die Schwierigkeits-Auswahl", "§7(Dynamisch oder Stufe 1–10)!"),
+            : List.of("§7Öffnet die Modus-Auswahl", "§7(Normal starten oder Training)!"),
          !alreadyRunning
       ), () -> {
          if (this.blockStartIfAlreadyRunning(player)) {
@@ -2132,61 +2156,98 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
       player.openInventory(inv);
    }
 
-   // ------------------------------------------------------------------ 5-Reihen Schwierigkeits-Auswahl-GUI (/pk start)
+   // ------------------------------------------------------------------ 2-Stufen Start-GUI (/pk start): Modus -> Training (1–10)
 
-   private static final int[] DIFFICULTY_SLOTS = {
-      20, 21, 22, 23, 24,
-      29, 30, 31, 32, 33
+   private static final int[] TRAINING_TIER_SLOTS = {
+      11, 12, 13, 14, 15,
+      20, 21, 22, 23, 24
    };
 
+   /** Gibt true zurück, wenn ein Lauf für Rekorde, Rangliste (/pk top) & Quests gewertet wird (nur Normal-Parkour). */
+   public static boolean isRankedRun(int fixedDifficultyLevel) {
+      return fixedDifficultyLevel <= 0;
+   }
+
+   /** 1. GUI beim /pk start & Start-Druckplatte: Links "Normal starten", Rechts "Training" (öffnet Stufen 1–10). */
    private void openDifficultyGui(Player player, Location returnLocOverride, boolean startedFromPlate) {
       if (this.blockStartIfAlreadyRunning(player)) {
          return;
       }
       TopHolder holder = new TopHolder();
-      Inventory inv = Bukkit.createInventory(holder, 45, "§8✦ §a§lParkour §8» §eSchwierigkeit");
+      Inventory inv = Bukkit.createInventory(holder, 27, "§8✦ §a§lParkour §8» §fModus");
       holder.inventory = inv;
 
       ItemStack darkPane = guiItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of(), false);
-      ItemStack limeHintLeft = guiItem(Material.LIME_STAINED_GLASS_PANE, "§a§l▶ Normaler Parkour (Dynamisch) ▶", List.of(
-         "§7Klicke hier oder auf den Stern in der Mitte,",
-         "§7um direkt den normalen Parkour zu starten!"
-      ), true);
-      ItemStack limeHintRight = guiItem(Material.LIME_STAINED_GLASS_PANE, "§a§l◀ Normaler Parkour (Dynamisch) ◀", List.of(
-         "§7Klicke hier oder auf den Stern in der Mitte,",
-         "§7um direkt den normalen Parkour zu starten!"
-      ), true);
-      for (int i = 0; i < 45; i++) inv.setItem(i, darkPane);
+      for (int i = 0; i < 27; i++) inv.setItem(i, darkPane);
 
       ScoreEntry own = this.scores.get(player.getUniqueId());
       int best = own == null ? 0 : own.bestScore();
       String bestTime = (own == null || own.bestTimeMs() <= 0L) ? "00:00.0" : ParkourEngine.formatDurationMs(own.bestTimeMs());
 
-      Runnable startDynamicAction = () -> {
+      // Mitte Links (Slot 11): Normaler Endlos-Parkour (gewertet)
+      putGui(holder, 11, guiItem(Material.NETHER_STAR, "§a§l✦ Normal starten", List.of(
+         "§8§m────────────────────────────",
+         "§7Startet den echten Endlos-Parkour!",
+         "§7Schwierigkeit steigt automatisch",
+         "§7von §aStufe 1 §7bis §4§lStufe 10§7.",
+         "",
+         "§a✔ Zählt für Rekorde & /pk top",
+         "§a✔ Zählt für Wochen-Bestenliste & Quests",
+         "§7Dein Rekord: §a" + ParkourEngine.formatInt(best) + " Sprünge §8| §e" + bestTime,
+         "§8§m────────────────────────────",
+         "§a§l▶ Klicken zum Starten!"
+      ), true), () -> {
          player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.75f, 1.3f);
          player.closeInventory();
          this.startRun(player, returnLocOverride, 0, startedFromPlate);
-      };
+      });
 
-      // Große, unübersehbare Haupt-Kachel ganz oben mittig für den normalen Dynamisch-Parkour!
-      putGui(holder, 3, limeHintLeft, startDynamicAction);
-      putGui(holder, 4, guiItem(Material.NETHER_STAR, "§a§l★ NORMALER PARKOUR §e§l(DYNAMISCH) §a§l★", List.of(
-         "§8§m──────────────────────────────",
-         "§e§l★ EMPFOHLEN FÜR ALLE SPIELER! ★",
+      // Mitte Rechts (Slot 15): Training (öffnet 2. GUI mit Stufen 1–10, nicht gewertet)
+      putGui(holder, 15, guiItem(Material.TARGET, "§b§l✦ Training", List.of(
+         "§8§m────────────────────────────",
+         "§7Übe gezielt jede einzelne",
+         "§7Schwierigkeitsstufe (§a1 §7bis §4§l10§7)!",
          "",
-         "§7Startet entspannt auf §aStufe 1",
-         "§7und wird automatisch mit jedem",
-         "§7Meilenstein schwerer (§a1 §7→ §4§l10§7)!",
-         "",
-         "§7Dein Rekord: §a" + ParkourEngine.formatInt(best) + " Sprünge §8| §e" + bestTime,
-         "§8§m──────────────────────────────",
-         "§a§l▶ HIER KLICKEN ZUM STARTEN! ◀"
-      ), true), startDynamicAction);
-      putGui(holder, 5, limeHintRight, startDynamicAction);
+         "§e✖ Zählt NICHT für Rekorde & /pk top",
+         "§e✖ Zählt NICHT für Quests & Statistiken",
+         "§7Perfekt zum Üben & Aufwärmen.",
+         "§8§m────────────────────────────",
+         "§b§l▶ Klicken für Stufen 1–10"
+      ), false), () -> {
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.75f, 1.2f);
+         this.openTrainingDifficultyGui(player, returnLocOverride, startedFromPlate);
+      });
 
-      // Optionale Direkt-Auswahl einzelner Stufen (1..10) in Reihe 3 & 4
+      putGui(holder, 21, guiItem(Material.GOLD_BLOCK, "§6§lTop-Rangliste", List.of("§7Öffnet das §e/parkour top §7Podium-GUI"), false), () -> {
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+         this.openTopGui(player, SortMode.BEST, 1);
+      });
+
+      putGui(holder, 23, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
+
+      player.openInventory(inv);
+   }
+
+   /** 2. GUI: Trainings-Stufen 1 bis 10 (reines Training – zählt nicht für Rekorde/Rangliste/Quests). */
+   private void openTrainingDifficultyGui(Player player, Location returnLocOverride, boolean startedFromPlate) {
+      if (this.blockStartIfAlreadyRunning(player)) {
+         return;
+      }
+      TopHolder holder = new TopHolder();
+      Inventory inv = Bukkit.createInventory(holder, 45, "§8✦ §b§lTraining §8» §eStufe 1–10");
+      holder.inventory = inv;
+
+      ItemStack darkPane = guiItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of(), false);
+      for (int i = 0; i < 45; i++) inv.setItem(i, darkPane);
+
+      inv.setItem(4, guiItem(Material.TARGET, "§b§l✦ Parkour-Training", List.of(
+         "§7Wähle eine feste Stufe (§a1 §7– §4§l10§7) zum Üben.",
+         "§eHinweis: Trainings-Läufe zählen nicht",
+         "§efür Rekorde, /pk top oder Quests."
+      ), true));
+
       List<ParkourEngine.DifficultyTier> tiers = ParkourEngine.allTiers();
-      for (int i = 0; i < tiers.size() && i < DIFFICULTY_SLOTS.length; i++) {
+      for (int i = 0; i < tiers.size() && i < TRAINING_TIER_SLOTS.length; i++) {
          ParkourEngine.DifficultyTier tier = tiers.get(i);
          int level = tier.level();
          Material iconMat = Material.matchMaterial(tier.palette()[0]);
@@ -2197,22 +2258,23 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             : "§aFlach & +1 hoch (einsteigerfreundlich)";
          ItemStack btn = guiItem(iconMat, tier.colorCode() + "§lStufe " + level + " §8» " + tier.colorCode() + tier.name(), List.of(
             "§8§m────────────────────────",
+            "§7Modus: §bTraining (Stufe " + level + "/10)",
             "§7Sprungweite: §f" + distText,
             "§7Sprung-Art: " + verticalInfo,
-            "§7Modus: §eFeste Stufe " + level + "/10",
+            "§e✖ Nicht gewertet (reines Training)",
             "§8§m────────────────────────",
-            "§e▸ Klick für Trainings-Start auf Stufe " + level
+            "§b▸ Klick für Training auf Stufe " + level
          ), level == ParkourEngine.MAX_DIFFICULTY_LEVEL);
-         putGui(holder, DIFFICULTY_SLOTS[i], btn, () -> {
+         putGui(holder, TRAINING_TIER_SLOTS[i], btn, () -> {
             player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f + level * 0.08f);
             player.closeInventory();
             this.startRun(player, returnLocOverride, level, startedFromPlate);
          });
       }
 
-      putGui(holder, 39, guiItem(Material.GOLD_BLOCK, "§6§lTop-Rangliste", List.of("§7Öffnet das §e/parkour top §7Podium-GUI"), false), () -> {
-         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
-         this.openTopGui(player, SortMode.BEST, 1);
+      putGui(holder, 39, guiItem(Material.ARROW, "§e« Zurück", List.of("§7Zurück zur Auswahl (Normal / Training)"), false), () -> {
+         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
+         this.openDifficultyGui(player, returnLocOverride, startedFromPlate);
       });
 
       putGui(holder, 41, guiItem(Material.BARRIER, "§cSchließen", List.of(), false), player::closeInventory);
@@ -2354,20 +2416,24 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
             }
             if (args.length >= 2) {
                String arg = args[1].trim().toLowerCase(Locale.ROOT);
-               if (arg.equals("auto") || arg.equals("dynamisch") || arg.equals("dynamic")) {
+               if (arg.equals("normal") || arg.equals("auto") || arg.equals("dynamisch") || arg.equals("dynamic")) {
                   this.startRun(p, p.getLocation().clone(), 0, false);
+                  return true;
+               }
+               if (arg.equals("training") || arg.equals("train") || arg.equals("uebung")) {
+                  this.openTrainingDifficultyGui(p, p.getLocation().clone(), false);
                   return true;
                }
                try {
                   int lvl = Integer.parseInt(arg);
                   if (lvl < 1 || lvl > ParkourEngine.MAX_DIFFICULTY_LEVEL) {
-                     this.send(p, "&cBitte wähle eine Stufe zwischen &f1 &cund &f" + ParkourEngine.MAX_DIFFICULTY_LEVEL + " &coder &fauto&c.");
+                     this.send(p, "&cBitte wähle &fnormal&c, &ftraining &coder eine Trainings-Stufe zwischen &f1 &cund &f" + ParkourEngine.MAX_DIFFICULTY_LEVEL + "&c.");
                      return true;
                   }
                   this.startRun(p, p.getLocation().clone(), lvl, false);
                   return true;
                } catch (NumberFormatException ex) {
-                  this.send(p, "&cUngültige Stufe: &f" + args[1] + " &8(1-" + ParkourEngine.MAX_DIFFICULTY_LEVEL + " oder auto)");
+                  this.send(p, "&cUngültiger Modus: &f" + args[1] + " &8(normal, training oder 1-" + ParkourEngine.MAX_DIFFICULTY_LEVEL + ")");
                   return true;
                }
             }
@@ -2508,7 +2574,7 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
          target.getWorld().dropItemNaturally(target.getLocation(), drop);
       }
       this.send(sender, "&aDu hast &e" + target.getName() + " &6" + amount + "x Parkour-Start-Druckplatte &8(&f"
-         + plateMat.name().toLowerCase(Locale.ROOT) + "&8) &agegeben! &7Einfach platzieren – Betreten öffnet die Schwierigkeits-Auswahl.");
+         + plateMat.name().toLowerCase(Locale.ROOT) + "&8) &agegeben! &7Einfach platzieren – Betreten öffnet die Modus-Auswahl (Normal / Training).");
    }
 
    private void handleSetPlateReturn(CommandSender sender) {
@@ -2869,7 +2935,8 @@ public final class ParkourFeature extends FeatureModule implements CommandExecut
                out.addAll(Arrays.asList("setstart", "setreturn", "removereturn"));
             }
          } else if (args.length == 2 && (args[0].equalsIgnoreCase("start") || args[0].equalsIgnoreCase("join") || args[0].equalsIgnoreCase("play"))) {
-            out.add("auto");
+            out.add("normal");
+            out.add("training");
             for (int lvl = 1; lvl <= ParkourEngine.MAX_DIFFICULTY_LEVEL; lvl++) {
                out.add(Integer.toString(lvl));
             }

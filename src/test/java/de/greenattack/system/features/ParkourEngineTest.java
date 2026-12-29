@@ -272,6 +272,12 @@ final class ParkourEngineTest {
       // Mitten im laufenden Parkour darf kein neuer Parkour gestartet werden (schützt den ursprünglichen Rückkehrpunkt)
       assertTrue(ParkourEngine.canStartNewRun(false));
       assertFalse(ParkourEngine.canStartNewRun(true));
+
+      // Nur Normal-Parkour (fixedDifficultyLevel == 0) wird gewertet; Stufen 1–10 sind reines Training
+      assertTrue(ParkourFeature.isRankedRun(0), "Normal-Parkour muss gewertet werden");
+      for (int lvl = 1; lvl <= ParkourEngine.MAX_DIFFICULTY_LEVEL; lvl++) {
+         assertFalse(ParkourFeature.isRankedRun(lvl), "Trainings-Stufe " + lvl + " darf nicht gewertet werden");
+      }
    }
 
    private static String stripColors(String s) {
