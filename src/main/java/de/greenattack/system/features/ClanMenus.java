@@ -1241,7 +1241,8 @@ public final class ClanMenus {
          }
          MemberData m = current.members.get(mId);
          String mName = m != null ? m.name : mId.toString().substring(0, 8);
-         boolean online = Bukkit.getPlayer(mId) != null;
+         boolean online = this.feature.isMemberOnlineAnywhere(mId);
+         String onlineLabel = this.feature.memberOnlineStatusLabel(mId);
          ClanSubgroupManager.SubgroupRole mRole = sub.roleOf(mId);
          String roleName = mRole != null ? mRole.name : "Mitglied";
          boolean lowerWeight = mRole == null || mRole.weight < myWeight;
@@ -1250,7 +1251,7 @@ public final class ClanMenus {
          final UUID targetId = mId;
          List<String> lore = lines(
             "&7Rolle: &e" + roleName,
-            "&7Status: " + (online ? "&aOnline" : "&7Offline"),
+            "&7Status: " + onlineLabel,
             "&7Darf in Untergruppen-Chunks bauen.",
             "");
          if (allowAssign) {
@@ -1259,7 +1260,7 @@ public final class ClanMenus {
          if (allowRemove) {
             lore.add("&c▸ Rechtsklick: &fAus Untergruppe entfernen");
          }
-         this.put(holder, SUBGROUP_SLOTS[idx++], this.playerHead(mId, mName, "&a" + mName, lore),
+         this.put(holder, SUBGROUP_SLOTS[idx++], this.playerHead(mId, mName, (online ? "&a" : "&7") + mName, lore),
             (allowAssign || allowRemove) ? (p, right) -> {
                if (right && allowRemove) {
                   this.feature.removeSubgroupMember(p, subKey, targetId);
@@ -1718,9 +1719,13 @@ public final class ClanMenus {
       String medal = rc.rank() == 1 ? "&6&l★ #1 " : (rc.rank() == 2 ? "&b&l★ #2 " : (rc.rank() == 3 ? "&6&l★ #3 " : rColor + "#" + rc.rank() + " "));
       String title = medal + rc.formattedTag() + " &f" + rc.name();
 
+      String ownerServer = rc.ownerOnline() ? this.feature.memberOnlineServerName(rc.ownerUuid()) : null;
+      String ownerStatus = rc.ownerOnline()
+         ? ((ownerServer != null && !ownerServer.isBlank()) ? " &a● &8(&a" + ownerServer + "&8)" : " &a●")
+         : " &8●";
       List<String> lore = lines(
          "&8&m────────────────────────",
-         "&7Anführer: &f" + rc.ownerName() + (rc.ownerOnline() ? " &a●" : " &8●"),
+         "&7Anführer: &f" + rc.ownerName() + ownerStatus,
          "&7Upgrades: &d&lLevel " + ClanTopRanking.formatInt(rc.upgradeLevel())
       );
       if (this.feature.isClanKontoAvailable()) {
@@ -1778,10 +1783,11 @@ public final class ClanMenus {
       }
 
       String founded = target.createdAt() > 0L ? CLAN_DATE_FMT.format(Instant.ofEpochMilli(target.createdAt())) : "Unbekannt";
+      String ownerStatusLabel = this.feature.memberOnlineStatusLabel(target.ownerUuid());
       this.put(holder, 4, this.withGlint(this.playerHead(target.ownerUuid(), target.ownerName(),
          target.formattedTag() + " &f&l" + target.name(), lines(
             "&8&m────────────────────────",
-            "&7Anführer: &f" + target.ownerName() + (target.ownerOnline() ? " &a(Online)" : " &7(Offline)"),
+            "&7Anführer: &f" + target.ownerName() + " &8• " + ownerStatusLabel,
             "&7Upgrade-Rang: &e&l#" + upgradeRank + " &8von &f" + total,
             "&7Beitritt: &f" + this.feature.joinModeLabel(target.joinMode()),
             "&7Gegründet: &f" + founded,
@@ -1831,8 +1837,9 @@ public final class ClanMenus {
       for (int i = 0; i < shown; i++) {
          MemberData m = sortedMembers.get(i);
          boolean online = this.feature.isMemberOnlineAnywhere(m.uuid);
+         String serverName = online ? this.feature.memberOnlineServerName(m.uuid) : null;
          String roleName = current.role(clanKey, m.roleKey).name;
-         memberLore.add((online ? "&a● " : "&8● ") + "&f" + m.name + " &8(" + roleName + ")");
+         memberLore.add(ClanFeature.formatMemberListEntry(online, m.name, roleName, serverName));
       }
       if (sortedMembers.size() > shown) {
          memberLore.add("&7... und &f" + (sortedMembers.size() - shown) + " &7weitere");

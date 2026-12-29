@@ -95,6 +95,13 @@ interface ClanStorage {
 
    void saveTresorPage(String clanKey, int page, String contents) throws Exception;
 
+   default void syncServerChunkCounts(String serverId, Map<String, Integer> localCounts) throws Exception {
+   }
+
+   default Map<String, Integer> loadRemoteChunkCounts(String excludeServerId) throws Exception {
+      return Map.of();
+   }
+
    /** Datenbank-Einstellungen aus features/clans/config.yml (Abschnitt database). */
    final class DbSettings {
       final String driverClass;
@@ -166,6 +173,7 @@ interface ClanStorage {
       private final String homes;
       private final String pendingTeleports;
       private final String tresor;
+      private final String chunkCounts;
       private volatile boolean ready;
 
       SqlClanStorage(DbSettings settings, Defaults defaults) {
@@ -177,6 +185,7 @@ interface ClanStorage {
          this.homes = "`" + settings.prefix + "clan_homes`";
          this.pendingTeleports = "`" + settings.prefix + "clan_pending_tp`";
          this.tresor = "`" + settings.prefix + "clan_tresor`";
+         this.chunkCounts = "`" + settings.prefix + "clan_chunk_counts`";
       }
 
       private Connection connect() throws SQLException {
@@ -229,6 +238,9 @@ interface ClanStorage {
                + "clan_key VARCHAR(24) NOT NULL, page INT NOT NULL, contents MEDIUMTEXT NOT NULL, "
                + "locked_by VARCHAR(64) NOT NULL DEFAULT '', locked_until BIGINT NOT NULL DEFAULT 0, "
                + "PRIMARY KEY (clan_key, page)) DEFAULT CHARSET=utf8mb4");
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + this.chunkCounts + " ("
+               + "clan_key VARCHAR(24) NOT NULL, server_id VARCHAR(64) NOT NULL, chunk_count INT NOT NULL DEFAULT 0, "
+               + "updated_at BIGINT NOT NULL, PRIMARY KEY (clan_key, server_id), KEY idx_chunk_server (server_id)) DEFAULT CHARSET=utf8mb4");
 
             // Migration von älteren Tabellen (vor Rollen/Beitrittsmodus/Tresor-Lease)
             try {
@@ -536,6 +548,7 @@ interface ClanStorage {
             }
 
             execute(connection, "DELETE FROM " + this.pendingTeleports + " WHERE clan_key = ?", clanKey);
+            execute(connection, "DELETE FROM " + this.chunkCounts + " WHERE clan_key = ?", clanKey);
             execute(connection, "DELETE FROM " + this.tresor + " WHERE clan_key = ?", clanKey);
             execute(connection, "DELETE FROM " + this.homes + " WHERE clan_key = ?", clanKey);
             execute(connection, "DELETE FROM " + this.roles + " WHERE clan_key = ?", clanKey);
@@ -554,6 +567,7 @@ interface ClanStorage {
                return false;
             }
             execute(connection, "DELETE FROM " + this.pendingTeleports + " WHERE clan_key = ?", clanKey);
+            execute(connection, "DELETE FROM " + this.chunkCounts + " WHERE clan_key = ?", clanKey);
             execute(connection, "DELETE FROM " + this.tresor + " WHERE clan_key = ?", clanKey);
             execute(connection, "DELETE FROM " + this.homes + " WHERE clan_key = ?", clanKey);
             execute(connection, "DELETE FROM " + this.roles + " WHERE clan_key = ?", clanKey);
@@ -601,6 +615,7 @@ interface ClanStorage {
                   execute(connection, "UPDATE " + this.roles + " SET clan_key = ? WHERE clan_key = ?", newKey, oldKey);
                   execute(connection, "UPDATE " + this.homes + " SET clan_key = ? WHERE clan_key = ?", newKey, oldKey);
                   execute(connection, "UPDATE " + this.tresor + " SET clan_key = ? WHERE clan_key = ?", newKey, oldKey);
+                  execute(connection, "UPDATE " + this.chunkCounts + " SET clan_key = ? WHERE clan_key = ?", newKey, oldKey);
                   execute(connection, "UPDATE " + this.pendingTeleports + " SET clan_key = ? WHERE clan_key = ?", newKey, oldKey);
                } else {
                   execute(connection, "UPDATE " + this.clans + " SET clan_name = ? WHERE clan_key = ?", newName, oldKey);
@@ -803,6 +818,71 @@ interface ClanStorage {
                "INSERT INTO " + this.tresor + " (clan_key, page, contents) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE contents = VALUES(contents)",
                clanKey, page, safe);
             return Boolean.TRUE;
+         });
+      }
+
+      @Override
+      public void syncServerChunkCounts(String serverId, Map<String, Integer> localCounts) throws SQLException {
+         if (serverId == null || serverId.isBlank()) {
+            return;
+         }
+         String cleanServer = serverId.trim();
+         if (cleanServer.length() > 64) {
+            cleanServer = cleanServer.substring(0, 64);
+         }
+         final String finalServer = cleanServer;
+         long now = System.currentTimeMillis();
+         this.transaction(connection -> {
+            execute(connection, "DELETE FROM " + this.chunkCounts + " WHERE server_id = ?", finalServer);
+            if (localCounts != null && !localCounts.isEmpty()) {
+               try (PreparedStatement insert = connection.prepareStatement(
+                  "INSERT INTO " + this.chunkCounts + " (clan_key, server_id, chunk_count, updated_at) VALUES (?, ?, ?, ?)")) {
+                  boolean hasBatch = false;
+                  for (Map.Entry<String, Integer> entry : localCounts.entrySet()) {
+                     String clanKey = entry.getKey();
+                     int count = entry.getValue() == null ? 0 : entry.getValue();
+                     if (clanKey == null || clanKey.isBlank() || count <= 0) {
+                        continue;
+                     }
+                     insert.setString(1, clanKey);
+                     insert.setString(2, finalServer);
+                     insert.setInt(3, count);
+                     insert.setLong(4, now);
+                     insert.addBatch();
+                     hasBatch = true;
+                  }
+                  if (hasBatch) {
+                     insert.executeBatch();
+                  }
+               }
+            }
+            return Boolean.TRUE;
+         });
+      }
+
+      @Override
+      public Map<String, Integer> loadRemoteChunkCounts(String excludeServerId) throws SQLException {
+         String cleanExclude = excludeServerId == null ? "" : excludeServerId.trim();
+         return this.read(connection -> {
+            Map<String, Integer> totals = new HashMap<>();
+            String sql = cleanExclude.isEmpty()
+               ? "SELECT clan_key, SUM(chunk_count) FROM " + this.chunkCounts + " GROUP BY clan_key"
+               : "SELECT clan_key, SUM(chunk_count) FROM " + this.chunkCounts + " WHERE server_id <> ? GROUP BY clan_key";
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+               if (!cleanExclude.isEmpty()) {
+                  statement.setString(1, cleanExclude);
+               }
+               try (ResultSet rows = statement.executeQuery()) {
+                  while (rows.next()) {
+                     String clanKey = rows.getString(1);
+                     int sum = Math.max(0, rows.getInt(2));
+                     if (clanKey != null && !clanKey.isBlank() && sum > 0) {
+                        totals.put(clanKey, sum);
+                     }
+                  }
+               }
+            }
+            return totals;
          });
       }
    }

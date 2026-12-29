@@ -133,6 +133,8 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    private volatile boolean chatListenerActive;
    private volatile boolean snapshotLoaded;
    private volatile long lastRefreshTriggerMillis;
+   private volatile Map<String, Integer> remoteClanChunkCounts = Map.of();
+   private volatile Map<String, Integer> lastPublishedLocalChunkCounts = null;
    private int refreshFailures;
    private Object placeholderExpansion;
    private ClanMenus menus;
@@ -368,6 +370,7 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
          if (this.subgroupManager != null) {
             this.subgroupManager.syncFromDatabaseBlocking();
          }
+         this.syncClanChunkCountsBlocking(current, false);
          if (this.refreshFailures >= 3) {
             this.plugin.getLogger().info("Clan-System: Datenbankverbindung wiederhergestellt.");
          }
@@ -444,8 +447,43 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (dbConfigured != null && !dbConfigured.trim().isEmpty()) {
          return dbConfigured.trim();
       }
+      TeleportFeature tp = this.plugin.getTeleportFeature();
+      if (tp != null && !tp.getLocalServerId().isEmpty()) {
+         return tp.getLocalServerId();
+      }
       String homeServerId = this.plugin.getHomeDatabaseServerId();
       return homeServerId == null ? "" : homeServerId.trim();
+   }
+
+   void notifyLocalClanChunksChanged() {
+      ClanStorage current = this.currentStorage();
+      if (current == null || this.shuttingDown) {
+         return;
+      }
+      this.worker.execute(() -> {
+         try {
+            this.syncClanChunkCountsBlocking(current, true);
+         } catch (Exception ignored) {
+         }
+      });
+   }
+
+   private void syncClanChunkCountsBlocking(ClanStorage current, boolean forcePublish) throws Exception {
+      if (current == null) {
+         return;
+      }
+      String serverId = this.resolveServerId();
+      if (serverId.isEmpty()) {
+         serverId = "server-" + this.plugin.getServer().getPort();
+      }
+      ClaimFeature claimFeature = this.plugin.getClaimFeature();
+      Map<String, Integer> localCounts = claimFeature == null ? Map.of() : claimFeature.snapshotTotalClanChunkCounts();
+      if (forcePublish || this.lastPublishedLocalChunkCounts == null || !localCounts.equals(this.lastPublishedLocalChunkCounts)) {
+         current.syncServerChunkCounts(serverId, localCounts);
+         this.lastPublishedLocalChunkCounts = Map.copyOf(localCounts);
+      }
+      Map<String, Integer> remote = current.loadRemoteChunkCounts(serverId);
+      this.remoteClanChunkCounts = remote == null ? Map.of() : Map.copyOf(remote);
    }
 
    void refreshHomesBefore(Player player, Runnable after) {
@@ -758,8 +796,17 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
    }
 
    int countClanChunks(String clanKey) {
+      if (clanKey == null || clanKey.isEmpty()) {
+         return 0;
+      }
       ClaimFeature claimFeature = this.plugin.getClaimFeature();
-      return claimFeature == null ? 0 : claimFeature.countClanChunks(clanKey);
+      int local = claimFeature == null ? 0 : claimFeature.countTotalClanChunks(clanKey);
+      int remote = this.remoteClanChunkCounts.getOrDefault(clanKey, 0);
+      return combineChunkCounts(local, remote);
+   }
+
+   static int combineChunkCounts(int local, int remote) {
+      return Math.max(0, local) + Math.max(0, remote);
    }
 
    public boolean isPlayerInClan(UUID playerId, String clanKey) {
@@ -1366,23 +1413,68 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       if (Bukkit.getPlayer(uuid) != null) {
          return true;
       }
+      TeleportFeature tp = this.plugin.getTeleportFeature();
+      if (tp != null && tp.findCachedNetworkTarget(uuid) != null) {
+         return true;
+      }
       MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
       return bridge != null && bridge.isOnlineAnywhere(uuid);
+   }
+
+   String memberOnlineServerName(UUID uuid) {
+      if (uuid == null) {
+         return null;
+      }
+      if (Bukkit.getPlayer(uuid) != null) {
+         String local = this.resolveServerId();
+         if (!local.isEmpty()) {
+            return local;
+         }
+         MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
+         if (bridge != null) {
+            String srv = bridge.getOnlineServerLabel(uuid);
+            if (srv != null && !srv.isBlank()) {
+               return srv.trim();
+            }
+         }
+         return "";
+      }
+      TeleportFeature tp = this.plugin.getTeleportFeature();
+      if (tp != null) {
+         TeleportFeature.CachedNetworkTarget netTarget = tp.findCachedNetworkTarget(uuid);
+         if (netTarget != null) {
+            return netTarget.serverId() == null ? "" : netTarget.serverId().trim();
+         }
+      }
+      MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
+      if (bridge != null && bridge.isOnlineAnywhere(uuid)) {
+         String srv = bridge.getOnlineServerLabel(uuid);
+         return srv == null ? "" : srv.trim();
+      }
+      return null;
    }
 
    String memberOnlineStatusLabel(UUID uuid) {
       if (uuid == null) {
          return "&7Offline";
       }
-      if (Bukkit.getPlayer(uuid) != null) {
-         return "&aOnline";
+      String server = this.memberOnlineServerName(uuid);
+      if (server == null) {
+         return "&7Offline";
       }
-      MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
-      if (bridge != null && bridge.isOnlineAnywhere(uuid)) {
-         String srv = bridge.getOnlineServerLabel(uuid);
-         return (srv == null || srv.isBlank()) ? "&aOnline" : "&aOnline &8(&e" + srv + "&8)";
+      return server.isBlank() ? "&aOnline" : "&aOnline &8(&e" + server + "&8)";
+   }
+
+   static String formatMemberListEntry(boolean online, String name, String roleName, String serverName) {
+      String safeName = name == null ? "?" : name;
+      String safeRole = roleName == null ? "Mitglied" : roleName;
+      if (!online) {
+         return "&8● &f" + safeName + " &8(" + safeRole + ")";
       }
-      return "&7Offline";
+      if (serverName != null && !serverName.isBlank()) {
+         return "&a● &f" + safeName + " &8(" + safeRole + ") &8• &a" + serverName.trim();
+      }
+      return "&a● &f" + safeName + " &8(" + safeRole + ")";
    }
 
    void notifyPlayerWorldwide(UUID targetUuid, String bodyMessage) {

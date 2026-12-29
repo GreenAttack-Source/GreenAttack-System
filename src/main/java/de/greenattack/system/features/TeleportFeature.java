@@ -104,6 +104,20 @@ public final class TeleportFeature extends FeatureModule implements CommandExecu
       return found == null ? null : new CachedNetworkTarget(found.uuid(), found.name(), found.serverId());
    }
 
+   public CachedNetworkTarget findCachedNetworkTarget(UUID uuid) {
+      if (uuid == null) {
+         return null;
+      }
+      TeleportFeature.NetworkPlayer found = this.hasFreshProxySnapshot()
+         ? this.proxyPlayersById.get(uuid)
+         : this.cachedDbPlayersById.get(uuid);
+      return found == null ? null : new CachedNetworkTarget(found.uuid(), found.name(), found.serverId());
+   }
+
+   public String getLocalServerId() {
+      return this.serverId == null ? "" : this.serverId.trim();
+   }
+
    public void reloadFeature() {
       this.reload();
       this.normalizePermissionSettings();

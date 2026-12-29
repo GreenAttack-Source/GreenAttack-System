@@ -3056,6 +3056,10 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       boolean okClan = this.writeYamlAtomic(this.clanClaimsFile, clanData, "clan-chunks-");
       if (okPlayer && okClan) {
          this.knownClaimsFileStamp = this.claimsFileStamp();
+         ClanFeature clanFeature = this.plugin.getClanFeature();
+         if (clanFeature != null) {
+            clanFeature.notifyLocalClanChunksChanged();
+         }
          return true;
       }
       return false;
@@ -3129,6 +3133,31 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
          }
       }
       return count;
+   }
+
+   /** Zählt alle Chunks eines Clans (Haupt-Clan-Chunks + Untergruppen-Chunks) auf diesem Server. */
+   public int countTotalClanChunks(String clanKey) {
+      if (clanKey == null || clanKey.isEmpty()) {
+         return 0;
+      }
+      int count = 0;
+      for (Claim claim : this.claims.values()) {
+         if (clanKey.equals(claim.clanKey)) {
+            count++;
+         }
+      }
+      return count;
+   }
+
+   /** Erstellt eine Momentaufnahme aller lokalen Clan-Chunk-Zahlen (inkl. Untergruppen-Chunks) je Clan. */
+   public Map<String, Integer> snapshotTotalClanChunkCounts() {
+      Map<String, Integer> counts = new HashMap<>();
+      for (Claim claim : this.claims.values()) {
+         if (claim != null && claim.clanKey != null && !claim.clanKey.isEmpty()) {
+            counts.merge(claim.clanKey, 1, Integer::sum);
+         }
+      }
+      return counts;
    }
 
    public int countSubgroupChunks(String clanKey, String subgroupKey) {
