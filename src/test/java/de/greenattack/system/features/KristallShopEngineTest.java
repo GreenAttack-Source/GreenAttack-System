@@ -88,5 +88,10 @@ final class KristallShopEngineTest {
       assertTrue(ECFeature.isEcCommandMessage("/ga ec"));
       assertFalse(ECFeature.isEcCommandMessage("/ecsee Steve"));
       assertFalse(ECFeature.isEcCommandMessage("/eco balance"));
+
+      assertArrayEquals(new int[]{22}, KristallShopFeature.centeredUpgradeSlots(1));
+      assertArrayEquals(new int[]{21, 23}, KristallShopFeature.centeredUpgradeSlots(2));
+      assertArrayEquals(new int[]{20, 22, 24}, KristallShopFeature.centeredUpgradeSlots(3));
+      assertArrayEquals(new int[]{20, 21, 23, 24}, KristallShopFeature.centeredUpgradeSlots(4));
    }
 }

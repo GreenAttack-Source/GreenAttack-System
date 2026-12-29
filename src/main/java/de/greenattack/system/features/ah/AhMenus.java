@@ -160,7 +160,8 @@ public final class AhMenus {
                Material.GOLD_INGOT,
                "<gold>Dein Konto",
                "<gray>Geld: <green>" + this.market.eco.fmt(this.market.eco.balance(p.getUniqueId())),
-               "<gray>Deine Angebote: <white>" + this.market.listings(p.getUniqueId()) + "/" + this.market.maxListings(p),
+               "<gray>Deine Angebote: <white>" + this.market.listings(p.getUniqueId()) + "/"
+                  + (this.market.hasUnlimitedListings(p) ? "∞" : Integer.toString(this.market.maxListings(p))),
                "",
                "<gray>Item in der Hand verkaufen:",
                "<white>/ah sell \\<Preis>"
@@ -325,7 +326,8 @@ public final class AhMenus {
             this.inv.setItem(i, pane());
          }
          this.inv.setItem(45, AhMsg.item(Material.ARROW, "<yellow>Zurück"));
-         this.inv.setItem(49, AhMsg.item(Material.BOOK, "<gold>Deine Angebote", "<gray>" + list.size() + "/" + this.market.maxListings(p)));
+         this.inv.setItem(49, AhMsg.item(Material.BOOK, "<gold>Deine Angebote",
+            "<gray>" + list.size() + "/" + (this.market.hasUnlimitedListings(p) ? "∞" : Integer.toString(this.market.maxListings(p)))));
       }
 
       @Override

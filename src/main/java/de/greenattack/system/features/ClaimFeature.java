@@ -2714,9 +2714,20 @@ public final class ClaimFeature extends FeatureModule implements CommandExecutor
       player.sendActionBar(actionBar);
    }
 
+   public boolean hasUnlimitedClaims(Player player) {
+      if (player == null) {
+         return false;
+      }
+      return this.hasPermission(player, "claim.claims.unlimited")
+         || this.hasPermission(player, "claim.admin.unlimited", "system.claim.unlimited");
+   }
+
+   public int getClaimLimit(Player player) {
+      return player == null ? 0 : this.claimLimit(player);
+   }
+
    private int claimLimit(Player player) {
-      if (this.hasPermission(player, "claim.claims.unlimited")
-         || this.hasPermission(player, "claim.admin.unlimited", "system.claim.unlimited")) {
+      if (this.hasUnlimitedClaims(player)) {
          return Integer.MAX_VALUE;
       }
       int permissionLimit = 0;

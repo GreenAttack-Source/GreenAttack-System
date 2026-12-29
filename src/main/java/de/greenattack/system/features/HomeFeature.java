@@ -1297,7 +1297,23 @@ public final class HomeFeature extends FeatureModule implements CommandExecutor,
       }
    }
 
+   public boolean hasUnlimitedHomes(Player player) {
+      if (player == null) {
+         return false;
+      }
+      String permissionPrefix = this.config.getString("permissions.max-homes-prefix", "system.home.");
+      return this.hasFeaturePermission(player, permissionPrefix + "unlimited")
+         || this.hasFeaturePermission(player, "system.homes.unlimited");
+   }
+
+   public int getMaxHomeLimit(Player player) {
+      return player == null ? 0 : this.getMaxHomes(player);
+   }
+
    private int getMaxHomes(Player player) {
+      if (this.hasUnlimitedHomes(player)) {
+         return Integer.MAX_VALUE;
+      }
       int maximum = 1;
       String permissionPrefix = this.config.getString("permissions.max-homes-prefix", "system.home.");
 

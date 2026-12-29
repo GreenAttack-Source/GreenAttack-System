@@ -81,6 +81,14 @@ public final class AktionshausFeature extends FeatureModule implements CommandEx
       }
    }
 
+   public boolean hasUnlimitedListings(Player player) {
+      return this.market != null && this.market.hasUnlimitedListings(player);
+   }
+
+   public int getMaxListings(Player player) {
+      return (this.market == null || player == null) ? 0 : this.market.maxListings(player);
+   }
+
    public void reloadFeature() {
       this.reload();
       if (ConfigDefaults.merge(this.plugin, this.config, "features/aktionshaus/config.yml")) {

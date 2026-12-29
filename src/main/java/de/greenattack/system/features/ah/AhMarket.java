@@ -87,8 +87,21 @@ public final class AhMarket {
       return n;
    }
 
+   public boolean hasUnlimitedListings(Player p) {
+      if (p == null) {
+         return false;
+      }
+      int cfgMax = this.cfg().getInt("auction.max-listings", 10);
+      return cfgMax <= 0
+         || p.hasPermission("system.aktionshaus.listings.unlimited")
+         || p.hasPermission("greenattack.markt.listings.unlimited");
+   }
+
    /** system.aktionshaus.listings.<n> bzw. greenattack.markt.listings.<n> erhöhen das Limit (höchstes zählt) + Kristall-Shop-Upgrades. */
    public int maxListings(Player p) {
+      if (this.hasUnlimitedListings(p)) {
+         return Integer.MAX_VALUE;
+      }
       int max = this.cfg().getInt("auction.max-listings", 10);
       for (int n = 100; n > max; n--) {
          if (p.hasPermission("system.aktionshaus.listings." + n) || p.hasPermission("greenattack.markt.listings." + n)) {

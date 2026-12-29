@@ -527,59 +527,138 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
       inv.setItem(7, this.makeItem(Material.DIAMOND, "&b&lDein Kristall-Stand", infoLore, true));
    }
 
+   public static int[] centeredUpgradeSlots(int count) {
+      return switch (count) {
+         case 1 -> new int[]{22};
+         case 2 -> new int[]{21, 23};
+         case 3 -> new int[]{20, 22, 24};
+         default -> new int[]{20, 21, 23, 24};
+      };
+   }
+
+   private boolean hasUnlimitedForUpgrade(Player player, UpgradeType type) {
+      if (player == null || type == null) {
+         return false;
+      }
+      return switch (type) {
+         case EXTRA_CHUNKS -> {
+            ClaimFeature claim = this.plugin.getClaimFeature();
+            yield claim != null && claim.hasUnlimitedClaims(player);
+         }
+         case EXTRA_HOMES -> {
+            HomeFeature home = this.plugin.getHomeFeature();
+            yield home != null && home.hasUnlimitedHomes(player);
+         }
+         case EXTRA_AH_SLOTS -> {
+            AktionshausFeature ah = this.plugin.getAktionshausFeature();
+            yield ah != null && ah.hasUnlimitedListings(player);
+         }
+         case EXTRA_CLAN_TRESOR_PAGES -> {
+            ClanFeature clan = this.plugin.getClanFeature();
+            yield clan != null && clan.tresorPages() >= 10;
+         }
+      };
+   }
+
+   private String describeCurrentLimit(Player player, UpgradeType type) {
+      if (player == null || type == null) {
+         return null;
+      }
+      return switch (type) {
+         case EXTRA_CHUNKS -> {
+            ClaimFeature claim = this.plugin.getClaimFeature();
+            if (claim == null || claim.hasUnlimitedClaims(player)) yield null;
+            yield "&7Aktuelles Limit: &f" + claim.getClaimLimit(player) + " Chunks";
+         }
+         case EXTRA_HOMES -> {
+            HomeFeature home = this.plugin.getHomeFeature();
+            if (home == null || home.hasUnlimitedHomes(player)) yield null;
+            yield "&7Aktuelles Limit: &f" + home.getMaxHomeLimit(player) + " Homes";
+         }
+         case EXTRA_AH_SLOTS -> {
+            AktionshausFeature ah = this.plugin.getAktionshausFeature();
+            if (ah == null || ah.hasUnlimitedListings(player)) yield null;
+            yield "&7Aktuelles Limit: &f" + ah.getMaxListings(player) + " Angebote";
+         }
+         case EXTRA_CLAN_TRESOR_PAGES -> null;
+      };
+   }
+
    private void populateUpgradesTab(Player player, ShopHolder holder, Inventory inv) {
       long balance = this.getKristallBalance(player.getUniqueId());
-      int[] slots = {20, 21, 23, 24};
-      UpgradeType[] types = UpgradeType.values();
       ClanFeature clanFeature = this.plugin.getClanFeature();
       String playerClanKey = clanFeature != null ? clanFeature.getPlayerClanKey(player.getUniqueId()) : null;
 
-      for (int i = 0; i < types.length && i < slots.length; i++) {
-         UpgradeType type = types[i];
-         int slot = slots[i];
+      List<UpgradeType> visibleTypes = new ArrayList<>();
+      for (UpgradeType type : UpgradeType.values()) {
          if (!this.isUpgradeEnabled(type)) {
-            inv.setItem(slot, this.makeItem(Material.GRAY_DYE, "&8Deaktiviert", List.of("&7Dieses Upgrade ist ausgeschaltet."), false));
             continue;
          }
-
-         boolean isClanUpgrade = type == UpgradeType.EXTRA_CLAN_TRESOR_PAGES;
-         int currentLevel = isClanUpgrade
-            ? (playerClanKey == null ? 0 : this.getExtraClanTresorPages(playerClanKey))
-            : this.getPlayerUpgradeLevel(player.getUniqueId(), type);
-         int maxLevel = this.getUpgradeMaxLevel(type);
-         boolean maxed = maxLevel > 0 && currentLevel >= maxLevel;
-         long price = this.getUpgradeNextPrice(type, currentLevel);
-
-         String name = this.config.getString("upgrades." + type.configKey() + ".name", "&a" + type.displayName());
-         Material icon = this.readMaterial("upgrades." + type.configKey() + ".icon", type.defaultIcon());
-         List<String> lore = new ArrayList<>(this.config.getStringList("upgrades." + type.configKey() + ".lore"));
-         lore.add("");
-         lore.add("&7Aktuelle Stufe: &e" + currentLevel + (maxLevel > 0 ? " &8/ &f" + maxLevel : " &8(∞ möglich)"));
-         if (isClanUpgrade) {
-            if (playerClanKey == null) {
-               lore.add("&cDu bist derzeit in keinem Clan!");
-            } else {
-               String clanName = clanFeature.getClanDisplayName(playerClanKey);
-               lore.add("&7Ziel-Clan: &d" + clanName);
-            }
+         if (this.hasUnlimitedForUpgrade(player, type)) {
+            continue;
          }
-         if (maxed) {
-            lore.add("");
-            lore.add("&a&l✔ MAXIMALE STUFE ERREICHT!");
-         } else {
-            lore.add("&7Nächster Preis: &b&l" + KristallShopEngine.formatKristalle(price) + " Kristalle");
-            lore.add("");
-            if (isClanUpgrade && playerClanKey == null) {
-               lore.add("&cTritt zuerst einem Clan bei (/clan).");
-            } else if (balance >= price) {
-               lore.add("&a▶ Linksklick zum Kaufen!");
-            } else {
-               lore.add("&c✖ Dir fehlen &e" + KristallShopEngine.formatKristalle(price - balance) + " &cKristalle.");
-            }
-         }
+         visibleTypes.add(type);
+      }
 
-         inv.setItem(slot, this.makeItem(icon, name, lore, maxed));
-         holder.actions.put(slot, () -> this.buyUpgrade(player, type));
+      if (visibleTypes.isEmpty()) {
+         inv.setItem(22, this.makeItem(
+            Material.EMERALD,
+            "&a&l✔ Alle Komfort-Limits bereits unendlich!",
+            List.of(
+               "&7Du besitzt bereits unbegrenzte Limits",
+               "&7und musst hier nichts mehr dazukaufen."
+            ),
+            true
+         ));
+      } else {
+         int[] slots = centeredUpgradeSlots(visibleTypes.size());
+         for (int i = 0; i < visibleTypes.size() && i < slots.length; i++) {
+            UpgradeType type = visibleTypes.get(i);
+            int slot = slots[i];
+
+            boolean isClanUpgrade = type == UpgradeType.EXTRA_CLAN_TRESOR_PAGES;
+            int currentLevel = isClanUpgrade
+               ? (playerClanKey == null ? 0 : this.getExtraClanTresorPages(playerClanKey))
+               : this.getPlayerUpgradeLevel(player.getUniqueId(), type);
+            int maxLevel = this.getUpgradeMaxLevel(type);
+            boolean maxed = maxLevel > 0 && currentLevel >= maxLevel;
+            long price = this.getUpgradeNextPrice(type, currentLevel);
+
+            String name = this.config.getString("upgrades." + type.configKey() + ".name", "&a" + type.displayName());
+            Material icon = this.readMaterial("upgrades." + type.configKey() + ".icon", type.defaultIcon());
+            List<String> lore = new ArrayList<>(this.config.getStringList("upgrades." + type.configKey() + ".lore"));
+            lore.add("");
+            lore.add("&7Aktuelle Stufe: &e" + currentLevel + (maxLevel > 0 ? " &8/ &f" + maxLevel : ""));
+            String limitLine = this.describeCurrentLimit(player, type);
+            if (limitLine != null) {
+               lore.add(limitLine);
+            }
+            if (isClanUpgrade) {
+               if (playerClanKey == null) {
+                  lore.add("&cDu bist derzeit in keinem Clan!");
+               } else {
+                  String clanName = clanFeature.getClanDisplayName(playerClanKey);
+                  lore.add("&7Ziel-Clan: &d" + clanName);
+               }
+            }
+            if (maxed) {
+               lore.add("");
+               lore.add("&a&l✔ MAXIMALE STUFE ERREICHT!");
+            } else {
+               lore.add("&7Nächster Preis: &b&l" + KristallShopEngine.formatKristalle(price) + " Kristalle");
+               lore.add("");
+               if (isClanUpgrade && playerClanKey == null) {
+                  lore.add("&cTritt zuerst einem Clan bei (/clan).");
+               } else if (balance >= price) {
+                  lore.add("&a▶ Linksklick zum Kaufen!");
+               } else {
+                  lore.add("&c✖ Dir fehlen &e" + KristallShopEngine.formatKristalle(price - balance) + " &cKristalle.");
+               }
+            }
+
+            inv.setItem(slot, this.makeItem(icon, name, lore, maxed));
+            holder.actions.put(slot, () -> this.buyUpgrade(player, type));
+         }
       }
 
       KontoFeature konto = this.plugin.getKontoFeature();
@@ -995,6 +1074,12 @@ public final class KristallShopFeature extends FeatureModule implements CommandE
 
    private void buyUpgrade(Player player, UpgradeType type) {
       if (!this.isUpgradeEnabled(type)) {
+         return;
+      }
+      if (this.hasUnlimitedForUpgrade(player, type)) {
+         this.playError(player);
+         this.send(player, "&eDu besitzt hier bereits ein unendliches Limit!");
+         this.openShopGui(player, ShopTab.UPGRADES);
          return;
       }
       boolean isClan = type == UpgradeType.EXTRA_CLAN_TRESOR_PAGES;

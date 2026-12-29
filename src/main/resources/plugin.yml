@@ -747,6 +747,9 @@ permissions:
   system.aktionshaus.use:
     description: Allows using the GreenAttack auction house.
     default: false
+  system.aktionshaus.listings.unlimited:
+    description: Removes the maximum simultaneous auction listing limit.
+    default: false
   system.aktionshaus.admin:
     description: Allows administration of the GreenAttack auction house.
     default: op
@@ -824,6 +827,9 @@ permissions:
       system.home.mob: true
       system.home.set: true
       system.home.100: true
+  system.home.unlimited:
+    description: Removes the maximum saved homes limit.
+    default: false
   system.home.1:
     description: Allows up to 1 saved home(s).
     default: false
