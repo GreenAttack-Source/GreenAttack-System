@@ -441,8 +441,9 @@ gui:
   sell-name: "&a&lItems verkaufen"
   sell-lore:
     - "&7Verkauft alle Items aus den oberen Feldern."
-    - "&7Auch automatisch beim Schließen mit &fESC&7."
-    - "&eKlicken zum Verkaufen"
+    - "&7Du bleibst dabei direkt im Menü."
+    - "&8(Schließen gibt Items ohne Verkauf zurück)"
+    - "&e▶ Klicken zum Verkaufen"
   close-slot: 53
   close-material: BARRIER
   close-name: "&cAbbrechen"

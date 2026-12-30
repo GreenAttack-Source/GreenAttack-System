@@ -658,10 +658,8 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
          } else if (rawSlot < MENU_SIZE) {
             event.setCancelled(true);
             if (rawSlot == SELL_SLOT) {
-               if (this.sellDepositedItems(player, event.getView().getTopInventory(), false)) {
-                  holder.handled = true;
-                  player.closeInventory();
-               }
+               this.sellDepositedItems(player, event.getView().getTopInventory(), false);
+               this.scheduleRefresh(player, event.getView().getTopInventory());
             } else if (rawSlot == QUICKFILL_SLOT) {
                int moved = this.quickFillNormalItems(player, event.getView().getTopInventory());
                if (moved > 0) {
@@ -745,13 +743,8 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
    @EventHandler
    public void onSellMenuClose(InventoryCloseEvent event) {
       if (event.getView().getTopInventory().getHolder() instanceof SellFeature.SellMenuHolder holder && event.getPlayer() instanceof Player player) {
-         boolean allowAutoSell = event.getReason() == InventoryCloseEvent.Reason.PLAYER;
-         if (!holder.handled) {
-            holder.handled = true;
-            if (allowAutoSell && !holder.cancelledByCloseButton && holder.inventory != null) {
-               this.sellDepositedItems(player, holder.inventory, true);
-            }
-         }
+         // Beim Schließen wird niemals automatisch verkauft – eingelegte Items werden einfach sicher zurückgegeben.
+         holder.handled = true;
          this.returnDepositedItems(player, holder);
          this.stripPlayerInventoryPreview(player);
          if (this.plugin.isEnabled()) {
@@ -1064,11 +1057,17 @@ public final class SellFeature extends FeatureModule implements CommandExecutor,
          "gui.sell-name",
          "&a&lItems verkaufen",
          "gui.sell-lore",
-         List.of("&7Verkauft alle Items aus den oberen Feldern.", "&7Auch automatisch beim Schließen mit &fESC&7.", "&eKlicken zum Verkaufen")
+         List.of(
+            "&7Verkauft alle Items aus den oberen Feldern.",
+            "&7Du bleibst dabei direkt im Menü.",
+            "&8(Schließen gibt Items ohne Verkauf zurück)",
+            "&e▶ Klicken zum Verkaufen"
+         )
       );
       ItemMeta meta = sellButton.getItemMeta();
       if (meta != null) {
          List<String> lore = meta.hasLore() && meta.getLore() != null ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
+         lore.removeIf(line -> line != null && line.toLowerCase(Locale.ROOT).contains("schließen mit") && line.toLowerCase(Locale.ROOT).contains("esc"));
          lore.add("");
          lore.add(color("&7Aktueller Wert: &e&l" + economy.format(total.doubleValue()) + " &8(" + itemCount + " Items)"));
          if (evaluation.crateItemCount() > 0) {
