@@ -25,6 +25,11 @@ final class ClanCrossServerPresenceAndChunksTest {
          "&8● &fHckrJT123 &8(helfer)",
          ClanFeature.formatMemberListEntry(false, "HckrJT123", "helfer", "Survival")
       );
+      // Chat-Suffix für /clan members & /clan subgroups members
+      assertEquals(" &8• &aLobby", ClanFeature.formatChatServerSuffix(true, "Lobby"));
+      assertEquals(" &8• &aSurvival", ClanFeature.formatChatServerSuffix(true, "Survival"));
+      assertEquals("", ClanFeature.formatChatServerSuffix(false, "Survival"));
+      assertEquals("", ClanFeature.formatChatServerSuffix(true, ""));
    }
 
    @Test

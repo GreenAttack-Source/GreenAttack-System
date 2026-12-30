@@ -1465,6 +1465,13 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       return server.isBlank() ? "&aOnline" : "&aOnline &8(&e" + server + "&8)";
    }
 
+   static String formatChatServerSuffix(boolean online, String serverName) {
+      if (!online || serverName == null || serverName.isBlank()) {
+         return "";
+      }
+      return " &8• &a" + serverName.trim();
+   }
+
    static String formatMemberListEntry(boolean online, String name, String roleName, String serverName) {
       String safeName = name == null ? "?" : name;
       String safeRole = roleName == null ? "Mitglied" : roleName;
@@ -2786,7 +2793,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             owner = member.name;
          }
          if (member.name != null && !member.name.isBlank()) {
-            formattedMembers.add((isOnline ? "&a" : "&7") + member.name);
+            String srv = isOnline ? this.memberOnlineServerName(member.uuid) : null;
+            String srvPart = (isOnline && srv != null && !srv.isBlank()) ? " &8(&a" + srv + "&8)" : "";
+            formattedMembers.add((isOnline ? "&a" : "&7") + member.name + srvPart);
             plainMembers.add(member.name);
          }
       }
@@ -2835,16 +2844,10 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
       this.send(sender, this.msg("messages.members-header", "&aMitglieder von &e%clan%&a:", "clan", current.clans.get(me.clanKey).name));
       for (MemberData member : members) {
          boolean onlineNow = this.isMemberOnlineAnywhere(member.uuid);
-         String srvTag = "";
-         if (onlineNow && Bukkit.getPlayer(member.uuid) == null) {
-            MySqlPlayerBridgeFeature bridge = this.plugin.getMySqlPlayerBridgeFeature();
-            String srv = bridge == null ? null : bridge.getOnlineServerLabel(member.uuid);
-            if (srv != null && !srv.isBlank()) {
-               srvTag = " §8[§e" + srv + "§8]";
-            }
-         }
+         String srv = onlineNow ? this.memberOnlineServerName(member.uuid) : null;
+         String srvTag = formatChatServerSuffix(onlineNow, srv);
          this.send(sender, this.msg("messages.members-line", "&8- %state%%player% &7(%role%)",
-            "state", onlineNow ? "§a" : "§7", "player", member.name + srvTag, "role", current.role(member.clanKey, member.roleKey).name));
+            "state", onlineNow ? "§a" : "§7", "player", member.name, "role", current.role(member.clanKey, member.roleKey).name) + srvTag);
       }
    }
 
@@ -5601,7 +5604,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
             sub.ensureSystemRoles(this.subgroupManager.defaultMemberPermissions());
             String ownerName = this.getClanSubgroupOwnerName(clan.key, sub.key);
             this.send(player, "&b&lMitglieder von &f" + sub.name + " &7(&r" + tag + "&7):");
-            player.sendMessage(color(" &8▪ &6★ " + ownerName + " &8(&eBesitzer&8)"));
+            boolean ownerOnline = sub.ownerId != null && this.isMemberOnlineAnywhere(sub.ownerId);
+            String ownerSrv = ownerOnline ? this.memberOnlineServerName(sub.ownerId) : null;
+            player.sendMessage(color(" &8▪ &6★ " + (ownerOnline ? "&a" : "&7") + ownerName + " &8(&eBesitzer&8)" + formatChatServerSuffix(ownerOnline, ownerSrv)));
             if (sub.members.isEmpty()) {
                player.sendMessage(color(" &8▪ &7Keine weiteren Mitglieder."));
             } else {
@@ -5610,7 +5615,9 @@ public final class ClanFeature extends FeatureModule implements CommandExecutor,
                   String mName = md != null ? md.name : mId.toString().substring(0, 8);
                   ClanSubgroupManager.SubgroupRole role = sub.roleOf(mId);
                   String rName = role != null ? role.name : "Mitglied";
-                  player.sendMessage(color(" &8▪ &f" + mName + " &8(&7" + rName + "&8)"));
+                  boolean mOnline = this.isMemberOnlineAnywhere(mId);
+                  String mSrv = mOnline ? this.memberOnlineServerName(mId) : null;
+                  player.sendMessage(color(" &8▪ " + (mOnline ? "&a" : "&7") + mName + " &8(&7" + rName + "&8)" + formatChatServerSuffix(mOnline, mSrv)));
                }
             }
          }
