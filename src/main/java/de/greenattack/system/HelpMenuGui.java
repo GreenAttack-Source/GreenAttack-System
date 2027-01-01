@@ -1,15 +1,18 @@
 package de.greenattack.system;
 
 import de.greenattack.system.features.AktionshausFeature;
+import de.greenattack.system.features.BountyFeature;
 import de.greenattack.system.features.CookieClickerFeature;
 import de.greenattack.system.features.DiscordSyncFeature;
 import de.greenattack.system.features.FeatureModule;
 import de.greenattack.system.features.GeldMetaFeature;
 import de.greenattack.system.features.DailyFeature;
+import de.greenattack.system.features.ItemsAdderFeature;
 import de.greenattack.system.features.LinksFeature;
 import de.greenattack.system.features.KontoFeature;
 import de.greenattack.system.features.KristallShopFeature;
 import de.greenattack.system.features.ParkourFeature;
+import de.greenattack.system.features.ProfilFeature;
 import de.greenattack.system.features.QuestFeature;
 import de.greenattack.system.features.TradeFeature;
 import java.util.ArrayList;
@@ -836,6 +839,16 @@ public final class HelpMenuGui implements Listener {
                 () -> this.isFeatureEnabled(this.plugin.getPvpFeature()),
                 perm("system.pvp", "system.pvp.admin")));
 
+        list.add(new CommandEntry("bounty", "bounty", Category.CLAIMS_PVP, Material.WITHER_SKELETON_SKULL,
+                "Kopfgeld-GUI, Kopfgeld ab 2.5k setzen & Top-Jäger.", "/bounty [set <Spieler> <Betrag>|info|top]", List.of("kopfgeld", "bounties"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getBountyFeature()),
+                perm(BountyFeature.USE_PERMISSION, BountyFeature.ADMIN_PERMISSION)));
+
+        list.add(new CommandEntry("bountyadmin", "bountyadmin", Category.CLAIMS_PVP, Material.SKELETON_SKULL,
+                "Admin-Verwaltung aktiver Kopfgelder.", "/bountyadmin <remove|refund|clear|reload>", List.of(), false, true,
+                () -> this.isFeatureEnabled(this.plugin.getBountyFeature()),
+                perm(BountyFeature.ADMIN_PERMISSION)));
+
         list.add(new CommandEntry("duel", "duel", Category.CLAIMS_PVP, Material.DIAMOND_SWORD,
                 "Fordert zu einem 1v1-Duell heraus.", "/duel <Spieler|watch|accept|leave>", List.of(), false, false,
                 () -> this.isFeatureEnabled(this.plugin.getDuelFeature()),
@@ -1004,9 +1017,19 @@ public final class HelpMenuGui implements Listener {
                 perm(KontoFeature.ADMIN_PERMISSION)));
 
         list.add(new CommandEntry("cookies", "cookies", Category.UTILITY, Material.COOKIE,
-                "Zeigt deine gesammelten Cookies & deinen Rang.", "/cookies [Spieler]", List.of("cookie"), true, false,
+                "Zeigt Cookies, Rang & öffnet /cookies upgrades.", "/cookies [upgrades|Spieler]", List.of("cookie"), true, false,
                 () -> this.isFeatureEnabled(this.plugin.getCookieClickerFeature()),
                 perm(CookieClickerFeature.USE_PERMISSION)));
+
+        list.add(new CommandEntry("profil", "profil", Category.UTILITY, Material.PLAYER_HEAD,
+                "Öffnet Spielerprofile inkl. Stats & 1-Klick-Aktionen.", "/profil [Spieler|status|privacy]", List.of("profile", "spieler"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getProfilFeature()),
+                perm(ProfilFeature.USE_PERMISSION, ProfilFeature.ADMIN_PERMISSION)));
+
+        list.add(new CommandEntry("itemsadder", "ia", Category.UTILITY, Material.AMETHYST_CLUSTER,
+                "Custom Items, Blöcke, 3D-Möbel, Emojis & Resource-Pack.", "/ia [gui|emojis|list|apply]", List.of("citems", "gaitems", "itemsadder"), true, false,
+                () -> this.isFeatureEnabled(this.plugin.getItemsAdderFeature()),
+                perm(ItemsAdderFeature.USE_PERMISSION, ItemsAdderFeature.ADMIN_PERMISSION)));
 
         list.add(new CommandEntry("cookietop", "cookietop", Category.UTILITY, Material.HONEY_BLOCK,
                 "Zeigt die Top 10 Cookie-Sammler.", "/cookietop", List.of(), true, false,
@@ -1119,6 +1142,11 @@ public final class HelpMenuGui implements Listener {
                 "Verwaltet Parkour-Bereich, Platten, Entfernen & Scores.", "/parkouradmin <giveplate|setarea|setstart|remove|info>", List.of("pkadmin"), false, true,
                 () -> this.isFeatureEnabled(this.plugin.getParkourFeature()),
                 perm(ParkourFeature.ADMIN_PERMISSION)));
+
+        list.add(new CommandEntry("profiladmin", "profiladmin", Category.ADMIN, Material.COMMAND_BLOCK_MINECART,
+                "Admin-Profil-GUI inkl. privater Werte & 1-Klick-Tools.", "/profiladmin <Spieler|info|status|privacy>", List.of("profileadmin"), false, true,
+                () -> this.isFeatureEnabled(this.plugin.getProfilFeature()),
+                perm(ProfilFeature.ADMIN_PERMISSION)));
 
         return List.copyOf(list);
     }

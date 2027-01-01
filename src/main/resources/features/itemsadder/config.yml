@@ -1,0 +1,60 @@
+# ============================================================
+# GREENATTACK-SYSTEM - ITEMSADDER CUSTOM-CONTENT ENGINE (v5.8.0)
+# Eigenes Custom-Items-, Custom-Blöcke-, 3D-Möbel-, Emoji- &
+# Resource-Pack-System direkt in GreenAttack-System (ohne NMS!).
+#
+# Eigene Inhalte ablegen unter:
+#   plugins/GreenAttack-System/features/itemsadder/contents/<namespace>/
+#     - items.yml          (Custom Items, Blöcke, 3D-Möbel & Rezepte)
+#     - emojis.yml         (Custom Emojis, Icons & Rang-Badges)
+#     - textures/*.png     (Eigene 16x16 / 32x32 PNG-Texturen)
+#     - models/*.json      (Optionale Blockbench 3D-Modelle)
+# Danach ingame einfach /ia zip ausführen!
+# ============================================================
+enabled: true
+
+resource-pack:
+  # Erstellt beim ersten Start schicke Starter-Items, Blöcke, Möbel, Emojis & PNG-Texturen
+  auto-generate-starters: true
+  # Baut das Resource-Pack (output/greenattack-pack.zip + SHA-1) beim Start automatisch
+  auto-zip-on-startup: true
+  # Sendet das Resource-Pack automatisch beim Server-Beitritt (benötigt external-url ODER self-host.enabled: true)
+  send-on-join: false
+  # true = Spieler müssen das Resource-Pack akzeptieren; false = freiwillig
+  required: false
+  prompt: "&2GreenAttack &8» &7Lade das Custom-Resource-Pack für eigene Items, Blöcke, Möbel & Emojis!"
+  # Optionaler direkter Download-Link (z. B. eigener Webserver, MCPacks, Dropbox ?dl=1). Hat Vorrang vor self-host!
+  external-url: ""
+  # Eingebauter HTTP-Server (Java 21, ohne Zusatz-Plugin) zum direkten Ausliefern von greenattack-pack.zip
+  self-host:
+    enabled: false
+    bind-host: "0.0.0.0"
+    public-host: "127.0.0.1"
+    port: 8163
+    path: "/greenattack-pack.zip"
+
+emojis:
+  # Ersetzt Shortcodes wie :crown:, :coin:, :crystal:, :cookie: automatisch im Chat (Permission: system.itemsadder.emojis)
+  chat-replacement: true
+
+furniture:
+  # Erlaubt das Hinsetzen auf Möbel mit sittable: true per Rechtsklick
+  allow-sitting: true
+
+gui:
+  title: "&2&l✦ Custom-Katalog &8— &aItemsAdder"
+  recipe-title: "&6&l⚒ Rezept &8— &f%item%"
+
+messages:
+  disabled: "&cDas ItemsAdder-Feature ist derzeit deaktiviert."
+  no-permission: "&cDazu hast du keine Berechtigung."
+  player-only: "&cDieser Befehl kann nur von Spielern ausgeführt werden."
+  item-not-found: "&cCustom-Item &e%id% &cwurde nicht gefunden."
+  item-given: "&aDu hast &e%player% &a%amount%x &f%item% &agegeben!"
+  item-received: "&aDu hast &e%amount%x &f%item% &aerhalten!"
+  cooldown: "&cBitte warte noch &e%seconds%s&c, bevor du &f%item% &cerneut benutzt."
+  zip-success: "&aResource-Pack erfolgreich gebaut! &8(&e%entries% Dateien &8• &b%size% &8• &7SHA-1: &f%sha1%&8)"
+  zip-failed: "&cResource-Pack konnte nicht erstellt werden: &e%error%"
+  pack-no-url: "&eKein Download-Link aktiv! Trage in &ffeatures/itemsadder/config.yml &eeine &fexternal-url &eein oder aktiviere &fself-host.enabled: true&e."
+  pack-sent: "&aResource-Pack wurde an &e%target% &agesendet!"
+  reloaded: "&aItemsAdder-Inhalte, Rezepte & Resource-Pack wurden neu geladen (&e%items% Items&a, &b%emojis% Emojis&a)."

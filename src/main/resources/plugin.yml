@@ -287,6 +287,25 @@ commands:
     description: Zeigt konfigurierbare Server- & Social-Links (z. B. Discord, WhatsApp, Wiki, Instagram, Facebook) klickbar im Chat oder GUI.
     aliases: [social, socials]
     usage: /links [gui|<Name>|set|add|remove|toggle|list|reload]
+  bounty:
+    description: Öffnet das Kopfgeld-GUI, setzt Kopfgelder ab 2.5k oder zeigt Top-Kopfgeldjäger.
+    aliases: [kopfgeld, bounties]
+    usage: /bounty [set <Spieler> <Betrag>|info [Spieler]|top]
+  bountyadmin:
+    description: Administrative Kopfgeld-Verwaltung (remove, refund, clear, reload).
+    usage: /bountyadmin <remove|refund|clear|reload> [Spieler]
+  profil:
+    description: Öffnet dein Spielerprofil oder das Profil eines anderen Spielers inkl. 1-Klick-Aktionen.
+    aliases: [profile, spieler]
+    usage: /profil [Spieler|status <Text>|privacy]
+  profiladmin:
+    description: Öffnet das Admin-Profil eines Spielers inkl. privater Werte, UUID & Admin-Tools.
+    aliases: [profileadmin]
+    usage: /profiladmin <Spieler|info|status|privacy|reload>
+  itemsadder:
+    description: Eingebautes Custom-Items-, Blöcke-, Möbel-, Emoji- & Resource-Pack-System.
+    aliases: [ia, citems, gaitems]
+    usage: /ia [gui|emojis|list|get|give|zip|apply|reload]
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.
@@ -348,6 +367,13 @@ permissions:
       greenattacklink.admin: true
       system.resetdeath: true
       system.geldmeta.use: true
+      system.bounty.use: true
+      system.bounty.admin: true
+      system.profil.use: true
+      system.profil.admin: true
+      system.itemsadder.use: true
+      system.itemsadder.emojis: true
+      system.itemsadder.admin: true
       system.geldmeta.admin: true
       system.cookieclicker.use: true
       system.cookieclicker.admin: true
@@ -396,6 +422,13 @@ permissions:
     default: op
     children:
       system.geldmeta.use: true
+      system.bounty.use: true
+      system.bounty.admin: true
+      system.profil.use: true
+      system.profil.admin: true
+      system.itemsadder.use: true
+      system.itemsadder.emojis: true
+      system.itemsadder.admin: true
   system.resetdeath:
     description: Allows resetting a player's death count to 0 with /reset-death <player>.
     default: op
@@ -1156,4 +1189,25 @@ permissions:
     default: true
   system.links.admin:
     description: Administrative Verwaltung der Links (/links set, add, remove, toggle, list, reload).
+    default: op
+  system.bounty.use:
+    description: Erlaubt das Ansehen und Setzen von Kopfgeldern über /bounty.
+    default: true
+  system.bounty.admin:
+    description: Administrative Verwaltung von Kopfgeldern (/bountyadmin).
+    default: op
+  system.profil.use:
+    description: Erlaubt das Öffnen von Spielerprofilen über /profil.
+    default: true
+  system.profil.admin:
+    description: Administrative Einsicht & Werkzeuge für Spielerprofile (/profiladmin).
+    default: op
+  system.itemsadder.use:
+    description: Erlaubt das Öffnen des Custom-Katalogs (/ia) und Rezept-Vorschauen.
+    default: true
+  system.itemsadder.emojis:
+    description: Erlaubt das Verwenden von Custom-Emoji-Shortcodes (z. B. :crown:) im Chat.
+    default: true
+  system.itemsadder.admin:
+    description: Administrative Verwaltung des ItemsAdder-Systems (/ia give, zip, apply, reload).
     default: op

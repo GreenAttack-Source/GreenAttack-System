@@ -1,0 +1,34 @@
+# ============================================================
+# GREENATTACK-SYSTEM - SPIELER-PROFIL & PROFILADMIN (v5.8.0)
+# Zentrales 6-Reihen-Spielerprofil (/profil [Spieler]) und
+# Admin-Kontrollzentrum (/profiladmin <Spieler>).
+# ============================================================
+enabled: true
+
+settings:
+  # Öffnet bei Shift + Rechtsklick auf einen Spieler direkt sein /profil
+  shift-right-click-open: true
+  # Maximale Länge der eigenen Profil-Statuszeile (/profil status <Text>)
+  max-status-length: 64
+  # Dürfen fremde Spieler standardmäßig den Kontostand sehen (Spieler kann es selbst umschalten)
+  default-hide-balance: false
+  # Dürfen fremde Spieler Kristalle im Profil sehen? (false = nur man selbst & Admins)
+  show-crystals-to-others: false
+
+gui:
+  title: "&a&l✦ Profil &8— &f%player%"
+  admin-title: "&c&l⚙ Admin-Profil &8— &f%player%"
+
+messages:
+  disabled: "&cDas Profil-System ist derzeit deaktiviert."
+  no-permission: "&cDazu hast du keine Berechtigung."
+  player-only: "&cDieser Befehl kann nur von Spielern ausgeführt werden."
+  target-not-found: "&cSpieler &e%player% &cwurde nicht gefunden."
+  status-set: "&aDeine Profil-Statuszeile wurde aktualisiert: &f%status%"
+  status-cleared: "&aDeine Profil-Statuszeile wurde entfernt."
+  status-too-long: "&cDein Status darf maximal &e%max% Zeichen &clang sein."
+  privacy-updated: "&7Dein Kontostand ist im Profil jetzt %state%&7."
+  admin-status-cleared: "&aProfil-Statuszeile von &e%player% &awurde gelöscht."
+  admin-status-set: "&aProfil-Statuszeile von &e%player% &agesetzt auf: &f%status%"
+  admin-privacy-reset: "&aPrivatsphäre-Einstellungen von &e%player% &awurden zurückgesetzt."
+  reloaded: "&aProfil-Konfiguration wurde neu geladen."

@@ -7,6 +7,7 @@ import de.greenattack.system.economy.GreenAttackEconomyService;
 import de.greenattack.system.features.AktionshausFeature;
 import de.greenattack.system.features.AntiCheatFeature;
 import de.greenattack.system.features.AdminFeature;
+import de.greenattack.system.features.BountyFeature;
 import de.greenattack.system.features.ClanFeature;
 import de.greenattack.system.features.ClaimFeature;
 import de.greenattack.system.features.CodeFeature;
@@ -22,6 +23,7 @@ import de.greenattack.system.features.HauptWorldCommand;
 import de.greenattack.system.features.HomeFeature;
 import de.greenattack.system.features.ISignFeature;
 import de.greenattack.system.features.ItemDatabaseFeature;
+import de.greenattack.system.features.ItemsAdderFeature;
 import de.greenattack.system.features.DailyFeature;
 import de.greenattack.system.features.KristallFeature;
 import de.greenattack.system.features.KristallShopFeature;
@@ -40,6 +42,7 @@ import de.greenattack.system.features.OneClickFeature;
 import de.greenattack.system.features.ParkourFeature;
 import de.greenattack.system.features.DuelFeature;
 import de.greenattack.system.features.PayFeature;
+import de.greenattack.system.features.ProfilFeature;
 import de.greenattack.system.features.PvpFeature;
 import de.greenattack.system.features.InventoryFeature;
 import de.greenattack.system.features.PlaytimeFeature;
@@ -93,9 +96,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class GreenAttackSystemPlugin extends JavaPlugin implements Listener {
    private static final int FEATURE_FOLDER_LAYOUT_VERSION = 4;
    private static final Set<String> CURRENT_FEATURE_FOLDERS = Set.of(
-      "admin", "aktionshaus", "anticheat", "chunks", "clans", "codes", "cookieclicker", "create-cmds", "daily", "db", "discordsync", "duel", "economy", "enderchest",
-      "fly", "gamemode", "geldmeta", "home", "inventory", "isign", "kit", "konto", "kristall", "kristallshop", "links", "market",
-      "monitoring", "msg", "mysqlplayerbridge", "news", "parkour", "playtime", "pvp", "quests", "rank", "rtp", "sell", "spawn", "spawnerbreak", "teleportsystem", "trade", "veinminer"
+      "admin", "aktionshaus", "anticheat", "bounty", "chunks", "clans", "codes", "cookieclicker", "create-cmds", "daily", "db", "discordsync", "duel", "economy", "enderchest",
+      "fly", "gamemode", "geldmeta", "home", "inventory", "isign", "itemsadder", "kit", "konto", "kristall", "kristallshop", "links", "market",
+      "monitoring", "msg", "mysqlplayerbridge", "news", "parkour", "playtime", "profil", "pvp", "quests", "rank", "rtp", "sell", "spawn", "spawnerbreak", "teleportsystem", "trade", "veinminer"
    );
    private static final String DEFAULT_BYPASS_PERMISSION = "system.playerlimitbreak";
    private static final String ADMIN_BYPASS_PERMISSION = "system.playerlimitbreak.admin";
@@ -141,6 +144,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
    private TradeFeature tradeFeature;
    private LinksFeature linksFeature;
    private SpawnerBreakFeature spawnerBreakFeature;
+   private BountyFeature bountyFeature;
+   private ProfilFeature profilFeature;
+   private ItemsAdderFeature itemsAdderFeature;
    private UpdateChecker updateChecker;
    private HelpMenuGui helpMenuGui;
    private final Map<String, Permission> savedFeaturePermissions = new ConcurrentHashMap<>();
@@ -407,6 +413,21 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       } catch (Throwable throwable) {
          this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"SpawnerBreakFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
       }
+      try {
+         this.bountyFeature = new BountyFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"BountyFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.profilFeature = new ProfilFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"ProfilFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
+      try {
+         this.itemsAdderFeature = new ItemsAdderFeature(this);
+      } catch (Throwable throwable) {
+         this.getLogger().log(java.util.logging.Level.WARNING, "Feature \"ItemsAdderFeature\" konnte nicht gestartet werden und wird uebersprungen (fehlende Abhaengigkeit oder nicht unterstuetzte Server-/Paper-Version).\nAlle anderen Features laufen trotzdem weiter. Fehler:", throwable);
+      }
       this.registerFeatureCommand("isign", this.isignFeature, this.isignFeature);
       this.registerFeatureCommand("news", this.newsFeature, this.newsFeature);
       this.registerFeatureCommand("db", this.itemDatabaseFeature, this.itemDatabaseFeature);
@@ -460,6 +481,11 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       this.registerFeatureCommand("quests", this.questFeature, this.questFeature);
       this.registerFeatureCommand("trade", this.tradeFeature, this.tradeFeature);
       this.registerFeatureCommand("links", this.linksFeature, this.linksFeature);
+      this.registerFeatureCommand("bounty", this.bountyFeature, this.bountyFeature);
+      this.registerFeatureCommand("bountyadmin", this.bountyFeature, this.bountyFeature);
+      this.registerFeatureCommand("profil", this.profilFeature, this.profilFeature);
+      this.registerFeatureCommand("profiladmin", this.profilFeature, this.profilFeature);
+      this.registerFeatureCommand("itemsadder", this.itemsAdderFeature, this.itemsAdderFeature);
       this.registerFeatureCommand("market", this.marketFeature, this.marketFeature);
       this.registerFeatureCommand("tpa", this.teleportFeature, this.teleportFeature);
       this.registerFeatureCommand("tpaaccept", this.teleportFeature, this.teleportFeature);
@@ -760,6 +786,18 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       return this.spawnerBreakFeature;
    }
 
+   public BountyFeature getBountyFeature() {
+      return this.bountyFeature;
+   }
+
+   public ProfilFeature getProfilFeature() {
+      return this.profilFeature;
+   }
+
+   public ItemsAdderFeature getItemsAdderFeature() {
+      return this.itemsAdderFeature;
+   }
+
    public boolean isPlayerInClan(UUID playerId, String clanKey) {
       return this.clanFeature != null && this.clanFeature.isPlayerInClan(playerId, clanKey);
    }
@@ -883,6 +921,15 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       }
       if (this.tradeFeature != null) {
          this.tradeFeature.shutdownFeature();
+      }
+      if (this.bountyFeature != null) {
+         this.bountyFeature.shutdownFeature();
+      }
+      if (this.profilFeature != null) {
+         this.profilFeature.shutdownFeature();
+      }
+      if (this.itemsAdderFeature != null) {
+         this.itemsAdderFeature.shutdownFeature();
       }
       if (this.updateChecker != null) {
          this.updateChecker.shutdown();
@@ -1278,6 +1325,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
          new FeatureBinding(this.questFeature, List.of("quests"), List.of("system.quests.use", "system.quests.admin")),
          new FeatureBinding(this.tradeFeature, List.of("trade"), List.of("system.trade.use")),
          new FeatureBinding(this.linksFeature, List.of("links"), List.of("system.links.use", "system.links.admin")),
+         new FeatureBinding(this.bountyFeature, List.of("bounty", "bountyadmin"), List.of("system.bounty.use", "system.bounty.admin")),
+         new FeatureBinding(this.profilFeature, List.of("profil", "profiladmin"), List.of("system.profil.use", "system.profil.admin")),
+         new FeatureBinding(this.itemsAdderFeature, List.of("itemsadder"), List.of("system.itemsadder.use", "system.itemsadder.emojis", "system.itemsadder.admin")),
          new FeatureBinding(this.spawnerBreakFeature, List.of(), List.of()),
          new FeatureBinding(this.antiCheatFeature, List.of(), List.of("system.anticheat.alerts")),
          new FeatureBinding(this.mySqlPlayerBridgeFeature, List.of(), List.of("system.mysqlplayerbridge.admin"))
@@ -1587,6 +1637,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       count += this.reloadModule(this.tradeFeature, () -> this.tradeFeature.reloadFeature(), failed);
       count += this.reloadModule(this.linksFeature, () -> this.linksFeature.reloadFeature(), failed);
       count += this.reloadModule(this.spawnerBreakFeature, () -> this.spawnerBreakFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.bountyFeature, () -> this.bountyFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.profilFeature, () -> this.profilFeature.reloadFeature(), failed);
+      count += this.reloadModule(this.itemsAdderFeature, () -> this.itemsAdderFeature.reloadFeature(), failed);
 
       this.reloadSafely("Feature-Commands", this::syncEnabledFeatures, failed);
       this.reloadSafely("Placeholders", this::syncPlaceholderExpansions, failed);

@@ -152,6 +152,10 @@ public final class PvpFeature extends FeatureModule implements CommandExecutor, 
       if (playerId == null) {
          return this.defaultPvpEnabled;
       }
+      BountyFeature bounty = this.plugin.getBountyFeature();
+      if (bounty != null && bounty.hasActiveBounty(playerId)) {
+         return true;
+      }
       Boolean explicit = this.pvpStates.get(playerId);
       return explicit != null ? explicit : this.defaultPvpEnabled;
    }
@@ -161,8 +165,15 @@ public final class PvpFeature extends FeatureModule implements CommandExecutor, 
    }
 
    public static String resolvePlaceholderText(boolean inDuel, boolean pvpEnabled, String duelText, String pvpOnText, String pvpOffText) {
+      return resolvePlaceholderText(inDuel, null, pvpEnabled, duelText, pvpOnText, pvpOffText);
+   }
+
+   public static String resolvePlaceholderText(boolean inDuel, String bountyText, boolean pvpEnabled, String duelText, String pvpOnText, String pvpOffText) {
       if (inDuel) {
          return duelText;
+      }
+      if (bountyText != null && !bountyText.isBlank()) {
+         return bountyText;
       }
       return pvpEnabled ? pvpOnText : pvpOffText;
    }
@@ -170,7 +181,9 @@ public final class PvpFeature extends FeatureModule implements CommandExecutor, 
    public String getRawPlaceholder(UUID playerId) {
       DuelFeature duel = this.plugin.getDuelFeature();
       boolean inDuel = duel != null && duel.isEnabled() && duel.isInDuel(playerId);
-      return resolvePlaceholderText(inDuel, this.isPvpEnabled(playerId), this.textInDuel, this.textPvpOn, this.textPvpOff);
+      BountyFeature bounty = this.plugin.getBountyFeature();
+      String bountyText = (bounty != null && bounty.hasActiveBounty(playerId)) ? bounty.getPvpPlaceholderText(playerId) : null;
+      return resolvePlaceholderText(inDuel, bountyText, this.isPvpEnabled(playerId), this.textInDuel, this.textPvpOn, this.textPvpOff);
    }
 
    public void refreshPlaceholder(UUID playerId) {
@@ -248,6 +261,13 @@ public final class PvpFeature extends FeatureModule implements CommandExecutor, 
 
    private void applyPlayerToggle(Player player, boolean targetPvpOn) {
       UUID id = player.getUniqueId();
+      if (!targetPvpOn) {
+         BountyFeature bounty = this.plugin.getBountyFeature();
+         if (bounty != null && bounty.hasActiveBounty(id)) {
+            this.send(player, bounty.getPvpLockedMessage(id));
+            return;
+         }
+      }
       if (!targetPvpOn && this.isPvpEnabled(id) && !this.hasFeaturePermission(player, ADMIN_PERMISSION)) {
          int cooldownSec = Math.max(0, this.config.getInt("combat-cooldown-seconds", 10));
          if (cooldownSec > 0) {

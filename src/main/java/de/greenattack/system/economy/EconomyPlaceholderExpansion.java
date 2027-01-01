@@ -61,8 +61,37 @@ public final class EconomyPlaceholderExpansion extends PlaceholderExpansion {
             case "cookies_formatted" -> cc.formatCookies(cookies);
             case "cookies_clicks" -> Long.toString(cc.getTotalClicks(player.getUniqueId()));
             case "cookies_rank" -> Integer.toString(cc.getRank(player.getUniqueId()));
+            case "cookies_prestige" -> Integer.toString(cc.getPrestigeLevel(player.getUniqueId()));
+            case "cookies_per_click" -> Long.toString(cc.cookiesPerClick(player.getUniqueId()));
+            case "cookies_auto_cps" -> Long.toString(cc.getAutoCookiesPerSecond(player.getUniqueId()));
             default -> null;
          };
+      }
+
+      if (key.startsWith("bounty")) {
+         var bounty = this.plugin.getBountyFeature();
+         if (bounty == null || !bounty.isEnabled()) {
+            return "";
+         }
+         double amt = bounty.getActiveBountyAmount(player.getUniqueId());
+         return switch (key) {
+            case "bounty_amount" -> formatBalance(amt, decimalPlaces, false);
+            case "bounty_formatted" -> amt > 0.0 ? bounty.formatMoney(amt) : "0";
+            case "bounty_short" -> amt > 0.0 ? de.greenattack.system.features.BountyFeature.formatCompactAmount(amt) : "0";
+            case "bounty_active" -> Boolean.toString(amt > 0.0);
+            case "bounty_claims" -> Integer.toString(bounty.getClaimedCount(player.getUniqueId()));
+            case "bounty_earned" -> bounty.formatMoney(bounty.getTotalEarned(player.getUniqueId()));
+            default -> null;
+         };
+      }
+
+      if (key.startsWith("emoji_") || key.startsWith("ia_icon_")) {
+         var ia = this.plugin.getItemsAdderFeature();
+         if (ia == null || !ia.isEnabled()) {
+            return "";
+         }
+         String iconId = key.startsWith("emoji_") ? key.substring("emoji_".length()) : key.substring("ia_icon_".length());
+         return ia.getEmojiGlyph(iconId);
       }
 
       if (key.startsWith("konto_") || key.startsWith("clan_konto")) {

@@ -1,0 +1,1811 @@
+package de.greenattack.system.features;
+
+import com.sun.net.httpserver.HttpServer;
+import de.greenattack.system.GreenAttackSystemPlugin;
+import de.greenattack.system.features.itemsadder.ItemsAdderPackBuilder;
+import io.papermc.paper.event.player.AsyncChatEvent;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextReplacementConfig;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeModifier;
+import org.bukkit.block.Block;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.ItemDisplay;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityDismountEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.EquipmentSlotGroup;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemFlag;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.Recipe;
+import org.bukkit.inventory.ShapedRecipe;
+import org.bukkit.inventory.ShapelessRecipe;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Transformation;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
+
+/**
+ * Eingebautes GreenAttack ItemsAdder-System (/ia, /citems, /gaitems, /itemsadder):
+ * - Custom Items, Waffen, Werkzeuge & Verbrauchsitems inkl. modernem Paper ItemModel (1.21.11-26.3, ohne NMS!)
+ * - Custom Blöcke & 3D-Möbel inkl. Sitz-Funktion, korrekter Umgebungsbeleuchtung & Chunk-Claim-Schutz
+ * - Custom Crafting-Rezepte (Shaped & Shapeless) + Ingame-Rezept-Vorschau-GUI
+ * - Custom Emojis, Icons & Rang-Badges via Bitmap-Font (Chat-Ersetzung & PlaceholderAPI)
+ * - Automatischer Resource-Pack-Builder (/ia zip) inkl. SHA-1 & optionalem Java-21 HTTP-Self-Host
+ */
+public final class ItemsAdderFeature extends FeatureModule implements Listener, CommandExecutor, TabCompleter {
+
+   public static final String USE_PERMISSION = "system.itemsadder.use";
+   public static final String EMOJI_PERMISSION = "system.itemsadder.emojis";
+   public static final String ADMIN_PERMISSION = "system.itemsadder.admin";
+
+   private static final int CATALOG_SIZE = 54;
+   private static final int[] CATALOG_SLOTS = {
+      10, 11, 12, 13, 14, 15, 16,
+      19, 20, 21, 22, 23, 24, 25,
+      28, 29, 30, 31, 32, 33, 34,
+      37, 38, 39, 40, 41, 42, 43
+   };
+   private static final int SLOT_TAB_ALL = 1;
+   private static final int SLOT_TAB_ITEMS = 2;
+   private static final int SLOT_TAB_BLOCKS = 3;
+   private static final int SLOT_TAB_FURNITURE = 4;
+   private static final int SLOT_TAB_EMOJIS = 5;
+   private static final int SLOT_ZIP_BTN = 7;
+
+   private static final int SLOT_PREV = 45;
+   private static final int SLOT_INFO = 48;
+   private static final int SLOT_CLOSE = 49;
+   private static final int SLOT_NEXT = 53;
+
+   private final File contentsDir = this.featureFile("contents");
+   private final File outputDir = this.featureFile("output");
+   private final File outputZipFile = new File(this.outputDir, "greenattack-pack.zip");
+   private final File placedFile = this.featureFile("placed.yml");
+
+   private final NamespacedKey itemIdKey;
+   private final NamespacedKey seatMarkerKey;
+   private final NamespacedKey displayMarkerKey;
+
+   private final Map<String, CustomContentDef> items = new LinkedHashMap<>();
+   private final Map<String, CustomEmojiDef> emojisById = new LinkedHashMap<>();
+   private final Map<String, Character> emojiShortcodes = new LinkedHashMap<>();
+   private final List<NamespacedKey> registeredRecipeKeys = new ArrayList<>();
+   private final Map<BlockPos, PlacedCustomBlock> placedBlocks = new ConcurrentHashMap<>();
+   private final Map<UUID, Long> itemUseCooldowns = new ConcurrentHashMap<>();
+   private final Map<UUID, ArmorStand> activeSeats = new ConcurrentHashMap<>();
+
+   private volatile ItemsAdderPackBuilder.PackBuildResult lastPackResult;
+   private HttpServer httpServer;
+
+   public ItemsAdderFeature(GreenAttackSystemPlugin plugin) {
+      super(plugin, "itemsadder");
+      this.itemIdKey = new NamespacedKey(plugin, "ga_ia_item_id");
+      this.seatMarkerKey = new NamespacedKey(plugin, "ga_ia_seat");
+      this.displayMarkerKey = new NamespacedKey(plugin, "ga_ia_display");
+      ConfigDefaults.merge(plugin, this.config, "features/itemsadder/config.yml");
+      plugin.getServer().getPluginManager().registerEvents(this, plugin);
+      if (this.isEnabled()) {
+         this.initializeAll();
+      }
+   }
+
+   public void reloadFeature() {
+      this.reload();
+      ConfigDefaults.merge(this.plugin, this.config, "features/itemsadder/config.yml");
+      this.stopHttpServer();
+      this.unregisterAllRecipes();
+      this.removeAllSeats();
+      this.items.clear();
+      this.emojisById.clear();
+      this.emojiShortcodes.clear();
+      if (this.isEnabled()) {
+         this.initializeAll();
+      }
+   }
+
+   public void shutdownFeature() {
+      this.stopHttpServer();
+      this.unregisterAllRecipes();
+      this.removeAllSeats();
+      this.savePlacedBlocksNow();
+   }
+
+   private void initializeAll() {
+      try {
+         if (this.config.getBoolean("resource-pack.auto-generate-starters", true)) {
+            ItemsAdderPackBuilder.ensureStarterContents(this.contentsDir);
+         }
+      } catch (IOException ex) {
+         this.plugin.getLogger().warning("[ItemsAdder] Starter-Inhalte konnten nicht erzeugt werden: " + ex.getMessage());
+      }
+
+      this.loadAllContents();
+      this.registerAllRecipes();
+      this.loadPlacedBlocks();
+      this.respawnMissingDisplays();
+
+      if (this.config.getBoolean("resource-pack.auto-zip-on-startup", true)) {
+         try {
+            this.rebuildPackZip();
+         } catch (IOException ex) {
+            this.plugin.getLogger().warning("[ItemsAdder] Automatisches Pack-Build fehlgeschlagen: " + ex.getMessage());
+         }
+      }
+      this.startHttpServerIfConfigured();
+   }
+
+   // -------------------------------------------------------------------------
+   // Public API (for PlaceholderAPI, Profil, External Features)
+   // -------------------------------------------------------------------------
+
+   public String getEmojiGlyph(String idOrShortcode) {
+      if (!this.isEnabled() || idOrShortcode == null || idOrShortcode.isBlank()) {
+         return "";
+      }
+      String norm = idOrShortcode.trim().toLowerCase(Locale.ROOT);
+      CustomEmojiDef direct = this.emojisById.get(norm);
+      if (direct != null) {
+         return String.valueOf(direct.codepoint);
+      }
+      for (CustomEmojiDef def : this.emojisById.values()) {
+         if (def.id.equalsIgnoreCase(norm) || def.fullId().equalsIgnoreCase(norm) || def.shortcode.equalsIgnoreCase(norm)) {
+            return String.valueOf(def.codepoint);
+         }
+      }
+      return "";
+   }
+
+   public String getCustomItemId(ItemStack item) {
+      if (item == null || item.getType().isAir() || !item.hasItemMeta()) {
+         return null;
+      }
+      ItemMeta meta = item.getItemMeta();
+      if (meta == null) {
+         return null;
+      }
+      return meta.getPersistentDataContainer().get(this.itemIdKey, PersistentDataType.STRING);
+   }
+
+   public CustomContentDef getDefinition(String idInput) {
+      if (idInput == null || idInput.isBlank()) {
+         return null;
+      }
+      String low = idInput.trim().toLowerCase(Locale.ROOT);
+      CustomContentDef exact = this.items.get(low);
+      if (exact != null) {
+         return exact;
+      }
+      if (!low.contains(":")) {
+         for (CustomContentDef def : this.items.values()) {
+            if (def.id.equalsIgnoreCase(low)) {
+               return def;
+            }
+         }
+      }
+      return null;
+   }
+
+   public int getLoadedItemCount() {
+      return this.items.size();
+   }
+
+   public int getLoadedEmojiCount() {
+      return this.emojisById.size();
+   }
+
+   // -------------------------------------------------------------------------
+   // Content Loading & ItemStack Creation
+   // -------------------------------------------------------------------------
+
+   private void loadAllContents() {
+      this.items.clear();
+      this.emojisById.clear();
+      this.emojiShortcodes.clear();
+      if (!this.contentsDir.isDirectory()) {
+         return;
+      }
+      File[] nsDirs = this.contentsDir.listFiles(File::isDirectory);
+      if (nsDirs == null) {
+         return;
+      }
+      for (File nsDir : nsDirs) {
+         String ns = ItemsAdderPackBuilder.sanitizeKey(nsDir.getName());
+         if (ns.isEmpty()) {
+            continue;
+         }
+         File itemsYml = new File(nsDir, "items.yml");
+         if (itemsYml.isFile()) {
+            this.loadItemsFromYaml(ns, itemsYml);
+         }
+         File emojisYml = new File(nsDir, "emojis.yml");
+         if (emojisYml.isFile()) {
+            this.loadEmojisFromYaml(ns, emojisYml);
+         }
+      }
+      this.plugin.getLogger().info("[ItemsAdder] Geladen: " + this.items.size() + " Custom-Inhalte & " + this.emojisById.size() + " Emojis/Icons.");
+   }
+
+   private void loadItemsFromYaml(String namespace, File file) {
+      YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+      ConfigurationSection sec = yaml.getConfigurationSection("items");
+      if (sec == null) {
+         return;
+      }
+      for (String rawId : sec.getKeys(false)) {
+         ConfigurationSection s = sec.getConfigurationSection(rawId);
+         if (s == null) {
+            continue;
+         }
+         String id = ItemsAdderPackBuilder.sanitizeKey(rawId);
+         String kind = s.getString("type", "ITEM").trim().toUpperCase(Locale.ROOT);
+         if (!kind.equals("ITEM") && !kind.equals("BLOCK") && !kind.equals("FURNITURE")) {
+            kind = "ITEM";
+         }
+         Material baseMat = Material.matchMaterial(s.getString("material", "PAPER").trim());
+         if (baseMat == null || baseMat.isAir()) {
+            baseMat = Material.PAPER;
+         }
+         Material placeBlock = Material.matchMaterial(s.getString("base-block", kind.equals("BLOCK") ? "STONE" : "BARRIER").trim());
+         if (placeBlock == null || !placeBlock.isBlock()) {
+            placeBlock = kind.equals("BLOCK") ? Material.STONE : Material.BARRIER;
+         }
+
+         String displayName = s.getString("display-name", "&f" + id);
+         String texture = s.getString("texture", id + ".png");
+         String modelFile = s.getString("model", "");
+         List<String> lore = s.getStringList("lore");
+         boolean unbreakable = s.getBoolean("unbreakable", false);
+         double attackDamage = s.getDouble("attack-damage", -1.0);
+         int cooldownSec = Math.max(0, s.getInt("cooldown-seconds", 0));
+         boolean consumeOnUse = s.getBoolean("consume-on-use", false);
+         List<String> actions = s.getStringList("right-click-actions");
+         boolean sittable = s.getBoolean("sittable", false);
+         double seatYOffset = s.getDouble("seat-y-offset", 0.4);
+         float displayScale = (float) Math.max(0.25, Math.min(4.0, s.getDouble("display-scale", kind.equals("BLOCK") ? 1.005 : 1.0)));
+
+         Map<String, Integer> enchants = new LinkedHashMap<>();
+         ConfigurationSection eSec = s.getConfigurationSection("enchantments");
+         if (eSec != null) {
+            for (String eKey : eSec.getKeys(false)) {
+               int lvl = Math.max(1, eSec.getInt(eKey, 1));
+               enchants.put(eKey.toLowerCase(Locale.ROOT), lvl);
+            }
+         }
+
+         RecipeDef recipe = parseRecipeDef(s.getConfigurationSection("recipe"));
+         CustomContentDef def = new CustomContentDef(
+            namespace, id, kind, baseMat, placeBlock, displayName, texture, modelFile, lore,
+            unbreakable, attackDamage, cooldownSec, consumeOnUse, actions,
+            sittable, seatYOffset, displayScale, enchants, recipe
+         );
+         this.items.put(def.fullId(), def);
+      }
+   }
+
+   private static RecipeDef parseRecipeDef(ConfigurationSection rSec) {
+      if (rSec == null) {
+         return null;
+      }
+      String rType = rSec.getString("type", "SHAPED").trim().toUpperCase(Locale.ROOT);
+      if ("SHAPELESS".equals(rType)) {
+         List<String> ing = rSec.getStringList("ingredients");
+         if (ing.isEmpty()) {
+            return null;
+         }
+         return new RecipeDef(false, List.of(), Map.of(), ing);
+      }
+      List<String> shape = rSec.getStringList("shape");
+      ConfigurationSection iSec = rSec.getConfigurationSection("ingredients");
+      if (shape.isEmpty() || iSec == null) {
+         return null;
+      }
+      Map<Character, String> map = new LinkedHashMap<>();
+      for (String k : iSec.getKeys(false)) {
+         if (k != null && !k.isEmpty()) {
+            map.put(k.charAt(0), iSec.getString(k, "AIR"));
+         }
+      }
+      return map.isEmpty() ? null : new RecipeDef(true, shape, map, List.of());
+   }
+
+   private void loadEmojisFromYaml(String namespace, File file) {
+      YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+      ConfigurationSection sec = yaml.getConfigurationSection("emojis");
+      if (sec == null) {
+         return;
+      }
+      int autoCode = 0xE200;
+      for (String rawId : sec.getKeys(false)) {
+         ConfigurationSection s = sec.getConfigurationSection(rawId);
+         if (s == null) {
+            continue;
+         }
+         String id = ItemsAdderPackBuilder.sanitizeKey(rawId);
+         String shortcode = s.getString("shortcode", ":" + id + ":").trim();
+         String texture = s.getString("texture", id + ".png");
+         int ascent = s.getInt("ascent", 7);
+         int height = Math.max(4, Math.min(32, s.getInt("height", 9)));
+         String rawHex = s.getString("unicode", "");
+         char cp;
+         try {
+            cp = (char) Integer.parseInt(rawHex.replace("\\u", "").replace("0x", "").trim(), 16);
+         } catch (Exception ex) {
+            cp = (char) (autoCode++);
+         }
+         CustomEmojiDef def = new CustomEmojiDef(namespace, id, shortcode, cp, texture, ascent, height);
+         this.emojisById.put(def.fullId(), def);
+         if (!shortcode.isEmpty()) {
+            this.emojiShortcodes.put(shortcode, cp);
+         }
+      }
+   }
+
+   @SuppressWarnings("deprecation")
+   public ItemStack createItemStack(CustomContentDef def, int amount) {
+      int safeAmount = Math.max(1, Math.min(64, amount));
+      ItemStack stack = new ItemStack(def.baseMaterial, safeAmount);
+      ItemMeta meta = stack.getItemMeta();
+      if (meta != null) {
+         meta.setDisplayName(color(def.displayName));
+         if (!def.lore.isEmpty()) {
+            List<String> colored = new ArrayList<>(def.lore.size());
+            for (String line : def.lore) {
+               colored.add(color(line));
+            }
+            meta.setLore(colored);
+         }
+         if (def.unbreakable) {
+            meta.setUnbreakable(true);
+         }
+         // Modernes Paper 1.21.4+/26.3 ItemModel (ohne NMS!)
+         try {
+            meta.setItemModel(new NamespacedKey(def.namespace, def.id));
+         } catch (Throwable ignored) {
+         }
+         for (Map.Entry<String, Integer> ench : def.enchantments.entrySet()) {
+            Enchantment e = Registry.ENCHANTMENT.get(NamespacedKey.minecraft(ench.getKey()));
+            if (e != null) {
+               meta.addEnchant(e, ench.getValue(), true);
+            }
+         }
+         if (def.attackDamage > 0.0) {
+            try {
+               NamespacedKey modKey = new NamespacedKey(this.plugin, "ia_dmg_" + def.namespace + "_" + def.id);
+               meta.addAttributeModifier(
+                  Attribute.ATTACK_DAMAGE,
+                  new AttributeModifier(modKey, def.attackDamage, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND)
+               );
+            } catch (Throwable ignored) {
+            }
+         }
+         meta.getPersistentDataContainer().set(this.itemIdKey, PersistentDataType.STRING, def.fullId());
+         stack.setItemMeta(meta);
+      }
+      return stack;
+   }
+
+   // -------------------------------------------------------------------------
+   // Custom Crafting Recipes
+   // -------------------------------------------------------------------------
+
+   private void registerAllRecipes() {
+      this.unregisterAllRecipes();
+      for (CustomContentDef def : this.items.values()) {
+         if (def.recipe == null) {
+            continue;
+         }
+         NamespacedKey key = new NamespacedKey(this.plugin, "ia_recipe_" + def.namespace + "_" + def.id);
+         try {
+            Bukkit.removeRecipe(key);
+         } catch (Throwable ignored) {
+         }
+         ItemStack result = this.createItemStack(def, 1);
+         if (def.recipe.shaped) {
+            ShapedRecipe recipe = new ShapedRecipe(key, result);
+            recipe.shape(def.recipe.shape.toArray(new String[0]));
+            boolean valid = true;
+            for (Map.Entry<Character, String> ing : def.recipe.shapedIngredients.entrySet()) {
+               Material m = Material.matchMaterial(ing.getValue());
+               if (m == null || m.isAir()) {
+                  valid = false;
+                  break;
+               }
+               recipe.setIngredient(ing.getKey(), m);
+            }
+            if (valid && Bukkit.addRecipe(recipe)) {
+               this.registeredRecipeKeys.add(key);
+            }
+         } else {
+            ShapelessRecipe recipe = new ShapelessRecipe(key, result);
+            boolean valid = true;
+            for (String matName : def.recipe.shapelessIngredients) {
+               Material m = Material.matchMaterial(matName);
+               if (m == null || m.isAir()) {
+                  valid = false;
+                  break;
+               }
+               recipe.addIngredient(m);
+            }
+            if (valid && Bukkit.addRecipe(recipe)) {
+               this.registeredRecipeKeys.add(key);
+            }
+         }
+      }
+   }
+
+   private void unregisterAllRecipes() {
+      for (NamespacedKey key : this.registeredRecipeKeys) {
+         try {
+            Bukkit.removeRecipe(key);
+         } catch (Throwable ignored) {
+         }
+      }
+      this.registeredRecipeKeys.clear();
+   }
+
+   // -------------------------------------------------------------------------
+   // Resource Pack Builder & Optional Java-21 HTTP Self-Host
+   // -------------------------------------------------------------------------
+
+   public ItemsAdderPackBuilder.PackBuildResult rebuildPackZip() throws IOException {
+      List<ItemsAdderPackBuilder.PackItemEntry> packItems = new ArrayList<>();
+      for (CustomContentDef d : this.items.values()) {
+         packItems.add(new ItemsAdderPackBuilder.PackItemEntry(
+            d.namespace, d.id, d.kind, d.baseMaterial.name(), d.texture, d.modelFile
+         ));
+      }
+      List<ItemsAdderPackBuilder.PackEmojiEntry> packEmojis = new ArrayList<>();
+      for (CustomEmojiDef e : this.emojisById.values()) {
+         packEmojis.add(new ItemsAdderPackBuilder.PackEmojiEntry(
+            e.namespace, e.id, e.shortcode, e.codepoint, e.texture, e.ascent, e.height
+         ));
+      }
+      ItemsAdderPackBuilder.PackBuildResult result = ItemsAdderPackBuilder.buildPackZip(
+         this.contentsDir, this.outputZipFile, packItems, packEmojis
+      );
+      this.lastPackResult = result;
+      return result;
+   }
+
+   public String resolveActivePackUrl() {
+      String external = this.config.getString("resource-pack.external-url", "");
+      if (external != null && !external.isBlank()) {
+         return external.trim();
+      }
+      if (this.config.getBoolean("resource-pack.self-host.enabled", false)) {
+         String host = this.config.getString("resource-pack.self-host.public-host", "127.0.0.1").trim();
+         int port = this.config.getInt("resource-pack.self-host.port", 8163);
+         String path = this.config.getString("resource-pack.self-host.path", "/greenattack-pack.zip").trim();
+         if (!path.startsWith("/")) {
+            path = "/" + path;
+         }
+         return "http://" + host + ":" + port + path;
+      }
+      return "";
+   }
+
+   private void startHttpServerIfConfigured() {
+      this.stopHttpServer();
+      if (!this.isEnabled() || !this.config.getBoolean("resource-pack.self-host.enabled", false)) {
+         return;
+      }
+      String bindHost = this.config.getString("resource-pack.self-host.bind-host", "0.0.0.0").trim();
+      int port = Math.max(1024, Math.min(65535, this.config.getInt("resource-pack.self-host.port", 8163)));
+      String path = this.config.getString("resource-pack.self-host.path", "/greenattack-pack.zip").trim();
+      if (!path.startsWith("/")) {
+         path = "/" + path;
+      }
+      try {
+         HttpServer server = HttpServer.create(new InetSocketAddress(bindHost, port), 0);
+         server.createContext(path, exchange -> {
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod()) && !"HEAD".equalsIgnoreCase(exchange.getRequestMethod())) {
+               exchange.sendResponseHeaders(405, -1);
+               exchange.close();
+               return;
+            }
+            if (!this.outputZipFile.isFile()) {
+               exchange.sendResponseHeaders(404, -1);
+               exchange.close();
+               return;
+            }
+            byte[] bytes = Files.readAllBytes(this.outputZipFile.toPath());
+            exchange.getResponseHeaders().set("Content-Type", "application/zip");
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            if ("HEAD".equalsIgnoreCase(exchange.getRequestMethod())) {
+               exchange.sendResponseHeaders(200, -1);
+            } else {
+               exchange.sendResponseHeaders(200, bytes.length);
+               try (OutputStream os = exchange.getResponseBody()) {
+                  os.write(bytes);
+               }
+            }
+            exchange.close();
+         });
+         server.setExecutor(Executors.newFixedThreadPool(2));
+         server.start();
+         this.httpServer = server;
+         this.plugin.getLogger().info("[ItemsAdder] Interner Resource-Pack-Server aktiv auf " + bindHost + ":" + port + path);
+      } catch (IOException ex) {
+         this.plugin.getLogger().warning("[ItemsAdder] Interner HTTP-Server konnte nicht gestartet werden (Port " + port + "): " + ex.getMessage());
+      }
+   }
+
+   private void stopHttpServer() {
+      if (this.httpServer != null) {
+         try {
+            this.httpServer.stop(0);
+         } catch (Throwable ignored) {
+         }
+         this.httpServer = null;
+      }
+   }
+
+   public boolean sendPackToPlayer(Player player) {
+      String url = this.resolveActivePackUrl();
+      if (url.isBlank()) {
+         return false;
+      }
+      boolean required = this.config.getBoolean("resource-pack.required", false);
+      Component prompt = LegacyComponentSerializer.legacySection().deserialize(
+         color(this.config.getString("resource-pack.prompt", "&2GreenAttack &8» &7Lade das Custom-Resource-Pack!"))
+      );
+      byte[] sha1 = this.lastPackResult != null ? this.lastPackResult.sha1Bytes() : null;
+      try {
+         if (sha1 != null && sha1.length == 20) {
+            player.setResourcePack(UUID.nameUUIDFromBytes(("greenattack-ia-pack:" + this.lastPackResult.sha1Hex()).getBytes()), url, sha1, prompt, required);
+         } else {
+            player.setResourcePack(url, (byte[]) null, prompt, required);
+         }
+         return true;
+      } catch (Throwable ex) {
+         this.plugin.getLogger().warning("[ItemsAdder] Resource-Pack konnte nicht an " + player.getName() + " gesendet werden: " + ex.getMessage());
+         return false;
+      }
+   }
+
+   // -------------------------------------------------------------------------
+   // Events: Join Pack, Chat Emojis, Custom Item Abilities, Custom Blocks & Furniture
+   // -------------------------------------------------------------------------
+
+   @EventHandler
+   public void onPlayerJoin(PlayerJoinEvent event) {
+      if (!this.isEnabled() || !this.config.getBoolean("resource-pack.send-on-join", false)) {
+         return;
+      }
+      Player player = event.getPlayer();
+      if (this.resolveActivePackUrl().isBlank()) {
+         return;
+      }
+      Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
+         if (player.isOnline()) {
+            this.sendPackToPlayer(player);
+         }
+      }, 20L);
+   }
+
+   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+   public void onAsyncChatEmojis(AsyncChatEvent event) {
+      if (!this.isEnabled() || !this.config.getBoolean("emojis.chat-replacement", true) || this.emojiShortcodes.isEmpty()) {
+         return;
+      }
+      Player player = event.getPlayer();
+      if (this.plugin.isPermissionExplicitlyDenied(player, EMOJI_PERMISSION)) {
+         return;
+      }
+      if (player.isPermissionSet(EMOJI_PERMISSION) && !player.hasPermission(EMOJI_PERMISSION)) {
+         return;
+      }
+      Component msg = event.message();
+      for (Map.Entry<String, Character> e : this.emojiShortcodes.entrySet()) {
+         msg = msg.replaceText(TextReplacementConfig.builder()
+            .matchLiteral(e.getKey())
+            .replacement(String.valueOf(e.getValue()))
+            .build());
+      }
+      event.message(msg);
+   }
+
+   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+   public void onCustomBlockPlace(BlockPlaceEvent event) {
+      if (!this.isEnabled()) {
+         return;
+      }
+      String fullId = this.getCustomItemId(event.getItemInHand());
+      if (fullId == null) {
+         return;
+      }
+      CustomContentDef def = this.items.get(fullId);
+      if (def == null) {
+         return;
+      }
+      if (def.kind.equals("ITEM")) {
+         // Verhindert, dass ein Custom-Item (z. B. Papier/Amethyst) versehentlich einen Block setzt
+         return;
+      }
+
+      Player player = event.getPlayer();
+      Block placed = event.getBlockPlaced();
+      float yaw = snapYawToCardinal(player.getLocation().getYaw() + 180.0f);
+      placed.setType(def.baseBlock, false);
+
+      BlockPos pos = BlockPos.fromBlock(placed);
+      UUID displayId = this.spawnBlockDisplay(placed, def, yaw);
+      this.placedBlocks.put(pos, new PlacedCustomBlock(pos, def.fullId(), yaw, displayId));
+      this.savePlacedBlocksAsync();
+      player.playSound(placed.getLocation().add(0.5, 0.5, 0.5), Sound.BLOCK_STONE_PLACE, 0.8f, 1.1f);
+   }
+
+   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+   public void onCustomBlockBreak(BlockBreakEvent event) {
+      if (!this.isEnabled()) {
+         return;
+      }
+      Block block = event.getBlock();
+      BlockPos pos = BlockPos.fromBlock(block);
+      PlacedCustomBlock placed = this.placedBlocks.remove(pos);
+      if (placed == null) {
+         return;
+      }
+      event.setDropItems(false);
+      this.removeDisplayEntity(placed);
+      this.savePlacedBlocksAsync();
+      if (event.getPlayer().getGameMode() != org.bukkit.GameMode.CREATIVE) {
+         CustomContentDef def = this.items.get(placed.customId);
+         if (def != null) {
+            block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.5, 0.5), this.createItemStack(def, 1));
+         }
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+   public void onEntityExplode(EntityExplodeEvent event) {
+      event.blockList().removeIf(b -> this.placedBlocks.containsKey(BlockPos.fromBlock(b)));
+   }
+
+   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+   public void onBlockExplode(BlockExplodeEvent event) {
+      event.blockList().removeIf(b -> this.placedBlocks.containsKey(BlockPos.fromBlock(b)));
+   }
+
+   @EventHandler(priority = EventPriority.NORMAL)
+   public void onPlayerInteract(PlayerInteractEvent event) {
+      if (!this.isEnabled() || event.getHand() != EquipmentSlot.HAND) {
+         return;
+      }
+      Player player = event.getPlayer();
+
+      // 1. Rechtsklick auf platzierbares Möbelstück -> Hinsetzen!
+      if (event.getAction() == Action.RIGHT_CLICK_BLOCK && event.getClickedBlock() != null
+         && this.config.getBoolean("furniture.allow-sitting", true) && !player.isSneaking()) {
+         Block clicked = event.getClickedBlock();
+         PlacedCustomBlock placed = this.placedBlocks.get(BlockPos.fromBlock(clicked));
+         if (placed != null) {
+            CustomContentDef def = this.items.get(placed.customId);
+            if (def != null && def.sittable) {
+               event.setCancelled(true);
+               this.sitPlayerOn(player, clicked, def, placed.yaw);
+               return;
+            }
+         }
+      }
+
+      // 2. Rechtsklick mit Custom-Item -> Fähigkeiten ausführen!
+      if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) {
+         return;
+      }
+      ItemStack hand = event.getItem();
+      String fullId = this.getCustomItemId(hand);
+      if (fullId == null) {
+         return;
+      }
+      CustomContentDef def = this.items.get(fullId);
+      if (def == null) {
+         return;
+      }
+      // Möbel/Blöcke auf Papier-Basis bei Rechtsklick auf Block selbst platzieren, da PAPER kein nativer Block ist!
+      if ((def.kind.equals("FURNITURE") || def.kind.equals("BLOCK"))
+         && !def.baseMaterial.isBlock()
+         && event.getAction() == Action.RIGHT_CLICK_BLOCK
+         && event.getClickedBlock() != null
+         && event.getBlockFace() != null) {
+         Block targetBlock = event.getClickedBlock().getRelative(event.getBlockFace());
+         if (targetBlock.getType().isAir() || targetBlock.isReplaceable()) {
+            BlockPlaceEvent placeEvent = new BlockPlaceEvent(
+               targetBlock, targetBlock.getState(), event.getClickedBlock(), hand, player, true, EquipmentSlot.HAND
+            );
+            Bukkit.getPluginManager().callEvent(placeEvent);
+            if (!placeEvent.isCancelled()) {
+               event.setCancelled(true);
+               if (player.getGameMode() != org.bukkit.GameMode.CREATIVE && hand != null) {
+                  hand.setAmount(hand.getAmount() - 1);
+               }
+            }
+         }
+         return;
+      }
+
+      if (def.rightClickActions.isEmpty()) {
+         return;
+      }
+
+      event.setCancelled(true);
+      if (def.cooldownSeconds > 0) {
+         long now = System.currentTimeMillis();
+         UUID keyId = UUID.nameUUIDFromBytes((player.getUniqueId() + ":" + def.fullId()).getBytes());
+         long until = this.itemUseCooldowns.getOrDefault(keyId, 0L);
+         if (now < until) {
+            long rem = Math.max(1L, (until - now + 999L) / 1000L);
+            this.send(player, this.formattedText(
+               "messages.cooldown",
+               "&cBitte warte noch &e%seconds%s&c, bevor du &f%item% &cerneut benutzt.",
+               "%seconds%", Long.toString(rem),
+               "%item%", def.displayName
+            ));
+            return;
+         }
+         this.itemUseCooldowns.put(keyId, now + def.cooldownSeconds * 1000L);
+      }
+
+      for (String rawAction : def.rightClickActions) {
+         this.executeAction(player, rawAction);
+      }
+      if (def.consumeOnUse && player.getGameMode() != org.bukkit.GameMode.CREATIVE && hand != null) {
+         hand.setAmount(hand.getAmount() - 1);
+      }
+   }
+
+   private void executeAction(Player player, String rawAction) {
+      if (rawAction == null || rawAction.isBlank()) {
+         return;
+      }
+      int idx = rawAction.indexOf(':');
+      if (idx <= 0) {
+         return;
+      }
+      String type = rawAction.substring(0, idx).trim().toLowerCase(Locale.ROOT);
+      String val = rawAction.substring(idx + 1).trim();
+      switch (type) {
+         case "message" -> this.send(player, val.replace("%player%", player.getName()));
+         case "command" -> player.performCommand(val.replace("%player%", player.getName()));
+         case "console" -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), val.replace("%player%", player.getName()));
+         case "heal" -> {
+            try {
+               double amount = Double.parseDouble(val);
+               var attr = player.getAttribute(Attribute.MAX_HEALTH);
+               double maxHp = attr != null ? attr.getValue() : 20.0;
+               player.setHealth(Math.min(maxHp, player.getHealth() + amount));
+            } catch (NumberFormatException ignored) {
+            }
+         }
+         case "sound" -> {
+            try {
+               NamespacedKey k = val.contains(":") ? NamespacedKey.fromString(val.toLowerCase(Locale.ROOT)) : NamespacedKey.minecraft(val.toLowerCase(Locale.ROOT));
+               Sound s = k != null ? Registry.SOUNDS.get(k) : null;
+               if (s != null) {
+                  player.playSound(player.getLocation(), s, 0.85f, 1.15f);
+               }
+            } catch (Throwable ignored) {
+            }
+         }
+         case "potion" -> {
+            String[] p = val.split(":");
+            if (p.length >= 3) {
+               PotionEffectType pet = Registry.POTION_EFFECT_TYPE.get(NamespacedKey.minecraft(p[0].toLowerCase(Locale.ROOT)));
+               if (pet != null) {
+                  try {
+                     int dur = Integer.parseInt(p[1]);
+                     int amp = Integer.parseInt(p[2]);
+                     player.addPotionEffect(new PotionEffect(pet, Math.max(20, dur), Math.max(0, amp)));
+                  } catch (NumberFormatException ignored) {
+                  }
+               }
+            }
+         }
+         default -> {
+         }
+      }
+   }
+
+   private void sitPlayerOn(Player player, Block block, CustomContentDef def, float yaw) {
+      this.removeSeatFor(player.getUniqueId());
+      Location seatLoc = block.getLocation().add(0.5, def.seatYOffset, 0.5);
+      seatLoc.setYaw(yaw);
+      ArmorStand seat = block.getWorld().spawn(seatLoc, ArmorStand.class, as -> {
+         as.setVisible(false);
+         as.setInvisible(true);
+         as.setGravity(false);
+         as.setMarker(true);
+         as.setSmall(true);
+         as.setInvulnerable(true);
+         as.setPersistent(false);
+         as.getPersistentDataContainer().set(this.seatMarkerKey, PersistentDataType.BYTE, (byte) 1);
+      });
+      this.activeSeats.put(player.getUniqueId(), seat);
+      seat.addPassenger(player);
+   }
+
+   @EventHandler
+   public void onSeatDismount(EntityDismountEvent event) {
+      if (event.getEntity() instanceof Player player && event.getDismounted() instanceof ArmorStand seat
+         && seat.getPersistentDataContainer().has(this.seatMarkerKey, PersistentDataType.BYTE)) {
+         this.activeSeats.remove(player.getUniqueId());
+         Bukkit.getScheduler().runTask(this.plugin, () -> {
+            if (seat.isValid()) {
+               seat.remove();
+            }
+            if (player.isOnline()) {
+               player.teleport(player.getLocation().add(0.0, 0.6, 0.0));
+            }
+         });
+      }
+   }
+
+   @EventHandler
+   public void onPlayerQuit(PlayerQuitEvent event) {
+      this.removeSeatFor(event.getPlayer().getUniqueId());
+   }
+
+   private void removeSeatFor(UUID playerId) {
+      ArmorStand seat = this.activeSeats.remove(playerId);
+      if (seat != null && seat.isValid()) {
+         seat.remove();
+      }
+   }
+
+   private void removeAllSeats() {
+      for (ArmorStand seat : this.activeSeats.values()) {
+         if (seat != null && seat.isValid()) {
+            seat.remove();
+         }
+      }
+      this.activeSeats.clear();
+   }
+
+   private UUID spawnBlockDisplay(Block block, CustomContentDef def, float yaw) {
+      Location center = block.getLocation().add(0.5, 0.5, 0.5);
+      center.setYaw(yaw);
+      ItemStack visual = this.createItemStack(def, 1);
+      // Umgebungslicht von den umliegenden Luftblöcken sampeln, damit Displays auf soliden Blöcken nie schwarz wirken!
+      int blockLight = 0;
+      int skyLight = 15;
+      for (int[] off : new int[][]{{0,1,0},{1,0,0},{-1,0,0},{0,0,1},{0,0,-1}}) {
+         Block nb = block.getRelative(off[0], off[1], off[2]);
+         blockLight = Math.max(blockLight, nb.getLightFromBlocks());
+         skyLight = Math.max(skyLight, nb.getLightFromSky());
+      }
+      final Display.Brightness brightness = new Display.Brightness(Math.min(15, blockLight), Math.min(15, skyLight));
+      ItemDisplay display = block.getWorld().spawn(center, ItemDisplay.class, d -> {
+         d.setItemStack(visual);
+         d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
+         d.setTransformation(new Transformation(
+            new Vector3f(0f, 0f, 0f),
+            new AxisAngle4f(),
+            new Vector3f(def.displayScale, def.displayScale, def.displayScale),
+            new AxisAngle4f()
+         ));
+         d.setBrightness(brightness);
+         d.setPersistent(true);
+         d.getPersistentDataContainer().set(this.displayMarkerKey, PersistentDataType.STRING, def.fullId());
+      });
+      return display.getUniqueId();
+   }
+
+   private void removeDisplayEntity(PlacedCustomBlock placed) {
+      if (placed.displayUuid != null) {
+         Entity ent = Bukkit.getEntity(placed.displayUuid);
+         if (ent != null && ent.isValid()) {
+            ent.remove();
+            return;
+         }
+      }
+      World w = Bukkit.getWorld(placed.pos.world);
+      if (w != null) {
+         Location loc = new Location(w, placed.pos.x + 0.5, placed.pos.y + 0.5, placed.pos.z + 0.5);
+         for (Entity e : w.getNearbyEntities(loc, 0.8, 0.8, 0.8)) {
+            if (e instanceof ItemDisplay && e.getPersistentDataContainer().has(this.displayMarkerKey, PersistentDataType.STRING)) {
+               e.remove();
+            }
+         }
+      }
+   }
+
+   private void respawnMissingDisplays() {
+      for (PlacedCustomBlock placed : this.placedBlocks.values()) {
+         World w = Bukkit.getWorld(placed.pos.world);
+         if (w == null || !w.isChunkLoaded(placed.pos.x >> 4, placed.pos.z >> 4)) {
+            continue;
+         }
+         Entity existing = placed.displayUuid == null ? null : Bukkit.getEntity(placed.displayUuid);
+         if (existing == null || !existing.isValid()) {
+            CustomContentDef def = this.items.get(placed.customId);
+            if (def != null) {
+               placed.displayUuid = this.spawnBlockDisplay(w.getBlockAt(placed.pos.x, placed.pos.y, placed.pos.z), def, placed.yaw);
+            }
+         }
+      }
+   }
+
+   public static float snapYawToCardinal(float yaw) {
+      float normalized = ((yaw % 360.0f) + 360.0f) % 360.0f;
+      return Math.round(normalized / 90.0f) * 90.0f % 360.0f;
+   }
+
+   // -------------------------------------------------------------------------
+   // Commands: /ia (/citems, /gaitems, /itemsadder)
+   // -------------------------------------------------------------------------
+
+   @Override
+   public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+      if (!this.isEnabled()) {
+         this.sendPath(sender, "messages.disabled", "&cDas ItemsAdder-Feature ist derzeit deaktiviert.");
+         return true;
+      }
+
+      if (args.length == 0) {
+         if (!(sender instanceof Player player)) {
+            this.send(sender, "&2GreenAttack ItemsAdder &8» &e" + this.items.size() + " Custom-Inhalte, " + this.emojisById.size() + " Emojis.");
+            return true;
+         }
+         if (!this.hasUseAccess(player)) {
+            this.sendPath(player, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+            return true;
+         }
+         this.openCatalogGui(player, CatalogTab.ALL, 0);
+         return true;
+      }
+
+      String sub = args[0].toLowerCase(Locale.ROOT);
+      switch (sub) {
+         case "gui", "menu", "catalog" -> {
+            if (!(sender instanceof Player player)) {
+               this.sendPath(sender, "messages.player-only", "&cDieser Befehl kann nur von Spielern ausgeführt werden.");
+               return true;
+            }
+            if (!this.hasUseAccess(player)) {
+               this.sendPath(player, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            this.openCatalogGui(player, CatalogTab.ALL, 0);
+         }
+         case "emojis", "icons" -> {
+            if (!this.hasUseAccess(sender)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            if (this.emojisById.isEmpty()) {
+               this.send(sender, "&7Es sind aktuell keine Custom-Emojis geladen.");
+               return true;
+            }
+            this.send(sender, "&2&lCustom Emojis & Icons (" + this.emojisById.size() + "):");
+            for (CustomEmojiDef e : this.emojisById.values()) {
+               this.send(sender, "&e" + e.shortcode + " &8» &f" + e.codepoint + " &8(&7%greenattack_emoji_" + e.id + "%&8)");
+            }
+         }
+         case "list" -> {
+            if (!this.hasUseAccess(sender)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            this.send(sender, "&2&lCustom-Inhalte (" + this.items.size() + "):");
+            for (CustomContentDef d : this.items.values()) {
+               this.send(sender, "&a• &f" + d.fullId() + " &8[&e" + d.kind + "&8] &7— " + d.displayName);
+            }
+         }
+         case "get" -> {
+            if (!(sender instanceof Player player)) {
+               this.sendPath(sender, "messages.player-only", "&cDieser Befehl kann nur von Spielern ausgeführt werden.");
+               return true;
+            }
+            if (!this.hasFeaturePermission(player, ADMIN_PERMISSION)) {
+               this.sendPath(player, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            if (args.length < 2) {
+               this.send(player, "&7Verwendung: &f/ia get <namespace:id> [Menge]");
+               return true;
+            }
+            int amt = args.length >= 3 ? parsePositiveInt(args[2], 1) : 1;
+            this.giveCustomItem(sender, player, args[1], amt);
+         }
+         case "give" -> {
+            if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            if (args.length < 3) {
+               this.send(sender, "&7Verwendung: &f/ia give <Spieler> <namespace:id> [Menge]");
+               return true;
+            }
+            Player target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) {
+               this.send(sender, "&cSpieler &e" + args[1] + " &cist aktuell nicht online.");
+               return true;
+            }
+            int amt = args.length >= 4 ? parsePositiveInt(args[3], 1) : 1;
+            this.giveCustomItem(sender, target, args[2], amt);
+         }
+         case "zip", "pack", "build" -> {
+            if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            try {
+               ItemsAdderPackBuilder.PackBuildResult res = this.rebuildPackZip();
+               this.send(sender, this.formattedText(
+                  "messages.zip-success",
+                  "&aResource-Pack erfolgreich gebaut! &8(&e%entries% Dateien &8• &b%size% &8• &7SHA-1: &f%sha1%&8)",
+                  "%entries%", Integer.toString(res.entryCount()),
+                  "%size%", formatBytes(res.sizeBytes()),
+                  "%sha1%", res.sha1Hex().substring(0, 12) + "..."
+               ));
+            } catch (IOException ex) {
+               this.send(sender, this.formattedText("messages.zip-failed", "&cResource-Pack konnte nicht erstellt werden: &e%error%", "%error%", ex.getMessage()));
+            }
+         }
+         case "apply" -> {
+            if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION) && !(sender instanceof Player && args.length == 1 && this.hasUseAccess(sender))) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            if (this.resolveActivePackUrl().isBlank()) {
+               this.sendPath(sender, "messages.pack-no-url", "&eKein Download-Link aktiv! Trage eine external-url ein oder aktiviere self-host.");
+               return true;
+            }
+            if (args.length >= 2 && args[1].equalsIgnoreCase("all") && this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               int sent = 0;
+               for (Player online : Bukkit.getOnlinePlayers()) {
+                  if (this.sendPackToPlayer(online)) {
+                     sent++;
+                  }
+               }
+               this.send(sender, this.formattedText("messages.pack-sent", "&aResource-Pack wurde an &e%target% &agesendet!", "%target%", sent + " Spieler"));
+            } else if (args.length >= 2 && this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               Player target = Bukkit.getPlayerExact(args[1]);
+               if (target == null) {
+                  this.send(sender, "&cSpieler &e" + args[1] + " &cist aktuell nicht online.");
+                  return true;
+               }
+               this.sendPackToPlayer(target);
+               this.send(sender, this.formattedText("messages.pack-sent", "&aResource-Pack wurde an &e%target% &agesendet!", "%target%", target.getName()));
+            } else if (sender instanceof Player self) {
+               this.sendPackToPlayer(self);
+               this.send(sender, this.formattedText("messages.pack-sent", "&aResource-Pack wurde an &e%target% &agesendet!", "%target%", self.getName()));
+            }
+         }
+         case "reload" -> {
+            if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            this.reloadFeature();
+            this.send(sender, this.formattedText(
+               "messages.reloaded",
+               "&aItemsAdder-Inhalte, Rezepte & Resource-Pack wurden neu geladen (&e%items% Items&a, &b%emojis% Emojis&a).",
+               "%items%", Integer.toString(this.items.size()),
+               "%emojis%", Integer.toString(this.emojisById.size())
+            ));
+         }
+         default -> {
+            this.send(sender, "&2&lGreenAttack ItemsAdder Befehle:");
+            this.send(sender, "&e/ia &8- &7Öffnet das Custom-Katalog-GUI (Items, Blöcke, Möbel & Emojis)");
+            this.send(sender, "&e/ia emojis &8- &7Listet alle verfügbaren Emojis & Platzhalter auf");
+            this.send(sender, "&e/ia apply &8- &7Lädt das Custom-Resource-Pack herunter");
+            if (this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.send(sender, "&e/ia get <id> [Menge] &8- &7Gibt dir ein Custom-Item");
+               this.send(sender, "&e/ia give <Spieler> <id> [Menge] &8- &7Gibt einem Spieler ein Custom-Item");
+               this.send(sender, "&e/ia zip &8- &7Baut output/greenattack-pack.zip + SHA-1 neu");
+               this.send(sender, "&e/ia apply <Spieler|all> &8- &7Sendet das Pack an Spieler");
+               this.send(sender, "&e/ia reload &8- &7Lädt alle Inhalte, Rezepte & Pack neu");
+            }
+         }
+      }
+      return true;
+   }
+
+   private void giveCustomItem(CommandSender sender, Player target, String idInput, int amount) {
+      CustomContentDef def = this.getDefinition(idInput);
+      if (def == null) {
+         this.send(sender, this.formattedText("messages.item-not-found", "&cCustom-Item &e%id% &cwurde nicht gefunden.", "%id%", idInput));
+         return;
+      }
+      ItemStack item = this.createItemStack(def, amount);
+      Map<Integer, ItemStack> overflow = target.getInventory().addItem(item);
+      for (ItemStack extra : overflow.values()) {
+         target.getWorld().dropItemNaturally(target.getLocation(), extra);
+      }
+      target.playSound(target.getLocation(), Sound.ENTITY_ITEM_PICKUP, 0.8f, 1.2f);
+      this.send(sender, this.formattedText(
+         "messages.item-given",
+         "&aDu hast &e%player% &a%amount%x &f%item% &agegeben!",
+         "%player%", target.getName(),
+         "%amount%", Integer.toString(amount),
+         "%item%", def.displayName
+      ));
+      if (!target.equals(sender)) {
+         this.send(target, this.formattedText(
+            "messages.item-received",
+            "&aDu hast &e%amount%x &f%item% &aerhalten!",
+            "%amount%", Integer.toString(amount),
+            "%item%", def.displayName
+         ));
+      }
+   }
+
+   // -------------------------------------------------------------------------
+   // 6-Reihen Katalog-GUI & 3x3 Rezept-Vorschau-GUI
+   // -------------------------------------------------------------------------
+
+   public enum CatalogTab {
+      ALL("Alle"),
+      ITEMS("Items"),
+      BLOCKS("Blöcke"),
+      FURNITURE("Möbel"),
+      EMOJIS("Emojis");
+
+      final String label;
+
+      CatalogTab(String label) {
+         this.label = label;
+      }
+   }
+
+   private static final class CatalogGuiHolder implements InventoryHolder {
+      private final UUID viewer;
+      private final CatalogTab tab;
+      private final int page;
+      private final Map<Integer, String> slotToItemId = new HashMap<>();
+      private final Map<Integer, String> slotToEmojiId = new HashMap<>();
+      private Inventory inventory;
+
+      CatalogGuiHolder(UUID viewer, CatalogTab tab, int page) {
+         this.viewer = viewer;
+         this.tab = tab;
+         this.page = page;
+      }
+
+      @Override
+      public Inventory getInventory() {
+         return this.inventory;
+      }
+   }
+
+   private static final class RecipeGuiHolder implements InventoryHolder {
+      private final UUID viewer;
+      private final CatalogTab returnTab;
+      private final int returnPage;
+      private Inventory inventory;
+
+      RecipeGuiHolder(UUID viewer, CatalogTab returnTab, int returnPage) {
+         this.viewer = viewer;
+         this.returnTab = returnTab;
+         this.returnPage = returnPage;
+      }
+
+      @Override
+      public Inventory getInventory() {
+         return this.inventory;
+      }
+   }
+
+   @SuppressWarnings("deprecation")
+   public void openCatalogGui(Player player, CatalogTab tab, int page) {
+      boolean isAdmin = this.hasFeaturePermission(player, ADMIN_PERMISSION);
+      CatalogGuiHolder holder = new CatalogGuiHolder(player.getUniqueId(), tab, page);
+      String title = color(this.config.getString("gui.title", "&2&l✦ Custom-Katalog &8— &aItemsAdder"));
+      Inventory inv = Bukkit.createInventory(holder, CATALOG_SIZE, title);
+      holder.inventory = inv;
+
+      ItemStack border = this.guiItem(Material.GREEN_STAINED_GLASS_PANE, " ", List.of(), false);
+      ItemStack filler = this.guiItem(Material.BLACK_STAINED_GLASS_PANE, " ", List.of(), false);
+      for (int i = 0; i < CATALOG_SIZE; i++) {
+         int row = i / 9;
+         int col = i % 9;
+         inv.setItem(i, (row == 0 || row == 5 || col == 0 || col == 8) ? border : filler);
+      }
+
+      // Tabs
+      inv.setItem(SLOT_TAB_ALL, this.guiItem(Material.NETHER_STAR, (tab == CatalogTab.ALL ? "&a&l▸ " : "&7") + "Alle Inhalte", List.of("&7Items, Blöcke & Möbel"), tab == CatalogTab.ALL));
+      inv.setItem(SLOT_TAB_ITEMS, this.guiItem(Material.DIAMOND_SWORD, (tab == CatalogTab.ITEMS ? "&a&l▸ " : "&7") + "Custom Items", List.of("&7Waffen, Werkzeuge & Relikte"), tab == CatalogTab.ITEMS));
+      inv.setItem(SLOT_TAB_BLOCKS, this.guiItem(Material.REDSTONE_ORE, (tab == CatalogTab.BLOCKS ? "&a&l▸ " : "&7") + "Custom Blöcke", List.of("&7Platzierbare Custom-Blöcke"), tab == CatalogTab.BLOCKS));
+      inv.setItem(SLOT_TAB_FURNITURE, this.guiItem(Material.OAK_STAIRS, (tab == CatalogTab.FURNITURE ? "&a&l▸ " : "&7") + "3D-Möbel", List.of("&7Stühle, Throne & Deko"), tab == CatalogTab.FURNITURE));
+      inv.setItem(SLOT_TAB_EMOJIS, this.guiItem(Material.NAME_TAG, (tab == CatalogTab.EMOJIS ? "&a&l▸ " : "&7") + "Emojis & Icons", List.of("&7Chat-Emojis & TAB-Badges"), tab == CatalogTab.EMOJIS));
+      if (isAdmin) {
+         inv.setItem(SLOT_ZIP_BTN, this.guiItem(Material.CHEST, "&e&lPack neu bauen (/ia zip)", List.of("&7Kompiliert greenattack-pack.zip", "&7und aktualisiert den SHA-1-Hash."), false));
+      }
+
+      int perPage = CATALOG_SLOTS.length;
+      int totalItems;
+      int totalPages;
+      int safePage;
+
+      if (tab == CatalogTab.EMOJIS) {
+         List<CustomEmojiDef> list = new ArrayList<>(this.emojisById.values());
+         totalItems = list.size();
+         totalPages = Math.max(1, (totalItems + perPage - 1) / perPage);
+         safePage = Math.max(0, Math.min(page, totalPages - 1));
+         int start = safePage * perPage;
+         int end = Math.min(totalItems, start + perPage);
+         for (int i = start; i < end; i++) {
+            CustomEmojiDef e = list.get(i);
+            int slot = CATALOG_SLOTS[i - start];
+            holder.slotToEmojiId.put(slot, e.fullId());
+            inv.setItem(slot, this.guiItem(
+               Material.PAPER,
+               "&e&l" + e.shortcode + " &8— &f" + e.codepoint,
+               List.of(
+                  "&8&m----------------------------",
+                  "&7ID: &f" + e.fullId(),
+                  "&7Chat-Code: &a" + e.shortcode,
+                  "&7PAPI: &b%greenattack_emoji_" + e.id + "%",
+                  "&8&m----------------------------",
+                  "&e▸ Klicke für Chat-Vorschau"
+               ),
+               false
+            ));
+         }
+      } else {
+         List<CustomContentDef> list = new ArrayList<>();
+         for (CustomContentDef d : this.items.values()) {
+            if (tab == CatalogTab.ALL
+               || (tab == CatalogTab.ITEMS && d.kind.equals("ITEM"))
+               || (tab == CatalogTab.BLOCKS && d.kind.equals("BLOCK"))
+               || (tab == CatalogTab.FURNITURE && d.kind.equals("FURNITURE"))) {
+               list.add(d);
+            }
+         }
+         totalItems = list.size();
+         totalPages = Math.max(1, (totalItems + perPage - 1) / perPage);
+         safePage = Math.max(0, Math.min(page, totalPages - 1));
+         int start = safePage * perPage;
+         int end = Math.min(totalItems, start + perPage);
+         for (int i = start; i < end; i++) {
+            CustomContentDef d = list.get(i);
+            int slot = CATALOG_SLOTS[i - start];
+            holder.slotToItemId.put(slot, d.fullId());
+            ItemStack preview = this.createItemStack(d, 1);
+            ItemMeta meta = preview.getItemMeta();
+            if (meta != null) {
+               List<String> lore = meta.hasLore() && meta.getLore() != null ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
+               lore.add(color("&8&m----------------------------"));
+               lore.add(color("&7ID: &f" + d.fullId() + " &8[&e" + d.kind + "&8]"));
+               if (d.recipe != null) {
+                  lore.add(color("&a✔ Craftbar (Rechtsklick: Rezept ansehen)"));
+               }
+               if (isAdmin) {
+                  lore.add(color("&e▸ Linksklick: 1x holen &8│ &6Shift: 16x"));
+               } else if (d.recipe != null) {
+                  lore.add(color("&e▸ Klicke für Crafting-Rezept"));
+               }
+               meta.setLore(lore);
+               preview.setItemMeta(meta);
+            }
+            inv.setItem(slot, preview);
+         }
+      }
+
+      if (safePage > 0) {
+         inv.setItem(SLOT_PREV, this.guiItem(Material.ARROW, "&e« Vorherige Seite", List.of("&7Seite " + safePage + "/" + totalPages), false));
+      }
+      if (safePage + 1 < totalPages) {
+         inv.setItem(SLOT_NEXT, this.guiItem(Material.ARROW, "&eNächste Seite »", List.of("&7Seite " + (safePage + 2) + "/" + totalPages), false));
+      }
+      String packInfo = this.lastPackResult != null
+         ? "&aBereit &8(" + this.lastPackResult.entryCount() + " Dateien, " + formatBytes(this.lastPackResult.sizeBytes()) + ")"
+         : "&eNoch nicht gebaut (/ia zip)";
+      inv.setItem(SLOT_INFO, this.guiItem(
+         Material.BOOK,
+         "&2&lItemsAdder-Status",
+         List.of(
+            "&7Custom-Inhalte: &a" + this.items.size(),
+            "&7Emojis & Icons: &b" + this.emojisById.size(),
+            "&7Resource-Pack: " + packInfo,
+            "&7Download aktiv: " + (this.resolveActivePackUrl().isBlank() ? "&cNein (Config)" : "&aJa (/ia apply)")
+         ),
+         false
+      ));
+      inv.setItem(SLOT_CLOSE, this.guiItem(Material.BARRIER, "&c&lSchließen", List.of("&7Schließt den Katalog."), false));
+
+      player.openInventory(inv);
+   }
+
+   @SuppressWarnings("deprecation")
+   private void openRecipePreviewGui(Player player, CustomContentDef def, CatalogTab returnTab, int returnPage) {
+      RecipeGuiHolder holder = new RecipeGuiHolder(player.getUniqueId(), returnTab, returnPage);
+      String title = color(this.config.getString("gui.recipe-title", "&6&l⚒ Rezept &8— &f%item%")
+         .replace("%item%", def.displayName));
+      Inventory inv = Bukkit.createInventory(holder, 45, title);
+      holder.inventory = inv;
+
+      ItemStack filler = this.guiItem(Material.GRAY_STAINED_GLASS_PANE, " ", List.of(), false);
+      for (int i = 0; i < 45; i++) {
+         inv.setItem(i, filler);
+      }
+
+      int[] gridSlots = {11, 12, 13, 20, 21, 22, 29, 30, 31};
+      for (int s : gridSlots) {
+         inv.setItem(s, null);
+      }
+
+      if (def.recipe != null) {
+         if (def.recipe.shaped) {
+            for (int r = 0; r < Math.min(3, def.recipe.shape.size()); r++) {
+               String row = def.recipe.shape.get(r);
+               for (int c = 0; c < Math.min(3, row.length()); c++) {
+                  char ch = row.charAt(c);
+                  String matName = def.recipe.shapedIngredients.get(ch);
+                  Material m = matName == null ? null : Material.matchMaterial(matName);
+                  if (m != null && !m.isAir()) {
+                     inv.setItem(gridSlots[r * 3 + c], new ItemStack(m));
+                  }
+               }
+            }
+         } else {
+            for (int i = 0; i < Math.min(9, def.recipe.shapelessIngredients.size()); i++) {
+               Material m = Material.matchMaterial(def.recipe.shapelessIngredients.get(i));
+               if (m != null && !m.isAir()) {
+                  inv.setItem(gridSlots[i], new ItemStack(m));
+               }
+            }
+         }
+      }
+
+      inv.setItem(23, this.guiItem(Material.CRAFTING_TABLE, "&a&lErgebnis »", List.of("&7Typ: &f" + (def.recipe != null && def.recipe.shaped ? "Geformt (Werkbank)" : "Formlos")), false));
+      inv.setItem(25, this.createItemStack(def, 1));
+      inv.setItem(40, this.guiItem(Material.ARROW, "&e« Zurück zum Katalog", List.of("&7Klicke zum Zurückkehren."), false));
+      player.openInventory(inv);
+   }
+
+   @EventHandler(priority = EventPriority.HIGH)
+   public void onCatalogGuiClick(InventoryClickEvent event) {
+      InventoryHolder rawHolder = event.getInventory().getHolder();
+      if (rawHolder instanceof RecipeGuiHolder rHolder) {
+         event.setCancelled(true);
+         if (event.getWhoClicked() instanceof Player player && event.getRawSlot() == 40) {
+            this.openCatalogGui(player, rHolder.returnTab, rHolder.returnPage);
+         }
+         return;
+      }
+      if (!(rawHolder instanceof CatalogGuiHolder holder)) {
+         return;
+      }
+      event.setCancelled(true);
+      if (!(event.getWhoClicked() instanceof Player player) || !player.getUniqueId().equals(holder.viewer)) {
+         return;
+      }
+      if (event.getClickedInventory() != event.getView().getTopInventory()) {
+         return;
+      }
+      int slot = event.getRawSlot();
+      switch (slot) {
+         case SLOT_CLOSE -> {
+            player.closeInventory();
+            return;
+         }
+         case SLOT_TAB_ALL -> {
+            this.openCatalogGui(player, CatalogTab.ALL, 0);
+            return;
+         }
+         case SLOT_TAB_ITEMS -> {
+            this.openCatalogGui(player, CatalogTab.ITEMS, 0);
+            return;
+         }
+         case SLOT_TAB_BLOCKS -> {
+            this.openCatalogGui(player, CatalogTab.BLOCKS, 0);
+            return;
+         }
+         case SLOT_TAB_FURNITURE -> {
+            this.openCatalogGui(player, CatalogTab.FURNITURE, 0);
+            return;
+         }
+         case SLOT_TAB_EMOJIS -> {
+            this.openCatalogGui(player, CatalogTab.EMOJIS, 0);
+            return;
+         }
+         case SLOT_PREV -> {
+            if (holder.page > 0) {
+               this.openCatalogGui(player, holder.tab, holder.page - 1);
+            }
+            return;
+         }
+         case SLOT_NEXT -> {
+            this.openCatalogGui(player, holder.tab, holder.page + 1);
+            return;
+         }
+         case SLOT_ZIP_BTN -> {
+            if (this.hasFeaturePermission(player, ADMIN_PERMISSION)) {
+               player.closeInventory();
+               player.performCommand("ia zip");
+            }
+            return;
+         }
+         default -> {
+         }
+      }
+
+      String emojiId = holder.slotToEmojiId.get(slot);
+      if (emojiId != null) {
+         CustomEmojiDef e = this.emojisById.get(emojiId);
+         if (e != null) {
+            this.send(player, "&eEmoji-Vorschau: &f" + e.codepoint + " &8│ &7Chat: &a" + e.shortcode + " &8│ &7PAPI: &b%greenattack_emoji_" + e.id + "%");
+         }
+         return;
+      }
+
+      String itemId = holder.slotToItemId.get(slot);
+      if (itemId != null) {
+         CustomContentDef def = this.items.get(itemId);
+         if (def == null) {
+            return;
+         }
+         boolean isAdmin = this.hasFeaturePermission(player, ADMIN_PERMISSION);
+         if (isAdmin && !event.isRightClick()) {
+            int qty = event.isShiftClick() ? 16 : 1;
+            this.giveCustomItem(player, player, def.fullId(), qty);
+         } else if (def.recipe != null) {
+            this.openRecipePreviewGui(player, def, holder.tab, holder.page);
+         } else if (isAdmin) {
+            this.giveCustomItem(player, player, def.fullId(), 1);
+         }
+      }
+   }
+
+   @EventHandler(priority = EventPriority.HIGH)
+   public void onCatalogGuiDrag(InventoryDragEvent event) {
+      InventoryHolder h = event.getInventory().getHolder();
+      if (h instanceof CatalogGuiHolder || h instanceof RecipeGuiHolder) {
+         event.setCancelled(true);
+      }
+   }
+
+   @Override
+   public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+      if (!this.isEnabled()) {
+         return List.of();
+      }
+      boolean isAdmin = this.hasFeaturePermission(sender, ADMIN_PERMISSION);
+      if (args.length == 1) {
+         List<String> opts = new ArrayList<>(List.of("gui", "emojis", "list", "apply"));
+         if (isAdmin) {
+            opts.addAll(List.of("get", "give", "zip", "reload"));
+         }
+         return filterPrefix(opts, args[0]);
+      }
+      String sub = args[0].toLowerCase(Locale.ROOT);
+      if (args.length == 2) {
+         if (sub.equals("get") && isAdmin) {
+            return filterPrefix(new ArrayList<>(this.items.keySet()), args[1]);
+         }
+         if ((sub.equals("give") || sub.equals("apply")) && isAdmin) {
+            List<String> players = new ArrayList<>();
+            if (sub.equals("apply")) {
+               players.add("all");
+            }
+            for (Player p : Bukkit.getOnlinePlayers()) {
+               players.add(p.getName());
+            }
+            return filterPrefix(players, args[1]);
+         }
+      }
+      if (args.length == 3 && sub.equals("give") && isAdmin) {
+         return filterPrefix(new ArrayList<>(this.items.keySet()), args[2]);
+      }
+      if (args.length == 3 && sub.equals("get") && isAdmin) {
+         return filterPrefix(List.of("1", "8", "16", "64"), args[2]);
+      }
+      if (args.length == 4 && sub.equals("give") && isAdmin) {
+         return filterPrefix(List.of("1", "8", "16", "64"), args[3]);
+      }
+      return List.of();
+   }
+
+   // -------------------------------------------------------------------------
+   // Persistence (features/itemsadder/placed.yml) & Helpers
+   // -------------------------------------------------------------------------
+
+   private synchronized void loadPlacedBlocks() {
+      this.placedBlocks.clear();
+      if (!this.placedFile.isFile()) {
+         return;
+      }
+      YamlConfiguration yaml = YamlConfiguration.loadConfiguration(this.placedFile);
+      ConfigurationSection sec = yaml.getConfigurationSection("placed");
+      if (sec == null) {
+         return;
+      }
+      for (String key : sec.getKeys(false)) {
+         ConfigurationSection s = sec.getConfigurationSection(key);
+         if (s == null) {
+            continue;
+         }
+         BlockPos pos = BlockPos.parse(s.getString("pos", ""));
+         String customId = s.getString("id", "");
+         float yaw = (float) s.getDouble("yaw", 0.0);
+         UUID displayId = null;
+         String rawDisp = s.getString("display", "");
+         if (rawDisp != null && !rawDisp.isBlank()) {
+            try {
+               displayId = UUID.fromString(rawDisp);
+            } catch (IllegalArgumentException ignored) {
+            }
+         }
+         if (pos != null && !customId.isBlank()) {
+            this.placedBlocks.put(pos, new PlacedCustomBlock(pos, customId, yaw, displayId));
+         }
+      }
+   }
+
+   private void savePlacedBlocksAsync() {
+      if (!this.plugin.isEnabled()) {
+         this.savePlacedBlocksNow();
+         return;
+      }
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, this::savePlacedBlocksNow);
+   }
+
+   private synchronized void savePlacedBlocksNow() {
+      YamlConfiguration yaml = new YamlConfiguration();
+      int idx = 0;
+      for (PlacedCustomBlock p : this.placedBlocks.values()) {
+         String base = "placed.b" + (idx++);
+         yaml.set(base + ".pos", p.pos.serialize());
+         yaml.set(base + ".id", p.customId);
+         yaml.set(base + ".yaw", p.yaw);
+         yaml.set(base + ".display", p.displayUuid == null ? "" : p.displayUuid.toString());
+      }
+      try {
+         File parent = this.placedFile.getParentFile();
+         if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+         }
+         yaml.save(this.placedFile);
+      } catch (IOException ex) {
+         this.plugin.getLogger().warning("[ItemsAdder] Platzierte Blöcke konnten nicht gespeichert werden: " + ex.getMessage());
+      }
+   }
+
+   private boolean hasUseAccess(CommandSender sender) {
+      if (this.plugin.isPermissionExplicitlyDenied(sender, USE_PERMISSION)) {
+         return false;
+      }
+      if (this.hasFeaturePermission(sender, USE_PERMISSION) || this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+         return true;
+      }
+      return !sender.isPermissionSet(USE_PERMISSION);
+   }
+
+   private static int parsePositiveInt(String raw, int fallback) {
+      try {
+         return Math.max(1, Math.min(64, Integer.parseInt(raw.trim())));
+      } catch (NumberFormatException ex) {
+         return fallback;
+      }
+   }
+
+   private static String formatBytes(long bytes) {
+      DecimalFormat df = new DecimalFormat("0.0", DecimalFormatSymbols.getInstance(Locale.US));
+      if (bytes >= 1024L * 1024L) {
+         return df.format(bytes / (1024.0 * 1024.0)) + " MB";
+      }
+      return df.format(Math.max(0.1, bytes / 1024.0)) + " KB";
+   }
+
+   @SuppressWarnings("deprecation")
+   private ItemStack guiItem(Material mat, String name, List<String> lore, boolean glint) {
+      ItemStack item = new ItemStack(mat);
+      ItemMeta meta = item.getItemMeta();
+      if (meta != null) {
+         meta.setDisplayName(color(name));
+         if (lore != null && !lore.isEmpty()) {
+            List<String> colored = new ArrayList<>(lore.size());
+            for (String line : lore) {
+               colored.add(color(line));
+            }
+            meta.setLore(colored);
+         }
+         if (glint) {
+            meta.addEnchant(Enchantment.UNBREAKING, 1, true);
+         }
+         meta.addItemFlags(ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ATTRIBUTES);
+         item.setItemMeta(meta);
+      }
+      return item;
+   }
+
+   private static List<String> filterPrefix(List<String> options, String prefix) {
+      String low = prefix == null ? "" : prefix.toLowerCase(Locale.ROOT);
+      List<String> out = new ArrayList<>();
+      for (String opt : options) {
+         if (opt != null && opt.toLowerCase(Locale.ROOT).startsWith(low)) {
+            out.add(opt);
+         }
+      }
+      return out;
+   }
+
+   private String formattedText(String path, String fallback, String... replacements) {
+      String text = this.config == null ? fallback : this.config.getString(path, fallback);
+      if (text == null) {
+         text = fallback == null ? "" : fallback;
+      }
+      for (int i = 0; i + 1 < replacements.length; i += 2) {
+         if (replacements[i] != null) {
+            text = text.replace(replacements[i], replacements[i + 1] == null ? "" : replacements[i + 1]);
+         }
+      }
+      return text;
+   }
+
+   // -------------------------------------------------------------------------
+   // Data Models
+   // -------------------------------------------------------------------------
+
+   public record RecipeDef(
+      boolean shaped,
+      List<String> shape,
+      Map<Character, String> shapedIngredients,
+      List<String> shapelessIngredients
+   ) {
+   }
+
+   public static final class CustomContentDef {
+      public final String namespace;
+      public final String id;
+      public final String kind;
+      public final Material baseMaterial;
+      public final Material baseBlock;
+      public final String displayName;
+      public final String texture;
+      public final String modelFile;
+      public final List<String> lore;
+      public final boolean unbreakable;
+      public final double attackDamage;
+      public final int cooldownSeconds;
+      public final boolean consumeOnUse;
+      public final List<String> rightClickActions;
+      public final boolean sittable;
+      public final double seatYOffset;
+      public final float displayScale;
+      public final Map<String, Integer> enchantments;
+      public final RecipeDef recipe;
+
+      public CustomContentDef(
+         String namespace, String id, String kind, Material baseMaterial, Material baseBlock,
+         String displayName, String texture, String modelFile, List<String> lore,
+         boolean unbreakable, double attackDamage, int cooldownSeconds, boolean consumeOnUse,
+         List<String> rightClickActions, boolean sittable, double seatYOffset, float displayScale,
+         Map<String, Integer> enchantments, RecipeDef recipe
+      ) {
+         this.namespace = namespace;
+         this.id = id;
+         this.kind = kind;
+         this.baseMaterial = baseMaterial;
+         this.baseBlock = baseBlock;
+         this.displayName = displayName;
+         this.texture = texture;
+         this.modelFile = modelFile;
+         this.lore = lore;
+         this.unbreakable = unbreakable;
+         this.attackDamage = attackDamage;
+         this.cooldownSeconds = cooldownSeconds;
+         this.consumeOnUse = consumeOnUse;
+         this.rightClickActions = rightClickActions;
+         this.sittable = sittable;
+         this.seatYOffset = seatYOffset;
+         this.displayScale = displayScale;
+         this.enchantments = enchantments;
+         this.recipe = recipe;
+      }
+
+      public String fullId() {
+         return this.namespace + ":" + this.id;
+      }
+   }
+
+   public record CustomEmojiDef(
+      String namespace,
+      String id,
+      String shortcode,
+      char codepoint,
+      String texture,
+      int ascent,
+      int height
+   ) {
+      public String fullId() {
+         return this.namespace + ":" + this.id;
+      }
+   }
+
+   record BlockPos(String world, int x, int y, int z) {
+      static BlockPos fromBlock(Block b) {
+         return new BlockPos(b.getWorld().getName(), b.getX(), b.getY(), b.getZ());
+      }
+
+      String serialize() {
+         return this.world + ";" + this.x + ";" + this.y + ";" + this.z;
+      }
+
+      static BlockPos parse(String raw) {
+         if (raw == null || raw.isBlank()) {
+            return null;
+         }
+         String[] p = raw.split(";");
+         if (p.length != 4) {
+            return null;
+         }
+         try {
+            return new BlockPos(p[0], Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3]));
+         } catch (NumberFormatException ex) {
+            return null;
+         }
+      }
+   }
+
+   static final class PlacedCustomBlock {
+      final BlockPos pos;
+      final String customId;
+      final float yaw;
+      volatile UUID displayUuid;
+
+      PlacedCustomBlock(BlockPos pos, String customId, float yaw, UUID displayUuid) {
+         this.pos = pos;
+         this.customId = customId;
+         this.yaw = yaw;
+         this.displayUuid = displayUuid;
+      }
+   }
+}

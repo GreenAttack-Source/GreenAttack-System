@@ -1,0 +1,78 @@
+# ============================================================
+# GREENATTACK-SYSTEM - BOUNTY / KOPFGELD-SYSTEM (v5.8.0)
+# Kopfgeld ab 2.500 $ (2.5k) auf Online- & Offline-Spieler.
+# Zwingt PvP AN bis zum echten PvP-Tod & ersetzt %pvp% in TAB!
+# ============================================================
+enabled: true
+
+settings:
+  # Mindestbetrag für ein Kopfgeld (Standard: 2.500 $ / 2.5k)
+  minimum-amount: 2500.0
+  # Maximalbetrag (-1 = unbegrenzt)
+  maximum-amount: -1.0
+  # Wie viele aktive Bounties ein Spieler gleichzeitig auf verschiedene Ziele setzen darf (-1 = unbegrenzt)
+  max-active-placed-per-player: -1
+  # Immer nur 1 aktives Bounty gleichzeitig pro Zielspieler
+  single-bounty-per-target: true
+  # Darf man Bounties auch auf Offline-Spieler setzen?
+  allow-offline-targets: true
+  # Combat-Tag-Fenster in Sekunden (z. B. wenn ein Gejagter nach PvP-Hit in Lava/Void fällt)
+  combat-tag-seconds: 15
+  # Schutz-Cooldown in Minuten nach einem kassierten Kopfgeld (0 = aus)
+  target-protection-minutes: 15
+  # Verhindert, dass der eigene Setter sein Kopfgeld selbst einsammelt
+  prevent-setter-claim: true
+  # Verhindert, dass Mitglieder desselben Clans das Kopfgeld kassieren
+  prevent-clan-claim: true
+  # Broadcasts im Chat beim Setzen & Kassieren
+  broadcast-set: true
+  broadcast-claim: true
+  # Format im %pvp%-TAB-Placeholder statt "PVP an / aus"
+  # Platzhalter: %amount_short% (z. B. 2.5k), %amount% (z. B. 2.500 $)
+  pvp-placeholder-format: "&6&l$ %amount_short%"
+
+gui:
+  title: "&6&l☠ Kopfgelder &8— &eAktive Bounties"
+
+# Optionaler MySQL-/MariaDB-Sync für Multi-Server-Netzwerke
+database:
+  enabled: false
+  host: "127.0.0.1"
+  port: 3306
+  database: "minecraft"
+  username: "root"
+  password: ""
+  table-prefix: "ga_"
+  use-ssl: false
+
+messages:
+  disabled: "&cDas Kopfgeld-System ist derzeit deaktiviert."
+  no-permission: "&cDazu hast du keine Berechtigung."
+  player-only: "&cDieser Befehl kann nur von Spielern ausgeführt werden."
+  usage: "&7Verwendung: &f/bounty [set <Spieler> <Betrag>|info [Spieler]|top]"
+  cannot-target-self: "&cDu kannst kein Kopfgeld auf dich selbst setzen!"
+  target-not-found: "&cSpieler &e%target% &cwurde nicht gefunden."
+  target-offline-disallowed: "&cDu kannst aktuell nur Kopfgelder auf Online-Spieler setzen."
+  amount-invalid: "&cBitte gib einen gültigen Betrag an (z. B. &e2.5k&c, &e10k&c, &e5000&c)."
+  amount-too-low: "&cDas Mindest-Kopfgeld beträgt &e%min%&c! Weniger ist nicht erlaubt."
+  amount-too-high: "&cDas maximale Kopfgeld beträgt &e%max%&c."
+  already-has-bounty: "&cAuf &e%target% &cliegt bereits ein aktives Kopfgeld von &6%amount%&c! Es kann immer nur ein Spieler gleichzeitig ein Kopfgeld setzen."
+  max-placed-reached: "&cDu hast bereits das Maximum an gleichzeitig gesetzten Kopfgeldern erreicht."
+  target-protected: "&c&e%target% &chat noch Kopfgeld-Schutz für &e%time%&c."
+  not-enough-money: "&cDu hast nicht genug Geld! Benötigt: &e%amount%&c."
+  set-success: "&aDu hast ein Kopfgeld von &6&l%amount% &aauf &e%target% &agesetzt!"
+  broadcast-set: "&6&l☠ KOPFGELD &8» &e%setter% &7hat &6&l%amount% &7auf &c&l%target% &7ausgesetzt! &8(&cPvP erzwungen!&8)"
+  target-hunted-notice: "&c&l☠ ACHTUNG! &7Auf dich wurde ein Kopfgeld von &6&l%amount% &7ausgesetzt (&e%setter%&7)! Dein &cPvP ist bis zu deinem Tod im Kampf erzwungen&7."
+  pvp-locked: "&cDu kannst PvP nicht ausschalten! Auf dir liegt ein Kopfgeld von &6&l%amount% &c— du wirst es erst los, wenn dich ein anderer Spieler im PvP besiegt."
+  broadcast-claim: "&6&l⚔ KOPFGELD KASSIERT &8» &a&l%killer% &7hat &c%target% &7besiegt und &6&l%amount% &7kassiert!"
+  claim-blocked-self: "&eDu kannst dein eigenes gesetztes Kopfgeld nicht einsammeln — das Kopfgeld bleibt bestehen."
+  claim-blocked-clan: "&eClan-Mitglieder können das Kopfgeld auf &c%target% &enicht kassieren — das Kopfgeld bleibt bestehen."
+  no-bounty: "&7Auf &e%target% &7liegt aktuell kein Kopfgeld."
+  info-active: "&6☠ Kopfgeld auf &e%target%&7: &6&l%amount% &8(gesetzt von &f%setter%&8)"
+  top-header: "&8&m------&r &6&l☠ TOP KOPFGELDJÄGER &8&m------"
+  top-entry: "&e#%rank% &f%player% &8» &a%claims% Kills &8• &6&l%earned%"
+  top-empty: "&7Es wurden bisher noch keine Kopfgelder kassiert."
+  admin-removed: "&aKopfgeld auf &e%target% &awurde entfernt."
+  admin-refunded: "&aKopfgeld auf &e%target% &a(&6%amount%&a) wurde entfernt und an &e%setter% &aerstatttet."
+  admin-cleared: "&aAlle aktiven Kopfgelder (&e%count%&a) wurden entfernt."
+  reloaded: "&aKopfgeld-Konfiguration wurde neu geladen."

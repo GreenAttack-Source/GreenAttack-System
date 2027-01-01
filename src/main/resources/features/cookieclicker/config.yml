@@ -1,8 +1,8 @@
 # ============================================================
-# GREENATTACK-SYSTEM - COOKIE CLICKER (v5.6.8)
+# GREENATTACK-SYSTEM - COOKIE CLICKER (v5.8.0)
 # Linksklick auf registrierte Honigblöcke sammelt Cookies.
+# Rechtsklick öffnet das Cookie-Upgrade-GUI (/cookies upgrades).
 # Personalisiertes TextDisplay-Hologramm über jedem Honigblock (ohne NMS!).
-# Upgrades folgen in v5.8.
 # ============================================================
 enabled: true
 
@@ -14,7 +14,7 @@ block:
   any-matching-block: true
 
 clicker:
-  # Cookies pro gültigem Linksklick (Basiswert vor zukünftigen Upgrades)
+  # Cookies pro gültigem Linksklick (Basiswert vor Upgrades)
   base-cookies-per-click: 1
   # Sound & Partikel bei jedem Klick
   sound:
@@ -28,6 +28,50 @@ clicker:
   actionbar:
     enabled: true
     format: "&6&l🍪 +%gain% Cookie &8│ &eGesamt: &f&l%cookies% &8│ &7%cps% CPS"
+    golden-format: "&e&l✦ GOLDENER COOKIE! +%gain% &8│ &6Gesamt: &f&l%cookies%"
+
+upgrades:
+  enabled: true
+  gui-title: "&6&l🍪 Cookie Clicker &8— &eUpgrades"
+  click-power:
+    enabled: true
+    base-cost: 25
+    cost-multiplier: 1.55
+    max-level: 50
+    bonus-per-level: 1
+  multiplier:
+    enabled: true
+    base-cost: 150
+    cost-multiplier: 1.85
+    max-level: 30
+    bonus-per-level: 0.25
+  auto-clicker:
+    enabled: true
+    base-cost: 100
+    cost-multiplier: 1.65
+    max-level: 50
+    cookies-per-second-per-level: 2
+  golden-cookie:
+    enabled: true
+    base-cost: 250
+    cost-multiplier: 1.90
+    max-level: 20
+    chance-percent-per-level: 2.0
+    bonus-multiplier: 10
+  combo-boost:
+    enabled: true
+    base-cost: 200
+    cost-multiplier: 1.75
+    max-level: 25
+    bonus-percent-per-level: 4.0
+    max-combo-stacks: 25
+    combo-timeout-ms: 1500
+  prestige:
+    enabled: true
+    required-cookies: 1000000
+    cost-scale-per-prestige: 2.5
+    bonus-per-prestige: 0.50
+    max-prestige: 50
 
 hologram:
   enabled: true
@@ -39,13 +83,14 @@ hologram:
   background-argb: "B412141A"
   lines:
     - "&6&l✦ COOKIE CLICKER ✦"
-    - "&eDeine Cookies: &f&l%cookies%"
-    - "&7Tempo: &a%cps% CPS &8• &7Rang: &e#%rank%"
-    - "&a&l» Linksklick auf den Honigblock! «"
-    - "&8Upgrades kommen in v5.8"
+    - "&eDeine Cookies: &f&l%cookies% &8(%per_click%/Klick)"
+    - "&7Auto: &b+%auto_cps%/s &8• &7Rang: &e#%rank%%prestige_badge%"
+    - "&a&l» Linksklick: Cookies sammeln «"
+    - "&e&l» Rechtsklick: Upgrades öffnen! «"
 
 messages:
   disabled: "&cDer Cookie Clicker ist derzeit deaktiviert."
+  upgrades-disabled: "&cCookie-Upgrades sind derzeit deaktiviert."
   no-permission: "&cDazu hast du keine Berechtigung."
   player-only: "&cDieser Befehl kann nur von Spielern ausgeführt werden."
   block-set: "&aCookie-Clicker Honigblock bei &e%location% &aregistriert! &7Spieler können jetzt mit Linksklick Cookies sammeln."
@@ -56,8 +101,14 @@ messages:
   block-not-found: "&cKein registrierter Cookie-Clicker Honigblock im Blickfeld gefunden."
   look-at-honey: "&cBitte schaue direkt auf einen &eHonigblock &c(oder nutze &f/cookieclicker giveblock &cbzw. &f/cookieclicker set here&c)."
   cannot-break: "&cDieser Cookie-Clicker Honigblock ist geschützt! Nutze &e/cookieclicker remove &coder Sneake als Admin zum Abbauen."
-  cookies-self: "&6🍪 &7Du hast aktuell &e&l%cookies% Cookies &8(&7Gesamt-Klicks: &f%clicks% &8• &7Rang: &e#%rank%&8)."
-  cookies-other: "&6🍪 &e%player% &7hat aktuell &e&l%cookies% Cookies &8(&7Gesamt-Klicks: &f%clicks% &8• &7Rang: &e#%rank%&8)."
+  cookies-self: "&6🍪 &7Du hast aktuell &e&l%cookies% Cookies &8(&7Klickwert: &f+%per_click% &8• &7Auto: &b+%auto_cps%/s &8• &7Rang: &e#%rank%&8)."
+  cookies-other: "&6🍪 &e%player% &7hat aktuell &e&l%cookies% Cookies &8(&7Klickwert: &f+%per_click% &8• &7Auto: &b+%auto_cps%/s &8• &7Rang: &e#%rank%&8)."
+  upgrade-bought: "&aUpgrade &e%upgrade% &aauf &fStufe %level% &aaufgewertet! &8(-%cost% Cookies)"
+  upgrade-not-enough: "&cNicht genug Cookies! Du brauchst &e%cost% Cookies &7(dir fehlen &c%missing%&7)."
+  upgrade-max: "&eDieses Upgrade ist bereits auf der Maximalstufe!"
+  prestige-success: "&d&l✦ PRESTIGE %level%! &7Alle normalen Upgrades wurden zurückgesetzt — dein permanenter Bonus beträgt jetzt &d+%bonus%%&7!"
+  prestige-not-enough: "&cFür Prestige &d%next% &cbenötigst du mindestens &e%cost% Cookies&c."
+  admin-upgrades-reset: "&aAlle Cookie-Upgrades von &e%player% &awurden zurückgesetzt."
   top-header: "&8&m------&r &6&l🍪 COOKIE TOP 10 &8&m------"
   top-entry: "&e#%rank% &f%player% &8» &6&l%cookies% Cookies"
   top-empty: "&7Es wurden noch keine Cookies gesammelt."
