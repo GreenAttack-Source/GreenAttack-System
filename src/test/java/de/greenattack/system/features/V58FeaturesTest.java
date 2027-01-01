@@ -127,6 +127,17 @@ final class V58FeaturesTest {
       assertTrue(ProfilFeature.canViewCrystals(false, true, false));
       assertFalse(ProfilFeature.canViewCrystals(false, false, false));
       assertTrue(ProfilFeature.canViewCrystals(false, false, true));
+
+      // Zuletzt online ONLY when offline, never while online; timezone Europe/Berlin (+01:00 in winter)
+      assertFalse(ProfilFeature.shouldShowLastSeen(true));
+      assertTrue(ProfilFeature.shouldShowLastSeen(false));
+      assertTrue(ProfilFeature.canViewPlaytime(true, false));
+      assertTrue(ProfilFeature.canViewPlaytime(false, true));
+      assertFalse(ProfilFeature.canViewPlaytime(false, false));
+      // 2027-01-01T16:49:00Z -> 01.01.2027 17:49 in Europe/Berlin
+      long utcEpochMs = java.time.Instant.parse("2027-01-01T16:49:00Z").toEpochMilli();
+      assertEquals("01.01.2027 17:49", ProfilFeature.formatTimestamp(utcEpochMs, java.time.ZoneId.of("Europe/Berlin")));
+      assertEquals("Unbekannt", ProfilFeature.formatTimestamp(0L, java.time.ZoneId.of("Europe/Berlin")));
    }
 
    // -------------------------------------------------------------------------

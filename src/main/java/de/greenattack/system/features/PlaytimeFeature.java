@@ -742,6 +742,139 @@ public final class PlaytimeFeature extends FeatureModule implements CommandExecu
       }
    }
 
+   public ZoneId getTimeZone() {
+      return this.timeZone != null ? this.timeZone : ZoneId.of("Europe/Berlin");
+   }
+
+   public record PlaytimeSummary(
+      String memberSince,
+      String onlineTime,
+      String activePlaytime,
+      String today,
+      String last7Days,
+      String last30Days
+   ) {
+   }
+
+   private final Map<UUID, CachedPlaytimeSummary> profileSummaryCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+   private record CachedPlaytimeSummary(PlaytimeSummary summary, long fetchedAtMs) {
+   }
+
+   public PlaytimeSummary getCachedSummary(UUID uuid) {
+      if (uuid == null) {
+         return null;
+      }
+      CachedPlaytimeSummary cached = this.profileSummaryCache.get(uuid);
+      if (cached != null && (System.currentTimeMillis() - cached.fetchedAtMs) <= 15_000L) {
+         return cached.summary;
+      }
+      return null;
+   }
+
+   public void fetchPlaytimeSummaryAsync(UUID uuid, String playerName, java.util.function.Consumer<PlaytimeSummary> callback) {
+      if (callback == null) {
+         return;
+      }
+      if (!this.isEnabled() || !this.storageReady || !this.plugin.isEnabled()) {
+         callback.accept(null);
+         return;
+      }
+      PlaytimeSummary cached = this.getCachedSummary(uuid);
+      if (cached != null) {
+         callback.accept(cached);
+         return;
+      }
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+         PlaytimeSummary loaded = this.querySummary(uuid, playerName);
+         if (uuid != null && loaded != null) {
+            this.profileSummaryCache.put(uuid, new CachedPlaytimeSummary(loaded, System.currentTimeMillis()));
+         }
+         if (this.plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(this.plugin, () -> callback.accept(loaded));
+         }
+      });
+   }
+
+   private synchronized PlaytimeSummary querySummary(UUID uuid, String playerName) {
+      if (!this.storageReady) {
+         return null;
+      }
+      try (Connection connection = this.openDatabaseConnection()) {
+         UUID resolvedUuid = uuid;
+         PlaytimeFeature.PlayerTotals totals = null;
+         if (uuid != null) {
+            totals = this.readTotalsByUuid(connection, uuid);
+         } else if (playerName != null && !playerName.isBlank()) {
+            try (PreparedStatement statement = connection.prepareStatement(
+                  "SELECT `player_uuid`,`player_name`,`first_joined_at_ms`,`online_seconds`,`playtime_seconds` FROM `"
+                     + this.tableName
+                     + "` WHERE `player_name`=? ORDER BY `updated_at` DESC LIMIT 1"
+               )) {
+               statement.setString(1, playerName);
+               try (ResultSet result = statement.executeQuery()) {
+                  if (result.next()) {
+                     resolvedUuid = UUID.fromString(result.getString("player_uuid"));
+                     totals = this.totalsFrom(result);
+                  }
+               }
+            }
+         }
+         if (resolvedUuid != null && totals == null) {
+            synchronized (this.stateLock) {
+               PlaytimeFeature.PendingTime pending = this.pendingTimes.get(resolvedUuid);
+               if (pending != null) {
+                  totals = new PlaytimeFeature.PlayerTotals(pending.playerName, pending.firstJoinedAtMillis, 0L, 0L);
+               }
+            }
+         }
+         if (resolvedUuid == null || totals == null) {
+            return null;
+         }
+
+         LocalDate today = LocalDate.now(this.timeZone);
+         LocalDate weekStart = today.minusDays(6L);
+         LocalDate monthStart = today.minusDays(29L);
+         long todaySeconds = this.readDailyPlaytime(connection, resolvedUuid, today, today);
+         long weekSeconds = this.readDailyPlaytime(connection, resolvedUuid, weekStart, today);
+         long monthSeconds = this.readDailyPlaytime(connection, resolvedUuid, monthStart, today);
+         long onlineSeconds = totals.onlineSeconds;
+         long playtimeSeconds = totals.playtimeSeconds;
+
+         synchronized (this.stateLock) {
+            this.collectActiveTime(System.currentTimeMillis());
+            PlaytimeFeature.PendingTime pending = this.pendingTimes.get(resolvedUuid);
+            if (pending != null) {
+               onlineSeconds += pending.onlineSeconds;
+               playtimeSeconds += pending.playtimeSeconds;
+               for (Entry<LocalDate, PlaytimeFeature.DailyTime> entry : pending.daily.entrySet()) {
+                  LocalDate date = entry.getKey();
+                  if (date.equals(today)) {
+                     todaySeconds += entry.getValue().playtimeSeconds;
+                  }
+                  if (!date.isBefore(weekStart) && !date.isAfter(today)) {
+                     weekSeconds += entry.getValue().playtimeSeconds;
+                  }
+                  if (!date.isBefore(monthStart) && !date.isAfter(today)) {
+                     monthSeconds += entry.getValue().playtimeSeconds;
+                  }
+               }
+            }
+         }
+
+         return new PlaytimeSummary(
+            this.formatJoined(totals.firstJoinedAtMillis),
+            this.formatDuration(onlineSeconds),
+            this.formatDuration(playtimeSeconds),
+            this.formatDuration(todaySeconds),
+            this.formatDuration(weekSeconds),
+            this.formatDuration(monthSeconds)
+         );
+      } catch (Exception ex) {
+         return null;
+      }
+   }
+
    private void lookup(UUID uuid, String playerName, CommandSender sender, boolean self) {
       if (this.plugin.isEnabled()) {
          Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> this.readPlaytime(uuid, playerName, sender, self));

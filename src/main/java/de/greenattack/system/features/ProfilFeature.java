@@ -11,9 +11,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -135,6 +136,24 @@ public final class ProfilFeature extends FeatureModule implements Listener, Comm
          return stripped.substring(0, limit).trim();
       }
       return stripped;
+   }
+
+   private static final DateTimeFormatter LAST_SEEN_FORMATTER = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+
+   public static boolean shouldShowLastSeen(boolean isOnline) {
+      return !isOnline;
+   }
+
+   public static boolean canViewPlaytime(boolean isSelf, boolean isAdminView) {
+      return isSelf || isAdminView;
+   }
+
+   public static String formatTimestamp(long epochMs, ZoneId zone) {
+      if (epochMs <= 0L) {
+         return "Unbekannt";
+      }
+      ZoneId safeZone = zone != null ? zone : ZoneId.of("Europe/Berlin");
+      return LAST_SEEN_FORMATTER.format(Instant.ofEpochMilli(epochMs).atZone(safeZone));
    }
 
    public static boolean canViewBalance(boolean isSelf, boolean isAdminView, boolean targetHidesBalance) {
@@ -503,15 +522,13 @@ public final class ProfilFeature extends FeatureModule implements Listener, Comm
       }
 
       // 1. Spielerkopf (Slot 4)
+      boolean isOnline = this.isPlayerOnlineAnywhere(targetId);
       String onlineLabel = this.resolveOnlineStatusLabel(targetId);
       String lpGroup = this.resolveLuckPermsGroup(targetId);
       String bio = this.getStatus(targetId);
       PvpFeature pvp = this.plugin.getPvpFeature();
       String pvpText = (pvp != null && pvp.isEnabled()) ? pvp.getRawPlaceholder(targetId) : "&7-";
-      ProfileMeta metaData = this.profiles.get(targetId);
-      String lastSeenText = (metaData != null && metaData.lastSeenMs > 0L)
-         ? new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY).format(new Date(metaData.lastSeenMs))
-         : "Unbekannt";
+      String lastSeenText = this.resolveLastSeenText(targetId, off);
 
       List<String> headLore = new ArrayList<>();
       headLore.add("&8&m----------------------------");
@@ -521,8 +538,10 @@ public final class ProfilFeature extends FeatureModule implements Listener, Comm
       if (!bio.isBlank()) {
          headLore.add("&7Bio: &f\"" + bio + "\"");
       }
+      if (shouldShowLastSeen(isOnline)) {
+         headLore.add("&7Zuletzt online: &f" + lastSeenText);
+      }
       if (effectiveAdmin) {
-         headLore.add("&7Zuletzt aktiv: &f" + lastSeenText);
          headLore.add("&7UUID: &8" + targetId);
       }
       headLore.add("&8&m----------------------------");
@@ -608,19 +627,26 @@ public final class ProfilFeature extends FeatureModule implements Listener, Comm
       combatLore.add("&8&m----------------------------");
       inv.setItem(SLOT_COMBAT, this.guiItem(Material.DIAMOND_SWORD, "&c&lKampf & Kopfgeld", combatLore, bounty != null && bounty.hasActiveBounty(targetId)));
 
-      // 5. Aktivität & Parkour (Slot 23)
-      ParkourFeature pk = this.plugin.getParkourFeature();
-      List<String> actLore = new ArrayList<>();
-      actLore.add("&8&m----------------------------");
-      actLore.add("&7Online-Status: " + onlineLabel);
-      if (pk != null && pk.isEnabled()) {
-         int best = pk.getBestScore(targetId);
-         int rank = pk.getRank(targetId, ParkourEngine.SortMode.BEST);
-         actLore.add("&7Parkour-Rekord: &e" + best + " Sprünge" + (rank > 0 ? " &8(#" + rank + ")" : ""));
+      // 5. Aktivität, Playtime & Parkour (Slot 23)
+      PlaytimeFeature pt = this.plugin.getPlaytimeFeature();
+      boolean showPlaytime = canViewPlaytime(isSelf, effectiveAdmin) && pt != null && pt.isEnabled();
+      PlaytimeFeature.PlaytimeSummary cachedPt = showPlaytime ? pt.getCachedSummary(targetId) : null;
+      inv.setItem(SLOT_ACTIVITY, this.buildActivityCard(targetId, onlineLabel, isOnline, lastSeenText, showPlaytime, cachedPt, cachedPt == null && showPlaytime));
+      if (showPlaytime && cachedPt == null) {
+         pt.fetchPlaytimeSummaryAsync(targetId, safeName, summary -> {
+            if (!viewer.isOnline()) {
+               return;
+            }
+            if (viewer.getOpenInventory().getTopInventory().getHolder() instanceof ProfileGuiHolder openHolder
+               && openHolder.targetId.equals(targetId)
+               && openHolder.adminMode == effectiveAdmin) {
+               viewer.getOpenInventory().getTopInventory().setItem(
+                  SLOT_ACTIVITY,
+                  this.buildActivityCard(targetId, onlineLabel, isOnline, lastSeenText, true, summary, false)
+               );
+            }
+         });
       }
-      actLore.add("&7Zuletzt gesehen: &f" + lastSeenText);
-      actLore.add("&8&m----------------------------");
-      inv.setItem(SLOT_ACTIVITY, this.guiItem(Material.CLOCK, "&e&lAktivität & Parkour", actLore, false));
 
       // 6. Cookie Clicker (Slot 24)
       CookieClickerFeature cc = this.plugin.getCookieClickerFeature();
@@ -901,6 +927,86 @@ public final class ProfilFeature extends FeatureModule implements Listener, Comm
          return true;
       }
       return !sender.isPermissionSet(USE_PERMISSION);
+   }
+
+   private ItemStack buildActivityCard(
+      UUID targetId,
+      String onlineLabel,
+      boolean isOnline,
+      String lastSeenText,
+      boolean showPlaytime,
+      PlaytimeFeature.PlaytimeSummary ptSummary,
+      boolean ptLoading
+   ) {
+      ParkourFeature pk = this.plugin.getParkourFeature();
+      List<String> actLore = new ArrayList<>();
+      actLore.add("&8&m----------------------------");
+      actLore.add("&7Status: " + onlineLabel);
+      if (shouldShowLastSeen(isOnline)) {
+         actLore.add("&7Zuletzt online: &f" + lastSeenText);
+      }
+      if (showPlaytime) {
+         if (ptSummary != null) {
+            actLore.add("&7Spielzeit (PT): &b&l" + ptSummary.activePlaytime());
+            actLore.add("&7Onlinezeit: &f" + ptSummary.onlineTime());
+            actLore.add("&7Heute: &a" + ptSummary.today() + " &8│ &77T: &e" + ptSummary.last7Days());
+            actLore.add("&7Mitglied seit: &f" + ptSummary.memberSince());
+         } else if (ptLoading) {
+            actLore.add("&7Spielzeit (PT): &eLädt...");
+         } else {
+            actLore.add("&7Spielzeit (PT): &8Keine Daten");
+         }
+      }
+      if (pk != null && pk.isEnabled()) {
+         int best = pk.getBestScore(targetId);
+         int rank = pk.getRank(targetId, ParkourEngine.SortMode.BEST);
+         actLore.add("&7Parkour-Rekord: &e" + best + " Sprünge" + (rank > 0 ? " &8(#" + rank + ")" : ""));
+      }
+      actLore.add("&8&m----------------------------");
+      return this.guiItem(Material.CLOCK, "&e&lAktivität & Spielzeit", actLore, false);
+   }
+
+   private boolean isPlayerOnlineAnywhere(UUID uuid) {
+      if (uuid == null) {
+         return false;
+      }
+      Player local = Bukkit.getPlayer(uuid);
+      if (local != null && local.isOnline()) {
+         return true;
+      }
+      MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+      if (mpb != null && mpb.isOnlineAnywhere(uuid)) {
+         return true;
+      }
+      TeleportFeature tp = this.plugin.getTeleportFeature();
+      if (tp != null) {
+         var netTarget = tp.findCachedNetworkTarget(uuid);
+         if (netTarget != null && netTarget.serverId() != null && !netTarget.serverId().isBlank()) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   private String resolveLastSeenText(UUID targetId, OfflinePlayer off) {
+      ProfileMeta metaData = this.profiles.get(targetId);
+      long ts = (metaData != null && metaData.lastSeenMs > 0L) ? metaData.lastSeenMs : 0L;
+      if (ts <= 0L && off != null) {
+         try {
+            long paperLastSeen = off.getLastSeen();
+            if (paperLastSeen > 0L) {
+               ts = paperLastSeen;
+            }
+         } catch (Throwable ignored) {
+            long legacyPlayed = off.getLastPlayed();
+            if (legacyPlayed > 0L) {
+               ts = legacyPlayed;
+            }
+         }
+      }
+      PlaytimeFeature pt = this.plugin.getPlaytimeFeature();
+      ZoneId zone = pt != null ? pt.getTimeZone() : ZoneId.of("Europe/Berlin");
+      return formatTimestamp(ts, zone);
    }
 
    private String resolveOnlineStatusLabel(UUID uuid) {
