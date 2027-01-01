@@ -220,6 +220,29 @@ final class V58FeaturesTest {
       assertFalse(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://files.catbox.moe/x.zip", "abc123"));
       assertTrue(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://files.catbox.moe/x.zip", "def456"));
       assertFalse(ItemsAdderPackBuilder.shouldSendPackToPlayers(0, 0, "https://files.catbox.moe/x.zip"));
+      assertTrue(ItemsAdderPackBuilder.shouldSendPackToPlayers(0, 0, 5, "https://files.catbox.moe/x.zip"));
       assertTrue(ItemsAdderPackBuilder.shouldSendPackToPlayers(1, 0, "https://files.catbox.moe/x.zip"));
+
+      // Base editable pack folder + default.json font merging + ZIP extraction
+      File basePackDir = tempDir.resolve("pack").toFile();
+      Path baseFont = basePackDir.toPath().resolve("assets/minecraft/font/default.json");
+      Files.createDirectories(baseFont.getParent());
+      Files.writeString(baseFont, "{\"providers\":[{\"type\":\"bitmap\",\"file\":\"mypack:font/logo.png\",\"ascent\":10,\"height\":11,\"chars\":[\"\\uf821\"]}]}\n");
+      Files.writeString(basePackDir.toPath().resolve("pack.mcmeta"), "{\"pack\":{\"min_format\":[97,1],\"max_format\":[97,1],\"description\":\"Custom\"}}\n");
+      File mergedZip = tempDir.resolve("output/merged.zip").toFile();
+      ItemsAdderPackBuilder.PackBuildResult mergedRes = ItemsAdderPackBuilder.buildPackZip(contentsDir, basePackDir, mergedZip, items, emojis);
+      assertTrue(mergedZip.isFile());
+      assertTrue(mergedRes.entryCount() >= 8);
+      try (ZipFile zf = new ZipFile(mergedZip)) {
+         String fontText = new String(zf.getInputStream(zf.getEntry("assets/minecraft/font/default.json")).readAllBytes());
+         assertTrue(fontText.contains("mypack:font/logo.png"));
+         assertTrue(fontText.contains("greenattack:font/crown.png"));
+         String mcmetaText = new String(zf.getInputStream(zf.getEntry("pack.mcmeta")).readAllBytes());
+         assertTrue(mcmetaText.contains("97"));
+      }
+      File extractedDir = tempDir.resolve("extracted").toFile();
+      int extractedCount = ItemsAdderPackBuilder.extractPackZipToFolder(mergedZip, extractedDir);
+      assertTrue(extractedCount >= 8);
+      assertTrue(Files.isRegularFile(extractedDir.toPath().resolve("pack.mcmeta")));
    }
 }

@@ -118,6 +118,8 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    private static final int SLOT_NEXT = 53;
 
    private final File contentsDir = this.featureFile("contents");
+   private final File basePackDir = this.featureFile("pack");
+   private final File importDir = this.featureFile("import");
    private final File outputDir = this.featureFile("output");
    private final File outputZipFile = new File(this.outputDir, "greenattack-pack.zip");
    private final File placedFile = this.featureFile("placed.yml");
@@ -136,6 +138,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    private final Map<UUID, ArmorStand> activeSeats = new ConcurrentHashMap<>();
 
    private volatile ItemsAdderPackBuilder.PackBuildResult lastPackResult;
+   private volatile int basePackFileCount;
    private volatile String cachedAutoHostSha1 = "";
    private volatile String cachedAutoHostUrl = "";
    private volatile boolean uploadInProgress;
@@ -205,6 +208,14 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       if (!this.contentsDir.exists()) {
          this.contentsDir.mkdirs();
       }
+      if (!this.basePackDir.exists()) {
+         this.basePackDir.mkdirs();
+      }
+      if (!this.importDir.exists()) {
+         this.importDir.mkdirs();
+      }
+      this.processPendingImports(notifySender);
+      this.basePackFileCount = ItemsAdderPackBuilder.countBasePackFiles(this.basePackDir);
       this.loadPackCache();
       try {
          if (this.config.getBoolean("resource-pack.auto-generate-starters", false)) {
@@ -584,7 +595,34 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    // Resource Pack Builder & Optional Java-21 HTTP Self-Host
    // -------------------------------------------------------------------------
 
+   private int processPendingImports(CommandSender notifySender) {
+      if (!this.importDir.isDirectory()) {
+         return 0;
+      }
+      File[] zips = this.importDir.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".zip"));
+      if (zips == null || zips.length == 0) {
+         return 0;
+      }
+      int totalExtracted = 0;
+      for (File zip : zips) {
+         try {
+            int extracted = ItemsAdderPackBuilder.extractPackZipToFolder(zip, this.basePackDir);
+            totalExtracted += extracted;
+            this.plugin.getLogger().info("[ItemsAdder] Resource-Pack '" + zip.getName() + "' erfolgreich nach features/itemsadder/pack/ entpackt (" + extracted + " Dateien).");
+            if (notifySender != null) {
+               this.send(notifySender, "&aResource-Pack &e" + zip.getName() + " &awurde nach &ffeatures/itemsadder/pack/ &aentpackt (&e" + extracted + " Dateien&a) und ist dort direkt bearbeitbar!");
+            }
+            // Import-ZIP nach erfolgreichem Entpacken entfernen, damit spätere Änderungen in pack/ niemals überschrieben werden!
+            Files.deleteIfExists(zip.toPath());
+         } catch (IOException ex) {
+            this.plugin.getLogger().warning("[ItemsAdder] Import-ZIP '" + zip.getName() + "' konnte nicht entpackt werden: " + ex.getMessage());
+         }
+      }
+      return totalExtracted;
+   }
+
    public ItemsAdderPackBuilder.PackBuildResult rebuildPackZip() throws IOException {
+      this.basePackFileCount = ItemsAdderPackBuilder.countBasePackFiles(this.basePackDir);
       List<ItemsAdderPackBuilder.PackItemEntry> packItems = new ArrayList<>();
       for (CustomContentDef d : this.items.values()) {
          packItems.add(new ItemsAdderPackBuilder.PackItemEntry(
@@ -598,7 +636,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          ));
       }
       ItemsAdderPackBuilder.PackBuildResult result = ItemsAdderPackBuilder.buildPackZip(
-         this.contentsDir, this.outputZipFile, packItems, packEmojis
+         this.contentsDir, this.basePackDir, this.outputZipFile, packItems, packEmojis
       );
       this.lastPackResult = result;
       return result;
@@ -641,7 +679,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       if (res == null) {
          return;
       }
-      boolean hasContent = !this.items.isEmpty() || !this.emojisById.isEmpty();
+      boolean hasContent = !this.items.isEmpty() || !this.emojisById.isEmpty() || this.basePackFileCount > 0;
       if (!hasContent) {
          return;
       }
@@ -725,7 +763,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
 
    public int pushPackToAllOnlinePlayers() {
       String url = this.resolveActivePackUrl();
-      if (!ItemsAdderPackBuilder.shouldSendPackToPlayers(this.items.size(), this.emojisById.size(), url)) {
+      if (!ItemsAdderPackBuilder.shouldSendPackToPlayers(this.items.size(), this.emojisById.size(), this.basePackFileCount, url)) {
          return 0;
       }
       int sent = 0;
@@ -850,7 +888,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          return;
       }
       Player player = event.getPlayer();
-      if (!ItemsAdderPackBuilder.shouldSendPackToPlayers(this.items.size(), this.emojisById.size(), this.resolveActivePackUrl())) {
+      if (!ItemsAdderPackBuilder.shouldSendPackToPlayers(this.items.size(), this.emojisById.size(), this.basePackFileCount, this.resolveActivePackUrl())) {
          return;
       }
       Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
@@ -1371,6 +1409,18 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
             }
             this.handleClearAllCommand(sender);
          }
+         case "import" -> {
+            if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            int imported = this.processPendingImports(sender);
+            if (imported == 0) {
+               this.send(sender, "&7Lege eine Resource-Pack-.zip in &ffeatures/itemsadder/import/ &7ab und führe &e/ia import &7oder &e/ia reload &7aus.");
+            } else {
+               this.reloadFeature(true, sender);
+            }
+         }
          case "reload" -> {
             if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
                this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
@@ -1793,6 +1843,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          "&2&lItemsAdder-Status",
          List.of(
             "&7Seite: &f" + (safePage + 1) + " &8/ &f" + totalPages + " &8(" + totalItems + " Einträge)",
+            "&7Basis-Pack (pack/): &e" + this.basePackFileCount + " Dateien",
             "&7Custom-Inhalte: &a" + this.items.size(),
             "&7Emojis & Icons: &b" + this.emojisById.size(),
             "&7Resource-Pack: " + packInfo,
@@ -1967,7 +2018,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       if (args.length == 1) {
          List<String> opts = new ArrayList<>(List.of("gui", "emojis", "list", "apply"));
          if (isAdmin) {
-            opts.addAll(List.of("create", "delete", "clear", "get", "give", "zip", "reload"));
+            opts.addAll(List.of("create", "delete", "clear", "import", "get", "give", "zip", "reload"));
          }
          return filterPrefix(opts, args[0]);
       }

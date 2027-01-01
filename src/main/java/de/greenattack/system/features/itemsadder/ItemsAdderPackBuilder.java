@@ -1,5 +1,10 @@
 package de.greenattack.system.features.itemsadder;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.GsonBuilder;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -19,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
 
@@ -105,15 +111,47 @@ public final class ItemsAdderPackBuilder {
       writePngIfMissing(texDir.resolve("emoji_heart.png"), drawHeartIcon());
    }
 
-   /** Kompiliert alle Custom-Items, Blöcke, Möbel, Modelle, Texturen & Emojis in ein fertiges .zip inkl. SHA-1. */
+   /** Kompiliert Basis-Pack (pack/) + Custom-Items/Blöcke/Möbel/Emojis (contents/) sauber in ein .zip inkl. SHA-1. */
    public static PackBuildResult buildPackZip(
       File contentsRoot,
       File outputZipFile,
       List<PackItemEntry> items,
       List<PackEmojiEntry> emojis
    ) throws IOException {
+      return buildPackZip(contentsRoot, null, outputZipFile, items, emojis);
+   }
+
+   /** Kompiliert das editierbare Basis-Resource-Pack (basePackRoot) zusammen mit allen Custom-Inhalten in ein fertiges .zip inkl. SHA-1. */
+   public static PackBuildResult buildPackZip(
+      File contentsRoot,
+      File basePackRoot,
+      File outputZipFile,
+      List<PackItemEntry> items,
+      List<PackEmojiEntry> emojis
+   ) throws IOException {
       Map<String, byte[]> entries = new TreeMap<>();
-      entries.put("pack.mcmeta", generatePackMcmeta("GreenAttack Custom Resource Pack").getBytes(StandardCharsets.UTF_8));
+
+      // 0. Alle Dateien aus dem direkt bearbeitbaren Basis-Resource-Pack (features/itemsadder/pack/) übernehmen
+      if (basePackRoot != null && basePackRoot.isDirectory()) {
+         Path basePath = basePackRoot.toPath();
+         try (var walk = Files.walk(basePath)) {
+            for (Path p : walk.toList()) {
+               if (!Files.isRegularFile(p)) {
+                  continue;
+               }
+               String rel = basePath.relativize(p).toString().replace('\\', '/');
+               String low = rel.toLowerCase(Locale.ROOT);
+               // Versehentlich verschachtelte .zip-Dateien oder macOS-Metadaten ignorieren
+               if (low.endsWith(".zip") || low.startsWith("__macosx/") || low.endsWith(".ds_store")) {
+                  continue;
+               }
+               entries.put(rel, Files.readAllBytes(p));
+            }
+         }
+      }
+
+      // Falls das Basis-Pack kein eigenes pack.mcmeta enthält, universelles 1.21.4-26.3 pack.mcmeta erzeugen
+      entries.putIfAbsent("pack.mcmeta", generatePackMcmeta("GreenAttack Custom Resource Pack").getBytes(StandardCharsets.UTF_8));
 
       // 1. Items, Blöcke & Möbel
       for (PackItemEntry item : items) {
@@ -154,7 +192,7 @@ public final class ItemsAdderPackBuilder {
          }
       }
 
-      // 2. Emojis, Icons & Rang-Badges -> assets/minecraft/font/default.json
+      // 2. Emojis, Icons & Rang-Badges -> assets/minecraft/font/default.json (mit bestehendem Basis-Pack sauber mergen!)
       List<PackEmojiEntry> validEmojis = new ArrayList<>();
       for (PackEmojiEntry emoji : emojis) {
          String ns = sanitizeKey(emoji.namespace());
@@ -174,11 +212,16 @@ public final class ItemsAdderPackBuilder {
       }
       if (!validEmojis.isEmpty()) {
          validEmojis.sort(Comparator.comparingInt(e -> e.codepoint()));
-         entries.put("assets/minecraft/font/default.json", generateFontJson(validEmojis).getBytes(StandardCharsets.UTF_8));
+         String generatedFont = generateFontJson(validEmojis);
+         byte[] existingFont = entries.get("assets/minecraft/font/default.json");
+         String finalFont = existingFont != null
+            ? mergeFontJson(new String(existingFont, StandardCharsets.UTF_8), generatedFont)
+            : generatedFont;
+         entries.put("assets/minecraft/font/default.json", finalFont.getBytes(StandardCharsets.UTF_8));
       }
 
       // 3. Zusätzliche lose Texturen/Sounds aus contents/<ns>/extra/ übernehmen, falls vorhanden
-      if (contentsRoot.isDirectory()) {
+      if (contentsRoot != null && contentsRoot.isDirectory()) {
          File[] nsDirs = contentsRoot.listFiles(File::isDirectory);
          if (nsDirs != null) {
             for (File nsDir : nsDirs) {
@@ -219,6 +262,84 @@ public final class ItemsAdderPackBuilder {
       byte[] sha1 = computeSha1(zipBytes);
       String hex = toHex(sha1);
       return new PackBuildResult(outputZipFile, entries.size(), zipBytes.length, sha1, hex);
+   }
+
+   /** Entpackt eine hochgeladene Resource-Pack-.zip sicher (Zip-Slip-geschützt, ohne verschachtelte .zip-Dateien) in pack/. */
+   public static int extractPackZipToFolder(File zipFile, File targetPackDir) throws IOException {
+      Path targetRoot = targetPackDir.toPath().toAbsolutePath().normalize();
+      Files.createDirectories(targetRoot);
+      int extracted = 0;
+      try (ZipFile zf = new ZipFile(zipFile, StandardCharsets.UTF_8)) {
+         var en = zf.entries();
+         while (en.hasMoreElements()) {
+            ZipEntry entry = en.nextElement();
+            if (entry.isDirectory()) {
+               continue;
+            }
+            String name = entry.getName().replace('\\', '/');
+            while (name.startsWith("/")) {
+               name = name.substring(1);
+            }
+            String low = name.toLowerCase(Locale.ROOT);
+            if (name.isBlank() || low.endsWith(".zip") || low.startsWith("__macosx/") || low.endsWith(".ds_store")) {
+               continue;
+            }
+            Path resolved = targetRoot.resolve(name).normalize();
+            if (!resolved.startsWith(targetRoot)) {
+               continue; // Zip-Slip-Schutz
+            }
+            Files.createDirectories(resolved.getParent());
+            try (var in = zf.getInputStream(entry)) {
+               Files.write(resolved, in.readAllBytes());
+            }
+            extracted++;
+         }
+      }
+      return extracted;
+   }
+
+   /** Zählt alle regulären Dateien (ohne verschachtelte .zip) im editierbaren Basis-Pack-Ordner. */
+   public static int countBasePackFiles(File basePackRoot) {
+      if (basePackRoot == null || !basePackRoot.isDirectory()) {
+         return 0;
+      }
+      int count = 0;
+      try (var walk = Files.walk(basePackRoot.toPath())) {
+         for (Path p : walk.toList()) {
+            if (Files.isRegularFile(p)) {
+               String low = p.getFileName().toString().toLowerCase(Locale.ROOT);
+               if (!low.endsWith(".zip") && !low.equals(".ds_store")) {
+                  count++;
+               }
+            }
+         }
+      } catch (IOException ignored) {
+      }
+      return count;
+   }
+
+   /** Führt bestehende providers aus pack/assets/minecraft/font/default.json mit neu erzeugten Emoji-Providers zusammen. */
+   public static String mergeFontJson(String existingJson, String additionalJson) {
+      try {
+         JsonObject baseObj = JsonParser.parseString(existingJson).getAsJsonObject();
+         JsonObject addObj = JsonParser.parseString(additionalJson).getAsJsonObject();
+         JsonArray merged = new JsonArray();
+         if (baseObj.has("providers") && baseObj.get("providers").isJsonArray()) {
+            for (JsonElement el : baseObj.getAsJsonArray("providers")) {
+               merged.add(el);
+            }
+         }
+         if (addObj.has("providers") && addObj.get("providers").isJsonArray()) {
+            for (JsonElement el : addObj.getAsJsonArray("providers")) {
+               merged.add(el);
+            }
+         }
+         JsonObject out = new JsonObject();
+         out.add("providers", merged);
+         return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(out) + "\n";
+      } catch (Throwable ex) {
+         return existingJson;
+      }
    }
 
    public static String generatePackMcmeta(String description) {
@@ -372,7 +493,11 @@ public final class ItemsAdderPackBuilder {
 
    /** Verhindert das Senden eines komplett leeren Resource-Packs an Spieler. */
    public static boolean shouldSendPackToPlayers(int itemCount, int emojiCount, String activeUrl) {
-      return (itemCount > 0 || emojiCount > 0) && activeUrl != null && !activeUrl.isBlank();
+      return shouldSendPackToPlayers(itemCount, emojiCount, 0, activeUrl);
+   }
+
+   public static boolean shouldSendPackToPlayers(int itemCount, int emojiCount, int basePackFileCount, String activeUrl) {
+      return (itemCount > 0 || emojiCount > 0 || basePackFileCount > 0) && activeUrl != null && !activeUrl.isBlank();
    }
 
    private static String escapeJson(String s) {
