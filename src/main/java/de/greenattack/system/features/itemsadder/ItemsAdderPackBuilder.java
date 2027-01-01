@@ -504,14 +504,42 @@ public final class ItemsAdderPackBuilder {
       return !low.contains("text/html") && !low.contains("application/xhtml");
    }
 
-   /** Validiert die HTTP-Antwort des Auto-Hosts (muss eine gültige http/https Direkt-URL sein). */
+   /** Validiert die HTTP-Antwort des Auto-Hosts (Klartext-URL oder JSON mit downloadLink/url). */
    public static String parseAutoHostResponseUrl(String rawResponse) {
       if (rawResponse == null) {
          return null;
       }
       String trimmed = rawResponse.trim();
+      if (trimmed.isEmpty()) {
+         return null;
+      }
       if ((trimmed.startsWith("https://") || trimmed.startsWith("http://")) && !trimmed.contains(" ") && !trimmed.contains("\n") && trimmed.length() <= 512) {
          return trimmed;
+      }
+      if (trimmed.startsWith("{")) {
+         try {
+            JsonObject obj = JsonParser.parseString(trimmed).getAsJsonObject();
+            for (String key : List.of("downloadLink", "downloadLinkEncoded", "url")) {
+               if (obj.has(key) && obj.get(key).isJsonPrimitive()) {
+                  String u = parseAutoHostResponseUrl(obj.get(key).getAsString());
+                  if (u != null) {
+                     return u;
+                  }
+               }
+            }
+            if (obj.has("data") && obj.get("data").isJsonObject()) {
+               JsonObject data = obj.getAsJsonObject("data");
+               for (String key : List.of("downloadLink", "url")) {
+                  if (data.has(key) && data.get(key).isJsonPrimitive()) {
+                     String u = parseAutoHostResponseUrl(data.get(key).getAsString());
+                     if (u != null) {
+                        return u;
+                     }
+                  }
+               }
+            }
+         } catch (Throwable ignored) {
+         }
       }
       return null;
    }

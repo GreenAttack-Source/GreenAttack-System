@@ -215,6 +215,10 @@ final class V58FeaturesTest {
       assertTrue(mpStr.contains("fileupload"));
       assertTrue(mpStr.contains("filename=\"greenattack-pack.zip\""));
       assertEquals("https://files.catbox.moe/abc123.zip", ItemsAdderPackBuilder.parseAutoHostResponseUrl(" https://files.catbox.moe/abc123.zip \n"));
+      assertEquals(
+         "https://zip3.tempfilestorage.link/public/2027-01-01/id/greenattack-pack.zip",
+         ItemsAdderPackBuilder.parseAutoHostResponseUrl("{\"fileName\":\"greenattack-pack.zip\",\"downloadLink\":\"https://zip3.tempfilestorage.link/public/2027-01-01/id/greenattack-pack.zip\",\"size\":6826266}")
+      );
       assertNull(ItemsAdderPackBuilder.parseAutoHostResponseUrl("Error: invalid request"));
       assertTrue(ItemsAdderPackBuilder.shouldReuploadPack("", "", "abc123"));
       assertFalse(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://files.catbox.moe/x.zip", "abc123"));

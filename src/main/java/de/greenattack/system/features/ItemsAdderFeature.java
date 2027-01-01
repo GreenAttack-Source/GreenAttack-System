@@ -155,7 +155,9 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    private volatile long cachedAutoHostExpiresAtMs;
    private volatile boolean uploadInProgress;
    private volatile long lastSyncedRevision;
+   private volatile String lastReplicaSyncError = "";
    private BukkitTask syncPollTask;
+   private BukkitTask primaryRefreshTask;
    private HttpServer httpServer;
 
    public ItemsAdderFeature(GreenAttackSystemPlugin plugin) {
@@ -255,6 +257,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       } else {
          if ("primary".equals(syncRole)) {
             this.initSyncSchemaAsync();
+            this.startPrimaryRefreshTask();
          }
          if (this.config.getBoolean("resource-pack.auto-zip-on-startup", true)) {
             try {
@@ -541,7 +544,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       if ("never".equalsIgnoreCase(mode)) {
          return false;
       }
-      return !this.resolveActivePackUrl().isBlank() || this.basePackFileCount > 0;
+      return !this.resolveActivePackUrl().isBlank();
    }
 
    /** Reine, testbare Seitenberechnung für mehrseitige Katalog-Ansichten. */
@@ -715,6 +718,9 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          return;
       }
       if (this.usesAutoHost() && ItemsAdderPackBuilder.shouldReuploadPack(this.cachedAutoHostSha1, this.cachedAutoHostUrl, this.cachedAutoHostExpiresAtMs, System.currentTimeMillis(), res.sha1Hex())) {
+         if ("primary".equals(this.getSyncRole())) {
+            this.pushSyncToDatabaseAsync();
+         }
          this.uploadPackAsync(res, pushToOnline, notifySender);
       } else {
          if ("primary".equals(this.getSyncRole())) {
@@ -750,17 +756,28 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
 
             record UploadTarget(String label, String url, String fileField, Map<String, String> fields, long ttlMs) {}
             List<UploadTarget> targets = new ArrayList<>();
-            if (configuredEndpoint != null && !configuredEndpoint.isBlank()) {
+            boolean isDefaultCatbox = configuredEndpoint == null || configuredEndpoint.isBlank()
+               || configuredEndpoint.toLowerCase(Locale.ROOT).contains("catbox.moe");
+            // 1. Benutzerdefinierter Custom-Endpoint hat Vorrang (falls vom Admin explizit geändert)
+            if (!isDefaultCatbox) {
+               targets.add(new UploadTarget("Custom-Host", configuredEndpoint, "file", Map.of(), 0L));
+            }
+            // 2. tmpfile.link (bis 100 MB, direkter Roh-ZIP-Download, akzeptiert Server-/Datacenter-IPs, automatischer Refresh alle 5 Tage!)
+            targets.add(new UploadTarget("tmpfile.link", "https://tmpfile.link/api/upload", "file", Map.of(), 5L * 24L * 3600L * 1000L));
+            // 3. Catbox (dauerhaft, falls nicht von Server-IP geblockt oder userhash konfiguriert)
+            {
+               String catUrl = (configuredEndpoint != null && !configuredEndpoint.isBlank() && isDefaultCatbox)
+                  ? configuredEndpoint : "https://catbox.moe/user/api.php";
                Map<String, String> f = new LinkedHashMap<>();
                f.put("reqtype", "fileupload");
                if (!userhash.isBlank()) {
                   f.put("userhash", userhash);
                }
-               targets.add(new UploadTarget("Catbox", configuredEndpoint, "fileToUpload", f, 0L));
+               targets.add(new UploadTarget("Catbox", catUrl, "fileToUpload", f, 0L));
             }
-            // Fallback 1: envs.sh (direkter binärer Download, akzeptiert Server-/Datacenter-IPs, bis 512 MB!)
+            // 4. envs.sh (direkter binärer Download bis 2 MiB, 20 Tage TTL)
             targets.add(new UploadTarget("envs.sh", "https://envs.sh", "file", Map.of(), 20L * 24L * 3600L * 1000L));
-            // Fallback 2: litterbox.catbox.moe (72h direkter application/zip Download, automatischer Refresh nach 60h)
+            // 5. Litterbox (72h direkter application/zip Download, automatischer Refresh nach 60h)
             targets.add(new UploadTarget("Litterbox", "https://litterbox.catbox.moe/resources/internals/api.php", "fileToUpload", Map.of("reqtype", "fileupload", "time", "72h"), 60L * 3600L * 1000L));
 
             String uploadedUrl = null;
@@ -774,7 +791,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
                   byte[] body = ItemsAdderPackBuilder.buildMultipartUploadBody(boundary, target.fileField(), "greenattack-pack.zip", zipBytes, target.fields());
                   HttpRequest request = HttpRequest.newBuilder()
                      .uri(URI.create(target.url()))
-                     .timeout(Duration.ofSeconds(45))
+                     .timeout(Duration.ofSeconds(60))
                      .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                      .header("User-Agent", "curl/8.5.0")
                      .POST(HttpRequest.BodyPublishers.ofByteArray(body))
@@ -1033,10 +1050,33 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       this.syncPollTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this.plugin, () -> this.pullSyncFromDatabaseNow(false, null), intervalTicks, intervalTicks);
    }
 
+   private void startPrimaryRefreshTask() {
+      if (this.primaryRefreshTask != null) {
+         this.primaryRefreshTask.cancel();
+         this.primaryRefreshTask = null;
+      }
+      if (!this.isEnabled() || !this.usesAutoHost()) {
+         return;
+      }
+      // Prüft alle 6 Stunden im Hintergrund, ob der Auto-Host-Link vor Ablauf (z. B. 5 Tage bei tmpfile.link) erneuert werden muss
+      long sixHoursTicks = 6L * 3600L * 20L;
+      this.primaryRefreshTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this.plugin, () -> {
+         ItemsAdderPackBuilder.PackBuildResult res = this.lastPackResult;
+         if (res != null && res.zipFile().isFile() && this.usesAutoHost()
+            && ItemsAdderPackBuilder.shouldReuploadPack(this.cachedAutoHostSha1, this.cachedAutoHostUrl, this.cachedAutoHostExpiresAtMs, System.currentTimeMillis(), res.sha1Hex())) {
+            this.uploadPackAsync(res, false, null);
+         }
+      }, sixHoursTicks, sixHoursTicks);
+   }
+
    private void stopSyncTask() {
       if (this.syncPollTask != null) {
          this.syncPollTask.cancel();
          this.syncPollTask = null;
+      }
+      if (this.primaryRefreshTask != null) {
+         this.primaryRefreshTask.cancel();
+         this.primaryRefreshTask = null;
       }
    }
 
@@ -1091,7 +1131,10 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       this.ensureSyncSchemaNow();
       long rev = System.currentTimeMillis();
       String url = this.resolveActivePackUrl();
-      String sha1 = this.lastPackResult != null ? this.lastPackResult.sha1Hex() : this.cachedAutoHostSha1;
+      String externalUrl = this.config.getString("resource-pack.external-url", "");
+      String sha1 = (externalUrl != null && !externalUrl.isBlank())
+         ? this.config.getString("resource-pack.external-sha1", "").trim()
+         : (this.lastPackResult != null ? this.lastPackResult.sha1Hex() : this.cachedAutoHostSha1);
       String contentsJson = serializeContentsFolderToJson(this.contentsDir);
       try (Connection conn = this.openSyncConnection();
            PreparedStatement ps = conn.prepareStatement(
@@ -1176,7 +1219,12 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
                }
             });
          }
-      } catch (Throwable ignored) {
+      } catch (Throwable ex) {
+         String err = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+         if (!err.equals(this.lastReplicaSyncError)) {
+            this.lastReplicaSyncError = err;
+            this.plugin.getLogger().warning("[ItemsAdder-Sync] Replica-Pull fehlgeschlagen: " + err);
+         }
       }
    }
 
@@ -1189,8 +1237,16 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       Component prompt = LegacyComponentSerializer.legacySection().deserialize(
          color(this.config.getString("resource-pack.prompt", "&2GreenAttack &8» &7Lade das Custom-Resource-Pack!"))
       );
-      String sha1Hex = this.lastPackResult != null ? this.lastPackResult.sha1Hex() : this.cachedAutoHostSha1;
-      byte[] sha1 = this.lastPackResult != null ? this.lastPackResult.sha1Bytes() : parseHexBytes(this.cachedAutoHostSha1);
+      String externalUrl = this.config.getString("resource-pack.external-url", "");
+      String sha1Hex;
+      byte[] sha1;
+      if (externalUrl != null && !externalUrl.isBlank()) {
+         sha1Hex = this.config.getString("resource-pack.external-sha1", "").trim();
+         sha1 = parseHexBytes(sha1Hex);
+      } else {
+         sha1Hex = this.lastPackResult != null ? this.lastPackResult.sha1Hex() : this.cachedAutoHostSha1;
+         sha1 = this.lastPackResult != null ? this.lastPackResult.sha1Bytes() : parseHexBytes(this.cachedAutoHostSha1);
+      }
       try {
          if (sha1 != null && sha1.length == 20 && sha1Hex != null && !sha1Hex.isBlank()) {
             player.setResourcePack(UUID.nameUUIDFromBytes(("greenattack-ia-pack:" + sha1Hex).getBytes()), url, sha1, prompt, required);

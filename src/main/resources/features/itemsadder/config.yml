@@ -36,6 +36,8 @@ resource-pack:
     userhash: ""
   # Optionaler eigener direkter Download-Link (z. B. eigener Webserver, MCPacks, Dropbox ?dl=1). Hat Vorrang vor self-host & auto-host!
   external-url: ""
+  # Optionaler 40-stelliger SHA-1 Hash für external-url (leer lassen, wenn unbekannt)
+  external-sha1: ""
   # Optionaler eingebauter HTTP-Server (Java 21) falls ein eigener Port offen ist. Hat Vorrang vor auto-host!
   self-host:
     enabled: false
