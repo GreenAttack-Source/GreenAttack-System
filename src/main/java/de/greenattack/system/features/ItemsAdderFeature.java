@@ -1331,7 +1331,8 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          return;
       }
       if (def.kind.equals("ITEM")) {
-         // Verhindert, dass ein Custom-Item (z. B. Papier/Amethyst) versehentlich einen Block setzt
+         // Verhindert, dass ein Custom-Item (z. B. BedWars-Dropper, Crates, Keys) als Vanilla-Block platziert wird
+         event.setCancelled(true);
          return;
       }
 
@@ -1588,7 +1589,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       final Display.Brightness brightness = new Display.Brightness(Math.min(15, blockLight), Math.min(15, skyLight));
       ItemDisplay display = block.getWorld().spawn(center, ItemDisplay.class, d -> {
          d.setItemStack(visual);
-         d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
+         d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
          d.setTransformation(new Transformation(
             new Vector3f(0f, 0f, 0f),
             new AxisAngle4f(),
@@ -1628,7 +1629,11 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
             continue;
          }
          Entity existing = placed.displayUuid == null ? null : Bukkit.getEntity(placed.displayUuid);
-         if (existing == null || !existing.isValid()) {
+         if (existing instanceof ItemDisplay id && id.isValid()) {
+            if (id.getItemDisplayTransform() != ItemDisplay.ItemDisplayTransform.NONE) {
+               id.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
+            }
+         } else {
             CustomContentDef def = this.items.get(placed.customId);
             if (def != null) {
                placed.displayUuid = this.spawnBlockDisplay(w.getBlockAt(placed.pos.x, placed.pos.y, placed.pos.z), def, placed.yaw);

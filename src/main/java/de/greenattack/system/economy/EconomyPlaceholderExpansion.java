@@ -37,18 +37,18 @@ public final class EconomyPlaceholderExpansion extends PlaceholderExpansion {
       if (player == null || parameter == null) {
          return null;
       }
-      EconomyService economy = this.plugin.getEconomyService();
-      if (economy == null) {
-         return "";
-      }
-
-      double balance = economy instanceof GreenAttackEconomyService ga ? ga.balanceReadOnly(player) : economy.balance(player);
-      if (!Double.isFinite(balance)) {
-         return "0";
-      }
 
       String key = parameter.toLowerCase(Locale.ROOT);
       int decimalPlaces = Math.max(0, Math.min(4, this.plugin.getConfig().getInt("economy.currency.decimal-places", 2)));
+
+      if (key.startsWith("emoji_") || key.startsWith("ia_icon_")) {
+         var ia = this.plugin.getItemsAdderFeature();
+         if (ia == null || !ia.isEnabled()) {
+            return "";
+         }
+         String iconId = key.startsWith("emoji_") ? key.substring("emoji_".length()) : key.substring("ia_icon_".length());
+         return ia.getEmojiGlyph(iconId);
+      }
 
       if (key.startsWith("cookies")) {
          var cc = this.plugin.getCookieClickerFeature();
@@ -85,13 +85,14 @@ public final class EconomyPlaceholderExpansion extends PlaceholderExpansion {
          };
       }
 
-      if (key.startsWith("emoji_") || key.startsWith("ia_icon_")) {
-         var ia = this.plugin.getItemsAdderFeature();
-         if (ia == null || !ia.isEnabled()) {
-            return "";
-         }
-         String iconId = key.startsWith("emoji_") ? key.substring("emoji_".length()) : key.substring("ia_icon_".length());
-         return ia.getEmojiGlyph(iconId);
+      EconomyService economy = this.plugin.getEconomyService();
+      if (economy == null) {
+         return "";
+      }
+
+      double balance = economy instanceof GreenAttackEconomyService ga ? ga.balanceReadOnly(player) : economy.balance(player);
+      if (!Double.isFinite(balance)) {
+         return "0";
       }
 
       if (key.startsWith("konto_") || key.startsWith("clan_konto")) {

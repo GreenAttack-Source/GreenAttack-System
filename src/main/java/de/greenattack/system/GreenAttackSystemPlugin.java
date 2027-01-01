@@ -1373,6 +1373,18 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
                            knownCommands.put(lbl, displaced);
                         } else {
                            Command fallback = knownCommands.get("minecraft:" + lbl);
+                           if (fallback == null) {
+                              for (Map.Entry<String, Command> entry : knownCommands.entrySet()) {
+                                 String k = entry.getKey();
+                                 if (k.endsWith(":" + lbl)
+                                    && !k.startsWith("greenattack-system:")
+                                    && !k.startsWith("ga-system:")
+                                    && entry.getValue() != cmd) {
+                                    fallback = entry.getValue();
+                                    break;
+                                 }
+                              }
+                           }
                            if (fallback != null) {
                               knownCommands.put(lbl, fallback);
                            }
@@ -1656,7 +1668,11 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
 
       boolean ecoActive = this.getConfig().getBoolean("economy.enabled", true)
          && (this.economyFeature == null || this.economyFeature.isEnabled());
-      if (papiEnabled && ecoActive) {
+      boolean extraPlaceholdersActive = (this.itemsAdderFeature != null && this.itemsAdderFeature.isEnabled())
+         || (this.bountyFeature != null && this.bountyFeature.isEnabled())
+         || (this.cookieClickerFeature != null && this.cookieClickerFeature.isEnabled())
+         || (this.kontoFeature != null && this.kontoFeature.isEnabled());
+      if (papiEnabled && (ecoActive || extraPlaceholdersActive)) {
          this.registerEconomyPlaceholderExpansion();
       } else {
          this.unregisterEconomyPlaceholderExpansion();
