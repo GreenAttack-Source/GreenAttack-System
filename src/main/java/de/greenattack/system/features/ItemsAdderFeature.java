@@ -38,6 +38,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextReplacementConfig;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -1252,7 +1255,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       for (Map.Entry<String, Character> e : this.emojiShortcodes.entrySet()) {
          msg = msg.replaceText(TextReplacementConfig.builder()
             .matchLiteral(e.getKey())
-            .replacement(String.valueOf(e.getValue()))
+            .replacement(Component.text(String.valueOf(e.getValue()), NamedTextColor.WHITE))
             .build());
       }
       event.message(msg);
@@ -1631,7 +1634,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
             }
             this.send(sender, "&2&lCustom Emojis & Icons (" + this.emojisById.size() + "):");
             for (CustomEmojiDef e : this.emojisById.values()) {
-               this.send(sender, "&e" + e.shortcode + " &8» &f" + e.codepoint + " &8(&7%greenattack_emoji_" + e.id + "%&8)");
+               this.sendEmojiInfoMessage(sender, e, false);
             }
          }
          case "list" -> {
@@ -2317,7 +2320,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       if (emojiId != null) {
          CustomEmojiDef e = this.emojisById.get(emojiId);
          if (e != null) {
-            this.send(player, "&eEmoji-Vorschau: &f" + e.codepoint + " &8│ &7Chat: &a" + e.shortcode + " &8│ &7PAPI: &b%greenattack_emoji_" + e.id + "%");
+            this.sendEmojiInfoMessage(player, e, true);
          }
          return;
       }
@@ -2465,6 +2468,40 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       } catch (IOException ex) {
          this.plugin.getLogger().warning("[ItemsAdder] Platzierte Blöcke konnten nicht gespeichert werden: " + ex.getMessage());
       }
+   }
+
+   private void sendEmojiInfoMessage(CommandSender sender, CustomEmojiDef e, boolean detailedPreview) {
+      String papiLiteral = "%greenattack_emoji_" + e.id + "%";
+      Component prefixComp = LegacyComponentSerializer.legacySection().deserialize(color(this.rawPrefix()));
+      Component glyphComp = Component.text(String.valueOf(e.codepoint), NamedTextColor.WHITE);
+      Component shortcodeComp = Component.text(e.shortcode, detailedPreview ? NamedTextColor.GREEN : NamedTextColor.YELLOW)
+         .clickEvent(ClickEvent.copyToClipboard(e.shortcode))
+         .hoverEvent(HoverEvent.showText(Component.text("Klicke zum Kopieren: " + e.shortcode, NamedTextColor.GRAY)));
+      Component papiComp = Component.text(papiLiteral, detailedPreview ? NamedTextColor.AQUA : NamedTextColor.GRAY)
+         .clickEvent(ClickEvent.copyToClipboard(papiLiteral))
+         .hoverEvent(HoverEvent.showText(Component.text("Klicke zum Kopieren: " + papiLiteral, NamedTextColor.GRAY)));
+
+      Component line;
+      if (detailedPreview) {
+         line = prefixComp
+            .append(Component.text("Emoji-Vorschau: ", NamedTextColor.YELLOW))
+            .append(glyphComp)
+            .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+            .append(Component.text("Chat: ", NamedTextColor.GRAY))
+            .append(shortcodeComp)
+            .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+            .append(Component.text("PAPI: ", NamedTextColor.GRAY))
+            .append(papiComp);
+      } else {
+         line = prefixComp
+            .append(shortcodeComp)
+            .append(Component.text(" » ", NamedTextColor.DARK_GRAY))
+            .append(glyphComp)
+            .append(Component.text(" (", NamedTextColor.DARK_GRAY))
+            .append(papiComp)
+            .append(Component.text(")", NamedTextColor.DARK_GRAY));
+      }
+      sender.sendMessage(line);
    }
 
    private boolean hasUseAccess(CommandSender sender) {
