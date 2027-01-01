@@ -329,6 +329,52 @@ public final class ItemsAdderPackBuilder {
       return sb.toString();
    }
 
+   /** Baut einen RFC-7578 multipart/form-data Request-Body für den automatischen Resource-Pack-Upload. */
+   public static byte[] buildMultipartUploadBody(String boundary, String fileName, byte[] fileBytes, String userhash) throws IOException {
+      ByteArrayOutputStream out = new ByteArrayOutputStream(fileBytes.length + 512);
+      String crlf = "\r\n";
+      out.write(("--" + boundary + crlf).getBytes(StandardCharsets.UTF_8));
+      out.write(("Content-Disposition: form-data; name=\"reqtype\"" + crlf + crlf + "fileupload" + crlf).getBytes(StandardCharsets.UTF_8));
+      if (userhash != null && !userhash.isBlank()) {
+         out.write(("--" + boundary + crlf).getBytes(StandardCharsets.UTF_8));
+         out.write(("Content-Disposition: form-data; name=\"userhash\"" + crlf + crlf + userhash.trim() + crlf).getBytes(StandardCharsets.UTF_8));
+      }
+      out.write(("--" + boundary + crlf).getBytes(StandardCharsets.UTF_8));
+      out.write(("Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"" + fileName + "\"" + crlf).getBytes(StandardCharsets.UTF_8));
+      out.write(("Content-Type: application/zip" + crlf + crlf).getBytes(StandardCharsets.UTF_8));
+      out.write(fileBytes);
+      out.write((crlf + "--" + boundary + "--" + crlf).getBytes(StandardCharsets.UTF_8));
+      return out.toByteArray();
+   }
+
+   /** Validiert die HTTP-Antwort des Auto-Hosts (muss eine gültige http/https Direkt-URL sein). */
+   public static String parseAutoHostResponseUrl(String rawResponse) {
+      if (rawResponse == null) {
+         return null;
+      }
+      String trimmed = rawResponse.trim();
+      if ((trimmed.startsWith("https://") || trimmed.startsWith("http://")) && !trimmed.contains(" ") && !trimmed.contains("\n") && trimmed.length() <= 512) {
+         return trimmed;
+      }
+      return null;
+   }
+
+   /** Prüft, ob das gebaute Pack wegen geänderter SHA-1 neu hochgeladen werden muss. */
+   public static boolean shouldReuploadPack(String cachedSha1, String cachedUrl, String currentSha1) {
+      if (currentSha1 == null || currentSha1.isBlank()) {
+         return false;
+      }
+      if (cachedUrl == null || cachedUrl.isBlank()) {
+         return true;
+      }
+      return !currentSha1.equalsIgnoreCase(cachedSha1);
+   }
+
+   /** Verhindert das Senden eines komplett leeren Resource-Packs an Spieler. */
+   public static boolean shouldSendPackToPlayers(int itemCount, int emojiCount, String activeUrl) {
+      return (itemCount > 0 || emojiCount > 0) && activeUrl != null && !activeUrl.isBlank();
+   }
+
    private static String escapeJson(String s) {
       return s.replace("\\", "\\\\").replace("\"", "\\\"");
    }

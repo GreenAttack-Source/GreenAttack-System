@@ -16,20 +16,27 @@ enabled: true
 resource-pack:
   # false = startet komplett leer, damit du deine eigenen Items, Blöcke, Möbel & Emojis anlegen kannst (/ia create oder contents/)
   auto-generate-starters: false
-  # Baut das Resource-Pack (output/greenattack-pack.zip + SHA-1) beim Start automatisch
+  # Baut das Resource-Pack (output/greenattack-pack.zip + SHA-1) beim Start & bei /ia reload automatisch
   auto-zip-on-startup: true
-  # Wann das benutzerdefinierte item_model auf Items gesetzt wird:
-  # "auto" = sobald external-url oder self-host aktiv ist (verhindert pink-schwarze Texturen ohne Pack!)
-  # "always" = immer (z. B. wenn das Resource-Pack über server.properties oder Velocity ausgeliefert wird)
-  apply-custom-models: "auto"
-  # Sendet das Resource-Pack automatisch beim Server-Beitritt (benötigt external-url ODER self-host.enabled: true)
-  send-on-join: false
+  # Sendet das Resource-Pack automatisch beim Server-Beitritt (sobald mindestens 1 Custom-Inhalt vorhanden ist)
+  send-on-join: true
+  # Pusht das neu gebaute Resource-Pack bei /ia reload & /ia zip sofort live an alle Online-Spieler!
+  auto-apply-on-reload: true
   # true = Spieler müssen das Resource-Pack akzeptieren; false = freiwillig
   required: false
   prompt: "&2GreenAttack &8» &7Lade das Custom-Resource-Pack für eigene Items, Blöcke, Möbel & Emojis!"
-  # Optionaler direkter Download-Link (z. B. eigener Webserver, MCPacks, Dropbox ?dl=1). Hat Vorrang vor self-host!
+  # Wann das benutzerdefinierte item_model auf Items gesetzt wird:
+  # "auto" = sobald ein Pack-Link aktiv ist (auto-host, self-host oder external-url)
+  # "always" = immer (z. B. wenn das Resource-Pack über server.properties oder Velocity ausgeliefert wird)
+  apply-custom-models: "auto"
+  # Automatisches Cloud-Hosting (Standard AN — funktioniert sofort ohne offenen Extra-Port! Cached per SHA-1 in pack-cache.yml)
+  auto-host:
+    enabled: true
+    endpoint: "https://catbox.moe/user/api.php"
+    userhash: ""
+  # Optionaler eigener direkter Download-Link (z. B. eigener Webserver, MCPacks, Dropbox ?dl=1). Hat Vorrang vor self-host & auto-host!
   external-url: ""
-  # Eingebauter HTTP-Server (Java 21, ohne Zusatz-Plugin) zum direkten Ausliefern von greenattack-pack.zip
+  # Optionaler eingebauter HTTP-Server (Java 21) falls ein eigener Port offen ist. Hat Vorrang vor auto-host!
   self-host:
     enabled: false
     bind-host: "0.0.0.0"
@@ -59,7 +66,10 @@ messages:
   cooldown: "&cBitte warte noch &e%seconds%s&c, bevor du &f%item% &cerneut benutzt."
   zip-success: "&aResource-Pack erfolgreich gebaut! &8(&e%entries% Dateien &8• &b%size% &8• &7SHA-1: &f%sha1%&8)"
   zip-failed: "&cResource-Pack konnte nicht erstellt werden: &e%error%"
-  pack-no-url: "&eKein Download-Link aktiv! Trage in &ffeatures/itemsadder/config.yml &eeine &fexternal-url &eein oder aktiviere &fself-host.enabled: true&e."
+  autohost-uploading: "&7Lade neues Resource-Pack automatisch hoch (&e%size%&7)..."
+  autohost-ready: "&aResource-Pack ist live! &7Alle Online-Spieler erhalten das Update automatisch."
+  autohost-failed: "&cAuto-Host Upload fehlgeschlagen: &e%error% &7(Prüfe Internet/Endpoint oder nutze external-url / self-host)."
+  pack-no-url: "&eKein Download-Link aktiv! Aktiviere &fauto-host.enabled: true&e, &fself-host.enabled: true &eoder trage eine &fexternal-url &eein."
   pack-sent: "&aResource-Pack wurde an &e%target% &agesendet!"
   reloaded: "&aItemsAdder-Inhalte, Rezepte & Resource-Pack wurden neu geladen (&e%items% Items&a, &b%emojis% Emojis&a)."
   created: "&aNeues Custom-%kind% &f%id% &aerstellt! &7Konfiguration liegt in &fcontents/%ns%/&7."

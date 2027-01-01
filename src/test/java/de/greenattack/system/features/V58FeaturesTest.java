@@ -207,5 +207,19 @@ final class V58FeaturesTest {
       assertEquals(4, ItemsAdderFeature.slicePage(sixty, 2, 28).size());
       assertEquals(56, ItemsAdderFeature.slicePage(sixty, 2, 28).get(0));
       assertEquals(4, ItemsAdderFeature.slicePage(sixty, 99, 28).size());
+
+      // Auto-Host multipart, response parsing & SHA-1 cache helpers
+      byte[] mp = ItemsAdderPackBuilder.buildMultipartUploadBody("BOUND123", "greenattack-pack.zip", new byte[]{1, 2, 3}, "");
+      String mpStr = new String(mp, java.nio.charset.StandardCharsets.UTF_8);
+      assertTrue(mpStr.contains("name=\"reqtype\""));
+      assertTrue(mpStr.contains("fileupload"));
+      assertTrue(mpStr.contains("filename=\"greenattack-pack.zip\""));
+      assertEquals("https://files.catbox.moe/abc123.zip", ItemsAdderPackBuilder.parseAutoHostResponseUrl(" https://files.catbox.moe/abc123.zip \n"));
+      assertNull(ItemsAdderPackBuilder.parseAutoHostResponseUrl("Error: invalid request"));
+      assertTrue(ItemsAdderPackBuilder.shouldReuploadPack("", "", "abc123"));
+      assertFalse(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://files.catbox.moe/x.zip", "abc123"));
+      assertTrue(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://files.catbox.moe/x.zip", "def456"));
+      assertFalse(ItemsAdderPackBuilder.shouldSendPackToPlayers(0, 0, "https://files.catbox.moe/x.zip"));
+      assertTrue(ItemsAdderPackBuilder.shouldSendPackToPlayers(1, 0, "https://files.catbox.moe/x.zip"));
    }
 }

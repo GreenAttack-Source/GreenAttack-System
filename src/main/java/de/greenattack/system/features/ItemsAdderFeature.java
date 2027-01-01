@@ -8,7 +8,12 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.util.ArrayList;
@@ -116,6 +121,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    private final File outputDir = this.featureFile("output");
    private final File outputZipFile = new File(this.outputDir, "greenattack-pack.zip");
    private final File placedFile = this.featureFile("placed.yml");
+   private final File packCacheFile = this.featureFile("pack-cache.yml");
 
    private final NamespacedKey itemIdKey;
    private final NamespacedKey seatMarkerKey;
@@ -130,6 +136,9 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    private final Map<UUID, ArmorStand> activeSeats = new ConcurrentHashMap<>();
 
    private volatile ItemsAdderPackBuilder.PackBuildResult lastPackResult;
+   private volatile String cachedAutoHostSha1 = "";
+   private volatile String cachedAutoHostUrl = "";
+   private volatile boolean uploadInProgress;
    private HttpServer httpServer;
 
    public ItemsAdderFeature(GreenAttackSystemPlugin plugin) {
@@ -146,6 +155,10 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    }
 
    public void reloadFeature() {
+      this.reloadFeature(false, null);
+   }
+
+   public void reloadFeature(boolean pushToOnlinePlayers, CommandSender notifySender) {
       this.reload();
       ConfigDefaults.merge(this.plugin, this.config, "features/itemsadder/config.yml");
       this.migrateLegacyConfig();
@@ -156,7 +169,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       this.emojisById.clear();
       this.emojiShortcodes.clear();
       if (this.isEnabled()) {
-         this.initializeAll();
+         this.initializeAll(pushToOnlinePlayers, notifySender);
       }
    }
 
@@ -185,9 +198,14 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    }
 
    private void initializeAll() {
+      this.initializeAll(false, null);
+   }
+
+   private void initializeAll(boolean pushToOnlinePlayers, CommandSender notifySender) {
       if (!this.contentsDir.exists()) {
          this.contentsDir.mkdirs();
       }
+      this.loadPackCache();
       try {
          if (this.config.getBoolean("resource-pack.auto-generate-starters", false)) {
             ItemsAdderPackBuilder.ensureStarterContents(this.contentsDir);
@@ -200,15 +218,18 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       this.registerAllRecipes();
       this.loadPlacedBlocks();
       this.respawnMissingDisplays();
+      this.startHttpServerIfConfigured();
 
       if (this.config.getBoolean("resource-pack.auto-zip-on-startup", true)) {
          try {
-            this.rebuildPackZip();
+            ItemsAdderPackBuilder.PackBuildResult res = this.rebuildPackZip();
+            this.publishAndOptionallyPushPack(res, pushToOnlinePlayers, notifySender);
          } catch (IOException ex) {
             this.plugin.getLogger().warning("[ItemsAdder] Automatisches Pack-Build fehlgeschlagen: " + ex.getMessage());
          }
+      } else if (pushToOnlinePlayers && this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
+         this.pushPackToAllOnlinePlayers();
       }
-      this.startHttpServerIfConfigured();
    }
 
    // -------------------------------------------------------------------------
@@ -595,9 +616,149 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          if (!path.startsWith("/")) {
             path = "/" + path;
          }
-         return "http://" + host + ":" + port + path;
+         String ver = this.lastPackResult != null ? ("?v=" + this.lastPackResult.sha1Hex().substring(0, 10)) : "";
+         return "http://" + host + ":" + port + path + ver;
+      }
+      if (this.config.getBoolean("resource-pack.auto-host.enabled", true)
+         && this.cachedAutoHostUrl != null && !this.cachedAutoHostUrl.isBlank()) {
+         return this.cachedAutoHostUrl;
       }
       return "";
+   }
+
+   private boolean usesAutoHost() {
+      String external = this.config.getString("resource-pack.external-url", "");
+      if (external != null && !external.isBlank()) {
+         return false;
+      }
+      if (this.config.getBoolean("resource-pack.self-host.enabled", false)) {
+         return false;
+      }
+      return this.config.getBoolean("resource-pack.auto-host.enabled", true);
+   }
+
+   private void publishAndOptionallyPushPack(ItemsAdderPackBuilder.PackBuildResult res, boolean pushToOnline, CommandSender notifySender) {
+      if (res == null) {
+         return;
+      }
+      boolean hasContent = !this.items.isEmpty() || !this.emojisById.isEmpty();
+      if (!hasContent) {
+         return;
+      }
+      if (this.usesAutoHost() && ItemsAdderPackBuilder.shouldReuploadPack(this.cachedAutoHostSha1, this.cachedAutoHostUrl, res.sha1Hex())) {
+         this.uploadPackAsync(res, pushToOnline, notifySender);
+      } else if (pushToOnline && this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
+         this.pushPackToAllOnlinePlayers();
+      }
+   }
+
+   private void uploadPackAsync(ItemsAdderPackBuilder.PackBuildResult res, boolean pushToOnline, CommandSender notifySender) {
+      if (!this.plugin.isEnabled() || this.uploadInProgress) {
+         return;
+      }
+      this.uploadInProgress = true;
+      if (notifySender != null) {
+         this.send(notifySender, this.formattedText(
+            "messages.autohost-uploading",
+            "&7Lade neues Resource-Pack automatisch hoch (&e%size%&7)...",
+            "%size%", formatBytes(res.sizeBytes())
+         ));
+      }
+      String endpoint = this.config.getString("resource-pack.auto-host.endpoint", "https://catbox.moe/user/api.php").trim();
+      String userhash = this.config.getString("resource-pack.auto-host.userhash", "").trim();
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
+         try {
+            byte[] zipBytes = Files.readAllBytes(res.zipFile().toPath());
+            String boundary = "----GreenAttackPack" + System.currentTimeMillis();
+            byte[] body = ItemsAdderPackBuilder.buildMultipartUploadBody(boundary, "greenattack-pack.zip", zipBytes, userhash);
+
+            HttpClient client = HttpClient.newBuilder()
+               .connectTimeout(Duration.ofSeconds(15))
+               .followRedirects(HttpClient.Redirect.NORMAL)
+               .build();
+            HttpRequest request = HttpRequest.newBuilder()
+               .uri(URI.create(endpoint))
+               .timeout(Duration.ofSeconds(45))
+               .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+               .header("User-Agent", "GreenAttack-System/5.8")
+               .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+               .build();
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            String uploadedUrl = response.statusCode() >= 200 && response.statusCode() < 300
+               ? ItemsAdderPackBuilder.parseAutoHostResponseUrl(response.body())
+               : null;
+            if (uploadedUrl == null) {
+               throw new IOException("HTTP " + response.statusCode() + ": " + (response.body() == null ? "" : response.body().trim()));
+            }
+            this.cachedAutoHostSha1 = res.sha1Hex();
+            this.cachedAutoHostUrl = uploadedUrl;
+            this.savePackCache();
+            this.plugin.getLogger().info("[ItemsAdder] Resource-Pack automatisch gehostet: " + uploadedUrl + " (SHA-1: " + res.sha1Hex().substring(0, 12) + ")");
+
+            if (this.plugin.isEnabled()) {
+               Bukkit.getScheduler().runTask(this.plugin, () -> {
+                  if (notifySender != null) {
+                     this.send(notifySender, this.formattedText(
+                        "messages.autohost-ready",
+                        "&aResource-Pack ist live! &7Alle Online-Spieler erhalten das Update automatisch."
+                     ));
+                  }
+                  if (pushToOnline || this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
+                     this.pushPackToAllOnlinePlayers();
+                  }
+               });
+            }
+         } catch (Throwable ex) {
+            this.plugin.getLogger().warning("[ItemsAdder] Auto-Host Upload fehlgeschlagen: " + ex.getMessage());
+            if (this.plugin.isEnabled() && notifySender != null) {
+               Bukkit.getScheduler().runTask(this.plugin, () -> this.send(notifySender, this.formattedText(
+                  "messages.autohost-failed",
+                  "&cAuto-Host Upload fehlgeschlagen: &e%error%",
+                  "%error%", ex.getMessage() == null ? "Unbekannter Fehler" : ex.getMessage()
+               )));
+            }
+         } finally {
+            this.uploadInProgress = false;
+         }
+      });
+   }
+
+   public int pushPackToAllOnlinePlayers() {
+      String url = this.resolveActivePackUrl();
+      if (!ItemsAdderPackBuilder.shouldSendPackToPlayers(this.items.size(), this.emojisById.size(), url)) {
+         return 0;
+      }
+      int sent = 0;
+      for (Player online : Bukkit.getOnlinePlayers()) {
+         if (this.sendPackToPlayer(online)) {
+            sent++;
+         }
+      }
+      return sent;
+   }
+
+   private synchronized void loadPackCache() {
+      if (!this.packCacheFile.isFile()) {
+         return;
+      }
+      YamlConfiguration yaml = YamlConfiguration.loadConfiguration(this.packCacheFile);
+      this.cachedAutoHostSha1 = yaml.getString("sha1", "");
+      this.cachedAutoHostUrl = yaml.getString("url", "");
+   }
+
+   private synchronized void savePackCache() {
+      YamlConfiguration yaml = new YamlConfiguration();
+      yaml.set("sha1", this.cachedAutoHostSha1);
+      yaml.set("url", this.cachedAutoHostUrl);
+      yaml.set("updated-at", System.currentTimeMillis());
+      try {
+         File parent = this.packCacheFile.getParentFile();
+         if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+         }
+         yaml.save(this.packCacheFile);
+      } catch (IOException ignored) {
+      }
    }
 
    private void startHttpServerIfConfigured() {
@@ -685,11 +846,11 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
 
    @EventHandler
    public void onPlayerJoin(PlayerJoinEvent event) {
-      if (!this.isEnabled() || !this.config.getBoolean("resource-pack.send-on-join", false)) {
+      if (!this.isEnabled() || !this.config.getBoolean("resource-pack.send-on-join", true)) {
          return;
       }
       Player player = event.getPlayer();
-      if (this.resolveActivePackUrl().isBlank()) {
+      if (!ItemsAdderPackBuilder.shouldSendPackToPlayers(this.items.size(), this.emojisById.size(), this.resolveActivePackUrl())) {
          return;
       }
       Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
@@ -1154,6 +1315,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
                   "%size%", formatBytes(res.sizeBytes()),
                   "%sha1%", res.sha1Hex().substring(0, 12) + "..."
                ));
+               this.publishAndOptionallyPushPack(res, true, sender);
             } catch (IOException ex) {
                this.send(sender, this.formattedText("messages.zip-failed", "&cResource-Pack konnte nicht erstellt werden: &e%error%", "%error%", ex.getMessage()));
             }
@@ -1214,7 +1376,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
                this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
                return true;
             }
-            this.reloadFeature();
+            this.reloadFeature(true, sender);
             this.send(sender, this.formattedText(
                "messages.reloaded",
                "&aItemsAdder-Inhalte, Rezepte & Resource-Pack wurden neu geladen (&e%items% Items&a, &b%emojis% Emojis&a).",
