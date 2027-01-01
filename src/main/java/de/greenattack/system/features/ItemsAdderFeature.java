@@ -146,6 +146,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    private final List<NamespacedKey> registeredRecipeKeys = new ArrayList<>();
    private final Map<BlockPos, PlacedCustomBlock> placedBlocks = new ConcurrentHashMap<>();
    private final Map<UUID, Long> itemUseCooldowns = new ConcurrentHashMap<>();
+   private final Map<UUID, Long> lastBlockPlaceMs = new ConcurrentHashMap<>();
    private final Map<UUID, ArmorStand> activeSeats = new ConcurrentHashMap<>();
 
    private volatile ItemsAdderPackBuilder.PackBuildResult lastPackResult;
@@ -1337,11 +1338,33 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       }
 
       Player player = event.getPlayer();
-      Block placed = event.getBlockPlaced();
-      float yaw = snapYawToCardinal(player.getLocation().getYaw() + 180.0f);
-      placed.setType(def.baseBlock, false);
+      long now = System.currentTimeMillis();
+      Long prevPlace = this.lastBlockPlaceMs.get(player.getUniqueId());
+      if (prevPlace != null && (now - prevPlace) < 180L) {
+         event.setCancelled(true);
+         return;
+      }
+      this.lastBlockPlaceMs.put(player.getUniqueId(), now);
 
+      Block placed = event.getBlockPlaced();
       BlockPos pos = BlockPos.fromBlock(placed);
+      PlacedCustomBlock existing = this.placedBlocks.remove(pos);
+      if (existing != null) {
+         this.removeDisplayEntity(existing);
+      }
+
+      float yaw = snapYawToCardinal(player.getLocation().getYaw() + 180.0f);
+      event.setCancelled(true);
+      placed.setType(def.baseBlock, false);
+      if (player.getGameMode() != org.bukkit.GameMode.CREATIVE) {
+         ItemStack hand = event.getHand() == EquipmentSlot.OFF_HAND
+            ? player.getInventory().getItemInOffHand()
+            : player.getInventory().getItemInMainHand();
+         if (hand != null && hand.getAmount() > 0) {
+            hand.setAmount(hand.getAmount() - 1);
+         }
+      }
+
       UUID displayId = this.spawnBlockDisplay(placed, def, yaw);
       this.placedBlocks.put(pos, new PlacedCustomBlock(pos, def.fullId(), yaw, displayId));
       this.savePlacedBlocksAsync();
@@ -1357,6 +1380,12 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       BlockPos pos = BlockPos.fromBlock(block);
       PlacedCustomBlock placed = this.placedBlocks.remove(pos);
       if (placed == null) {
+         Location center = block.getLocation().add(0.5, 0.5, 0.5);
+         for (Entity e : block.getWorld().getNearbyEntities(center, 0.55, 0.55, 0.55)) {
+            if (e instanceof ItemDisplay && e.getPersistentDataContainer().has(this.displayMarkerKey, PersistentDataType.STRING)) {
+               e.remove();
+            }
+         }
          return;
       }
       event.setDropItems(false);
@@ -1427,12 +1456,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
                targetBlock, targetBlock.getState(), event.getClickedBlock(), hand, player, true, EquipmentSlot.HAND
             );
             Bukkit.getPluginManager().callEvent(placeEvent);
-            if (!placeEvent.isCancelled()) {
-               event.setCancelled(true);
-               if (player.getGameMode() != org.bukkit.GameMode.CREATIVE && hand != null) {
-                  hand.setAmount(hand.getAmount() - 1);
-               }
-            }
+            event.setCancelled(true);
          }
          return;
       }
