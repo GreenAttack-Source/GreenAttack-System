@@ -244,5 +244,11 @@ final class V58FeaturesTest {
       int extractedCount = ItemsAdderPackBuilder.extractPackZipToFolder(mergedZip, extractedDir);
       assertTrue(extractedCount >= 8);
       assertTrue(Files.isRegularFile(extractedDir.toPath().resolve("pack.mcmeta")));
+
+      // Cross-Server Sync JSON serialization/deserialization
+      String serialized = ItemsAdderFeature.serializeContentsFolderToJson(contentsDir);
+      Map<String, String> deserialized = ItemsAdderFeature.deserializeContentsJson(serialized);
+      assertTrue(deserialized.containsKey("greenattack/items.yml"));
+      assertTrue(deserialized.containsKey("greenattack/emojis.yml"));
    }
 }

@@ -52,6 +52,29 @@ furniture:
   # Erlaubt das Hinsetzen auf Möbel mit sittable: true per Rechtsklick
   allow-sitting: true
 
+# Netzwerk-Sync (z. B. Lobby -> Survival):
+# Bearbeite dein Pack & alle Custom-Inhalte nur auf EINEM Server (role: "primary", z. B. Lobby).
+# Alle anderen Server (role: "replica", z. B. Survival) übernehmen Items, Rezepte, Emojis &
+# Resource-Pack-URL + SHA-1 automatisch live alle paar Sekunden!
+sync:
+  enabled: true
+  # "standalone" = lokal ohne Sync
+  # "primary"    = Haupt-Server (z. B. Lobby): baut, hostet & schreibt Änderungen in die Datenbank
+  # "replica"    = Empfangs-Server (z. B. Survival): übernimmt alles automatisch live von der Datenbank
+  role: "standalone"
+  # true = nutzt automatisch die bestehende MySqlPlayerBridge-Datenbank (keine doppelten Zugangsdaten nötig!)
+  use-mpb-database: true
+  poll-interval-seconds: 5
+  table-prefix: "ga_"
+  # Optional eigene DB, falls use-mpb-database: false
+  database:
+    host: "127.0.0.1"
+    port: 3306
+    database: "minecraft"
+    username: "root"
+    password: ""
+    use-ssl: false
+
 gui:
   title: "&2Custom-Katalog &8(%page%/%pages%)"
   recipe-title: "&6Rezept &8— &f%item%"

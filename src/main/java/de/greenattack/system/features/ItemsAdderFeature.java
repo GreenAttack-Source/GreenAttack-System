@@ -1,6 +1,14 @@
 package de.greenattack.system.features;
 
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
 import com.sun.net.httpserver.HttpServer;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import org.bukkit.scheduler.BukkitTask;
 import de.greenattack.system.GreenAttackSystemPlugin;
 import de.greenattack.system.features.itemsadder.ItemsAdderPackBuilder;
 import io.papermc.paper.event.player.AsyncChatEvent;
@@ -142,6 +150,8 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    private volatile String cachedAutoHostSha1 = "";
    private volatile String cachedAutoHostUrl = "";
    private volatile boolean uploadInProgress;
+   private volatile long lastSyncedRevision;
+   private BukkitTask syncPollTask;
    private HttpServer httpServer;
 
    public ItemsAdderFeature(GreenAttackSystemPlugin plugin) {
@@ -165,6 +175,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       this.reload();
       ConfigDefaults.merge(this.plugin, this.config, "features/itemsadder/config.yml");
       this.migrateLegacyConfig();
+      this.stopSyncTask();
       this.stopHttpServer();
       this.unregisterAllRecipes();
       this.removeAllSeats();
@@ -194,6 +205,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    }
 
    public void shutdownFeature() {
+      this.stopSyncTask();
       this.stopHttpServer();
       this.unregisterAllRecipes();
       this.removeAllSeats();
@@ -231,15 +243,30 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       this.respawnMissingDisplays();
       this.startHttpServerIfConfigured();
 
-      if (this.config.getBoolean("resource-pack.auto-zip-on-startup", true)) {
-         try {
-            ItemsAdderPackBuilder.PackBuildResult res = this.rebuildPackZip();
-            this.publishAndOptionallyPushPack(res, pushToOnlinePlayers, notifySender);
-         } catch (IOException ex) {
-            this.plugin.getLogger().warning("[ItemsAdder] Automatisches Pack-Build fehlgeschlagen: " + ex.getMessage());
+      String syncRole = this.getSyncRole();
+      if ("replica".equals(syncRole)) {
+         this.initSyncSchemaAsync();
+         this.startReplicaPollTask();
+         this.pullSyncFromDatabaseAsync(pushToOnlinePlayers, notifySender);
+      } else {
+         if ("primary".equals(syncRole)) {
+            this.initSyncSchemaAsync();
          }
-      } else if (pushToOnlinePlayers && this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
-         this.pushPackToAllOnlinePlayers();
+         if (this.config.getBoolean("resource-pack.auto-zip-on-startup", true)) {
+            try {
+               ItemsAdderPackBuilder.PackBuildResult res = this.rebuildPackZip();
+               this.publishAndOptionallyPushPack(res, pushToOnlinePlayers, notifySender);
+            } catch (IOException ex) {
+               this.plugin.getLogger().warning("[ItemsAdder] Automatisches Pack-Build fehlgeschlagen: " + ex.getMessage());
+            }
+         } else {
+            if ("primary".equals(syncRole)) {
+               this.pushSyncToDatabaseAsync();
+            }
+            if (pushToOnlinePlayers && this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
+               this.pushPackToAllOnlinePlayers();
+            }
+         }
       }
    }
 
@@ -685,8 +712,13 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       }
       if (this.usesAutoHost() && ItemsAdderPackBuilder.shouldReuploadPack(this.cachedAutoHostSha1, this.cachedAutoHostUrl, res.sha1Hex())) {
          this.uploadPackAsync(res, pushToOnline, notifySender);
-      } else if (pushToOnline && this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
-         this.pushPackToAllOnlinePlayers();
+      } else {
+         if ("primary".equals(this.getSyncRole())) {
+            this.pushSyncToDatabaseAsync();
+         }
+         if (pushToOnline && this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
+            this.pushPackToAllOnlinePlayers();
+         }
       }
    }
 
@@ -731,6 +763,9 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
             this.cachedAutoHostSha1 = res.sha1Hex();
             this.cachedAutoHostUrl = uploadedUrl;
             this.savePackCache();
+            if ("primary".equals(this.getSyncRole())) {
+               this.pushSyncToDatabaseNow();
+            }
             this.plugin.getLogger().info("[ItemsAdder] Resource-Pack automatisch gehostet: " + uploadedUrl + " (SHA-1: " + res.sha1Hex().substring(0, 12) + ")");
 
             if (this.plugin.isEnabled()) {
@@ -855,6 +890,241 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       }
    }
 
+   // -------------------------------------------------------------------------
+   // Cross-Server MySQL/MariaDB Sync (Primary e.g. Lobby -> Replica e.g. SMP)
+   // -------------------------------------------------------------------------
+
+   public String getSyncRole() {
+      if (this.config == null || !this.config.getBoolean("sync.enabled", true)) {
+         return "standalone";
+      }
+      String raw = this.config.getString("sync.role", "standalone");
+      if (raw == null) {
+         return "standalone";
+      }
+      String low = raw.trim().toLowerCase(Locale.ROOT);
+      if ("primary".equals(low) || "master".equals(low)) {
+         return "primary";
+      }
+      if ("replica".equals(low) || "slave".equals(low) || "client".equals(low)) {
+         return "replica";
+      }
+      return "standalone";
+   }
+
+   private String getSyncTableName() {
+      String pref = this.config.getString("sync.table-prefix", "ga_");
+      if (pref == null || !pref.matches("[A-Za-z0-9_]+")) {
+         pref = "ga_";
+      }
+      return pref + "itemsadder_sync";
+   }
+
+   private Connection openSyncConnection() throws SQLException {
+      if (this.config.getBoolean("sync.use-mpb-database", true)) {
+         MySqlPlayerBridgeFeature mpb = this.plugin.getMySqlPlayerBridgeFeature();
+         if (mpb != null) {
+            try {
+               return mpb.openKontoConnection();
+            } catch (SQLException ignored) {
+            }
+         }
+         HomeFeature home = this.plugin.getHomeFeature();
+         if (home != null) {
+            try {
+               return home.openSharedDatabaseConnection();
+            } catch (SQLException ignored) {
+            }
+         }
+      }
+      String host = this.config.getString("sync.database.host", "127.0.0.1");
+      int port = this.config.getInt("sync.database.port", 3306);
+      String db = this.config.getString("sync.database.database", "minecraft");
+      String user = this.config.getString("sync.database.username", "root");
+      String pass = this.config.getString("sync.database.password", "");
+      boolean ssl = this.config.getBoolean("sync.database.use-ssl", false);
+      String url = "jdbc:mysql://" + host + ":" + port + "/" + db + "?useSSL=" + ssl + "&allowPublicKeyRetrieval=true&autoReconnect=true";
+      return ResilientJdbc.getConnection(url, user, pass);
+   }
+
+   private void initSyncSchemaAsync() {
+      if (!this.plugin.isEnabled()) {
+         return;
+      }
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, this::ensureSyncSchemaNow);
+   }
+
+   private void ensureSyncSchemaNow() {
+      try (Connection conn = this.openSyncConnection(); Statement st = conn.createStatement()) {
+         st.executeUpdate("CREATE TABLE IF NOT EXISTS `" + this.getSyncTableName() + "` ("
+            + "`id` VARCHAR(32) PRIMARY KEY,"
+            + "`revision` BIGINT NOT NULL DEFAULT 0,"
+            + "`pack_url` VARCHAR(512) NOT NULL DEFAULT '',"
+            + "`pack_sha1` VARCHAR(64) NOT NULL DEFAULT '',"
+            + "`base_pack_files` INT NOT NULL DEFAULT 0,"
+            + "`contents_json` LONGTEXT NOT NULL,"
+            + "`updated_at` BIGINT NOT NULL DEFAULT 0)");
+      } catch (SQLException ex) {
+         this.plugin.getLogger().warning("[ItemsAdder-Sync] DB-Schema konnte nicht initialisiert werden: " + ex.getMessage());
+      }
+   }
+
+   private void startReplicaPollTask() {
+      this.stopSyncTask();
+      if (!this.isEnabled() || !"replica".equals(this.getSyncRole())) {
+         return;
+      }
+      long intervalTicks = Math.max(2L, this.config.getLong("sync.poll-interval-seconds", 5L)) * 20L;
+      this.syncPollTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this.plugin, () -> this.pullSyncFromDatabaseNow(false, null), intervalTicks, intervalTicks);
+   }
+
+   private void stopSyncTask() {
+      if (this.syncPollTask != null) {
+         this.syncPollTask.cancel();
+         this.syncPollTask = null;
+      }
+   }
+
+   public static String serializeContentsFolderToJson(File contentsRoot) {
+      Map<String, String> filesMap = new LinkedHashMap<>();
+      if (contentsRoot != null && contentsRoot.isDirectory()) {
+         File[] nsDirs = contentsRoot.listFiles(File::isDirectory);
+         if (nsDirs != null) {
+            for (File nsDir : nsDirs) {
+               String ns = ItemsAdderPackBuilder.sanitizeKey(nsDir.getName());
+               if (ns.isEmpty()) {
+                  continue;
+               }
+               for (String fname : List.of("items.yml", "emojis.yml")) {
+                  File f = new File(nsDir, fname);
+                  if (f.isFile()) {
+                     try {
+                        filesMap.put(ns + "/" + fname, Files.readString(f.toPath()));
+                     } catch (IOException ignored) {
+                     }
+                  }
+               }
+            }
+         }
+      }
+      return new Gson().toJson(filesMap);
+   }
+
+   public static Map<String, String> deserializeContentsJson(String json) {
+      if (json == null || json.isBlank()) {
+         return Map.of();
+      }
+      try {
+         Map<String, String> parsed = new Gson().fromJson(json, new TypeToken<Map<String, String>>() {}.getType());
+         return parsed == null ? Map.of() : parsed;
+      } catch (Throwable ex) {
+         return Map.of();
+      }
+   }
+
+   private void pushSyncToDatabaseAsync() {
+      if (!this.plugin.isEnabled() || !"primary".equals(this.getSyncRole())) {
+         return;
+      }
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, this::pushSyncToDatabaseNow);
+   }
+
+   private void pushSyncToDatabaseNow() {
+      if (!"primary".equals(this.getSyncRole())) {
+         return;
+      }
+      this.ensureSyncSchemaNow();
+      long rev = System.currentTimeMillis();
+      String url = this.resolveActivePackUrl();
+      String sha1 = this.lastPackResult != null ? this.lastPackResult.sha1Hex() : this.cachedAutoHostSha1;
+      String contentsJson = serializeContentsFolderToJson(this.contentsDir);
+      try (Connection conn = this.openSyncConnection();
+           PreparedStatement ps = conn.prepareStatement(
+              "REPLACE INTO `" + this.getSyncTableName() + "` (id, revision, pack_url, pack_sha1, base_pack_files, contents_json, updated_at) VALUES ('main', ?, ?, ?, ?, ?, ?)")) {
+         ps.setLong(1, rev);
+         ps.setString(2, url == null ? "" : url);
+         ps.setString(3, sha1 == null ? "" : sha1);
+         ps.setInt(4, this.basePackFileCount);
+         ps.setString(5, contentsJson);
+         ps.setLong(6, rev);
+         ps.executeUpdate();
+         this.lastSyncedRevision = rev;
+         this.plugin.getLogger().info("[ItemsAdder-Sync] Primary-Update in DB geschrieben (Revision " + rev + ", Pack-URL aktiv: " + (!url.isBlank()) + ").");
+      } catch (SQLException ex) {
+         this.plugin.getLogger().warning("[ItemsAdder-Sync] Primary-Push fehlgeschlagen: " + ex.getMessage());
+      }
+   }
+
+   private void pullSyncFromDatabaseAsync(boolean forceApply, CommandSender notifySender) {
+      if (!this.plugin.isEnabled()) {
+         return;
+      }
+      Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> this.pullSyncFromDatabaseNow(forceApply, notifySender));
+   }
+
+   private void pullSyncFromDatabaseNow(boolean forceApply, CommandSender notifySender) {
+      if (!"replica".equals(this.getSyncRole())) {
+         return;
+      }
+      try (Connection conn = this.openSyncConnection();
+           PreparedStatement ps = conn.prepareStatement(
+              "SELECT revision, pack_url, pack_sha1, base_pack_files, contents_json FROM `" + this.getSyncTableName() + "` WHERE id = 'main'");
+           ResultSet rs = ps.executeQuery()) {
+         if (!rs.next()) {
+            return;
+         }
+         long rev = rs.getLong(1);
+         String remoteUrl = rs.getString(2);
+         String remoteSha1 = rs.getString(3);
+         int remoteBaseFiles = rs.getInt(4);
+         String contentsJson = rs.getString(5);
+
+         if (!forceApply && rev <= this.lastSyncedRevision && remoteSha1 != null && remoteSha1.equalsIgnoreCase(this.cachedAutoHostSha1)) {
+            return;
+         }
+
+         boolean packChanged = remoteUrl != null && !remoteUrl.isBlank()
+            && (!remoteUrl.equals(this.cachedAutoHostUrl) || (remoteSha1 != null && !remoteSha1.equalsIgnoreCase(this.cachedAutoHostSha1)));
+
+         Map<String, String> remoteFiles = deserializeContentsJson(contentsJson);
+         for (Map.Entry<String, String> entry : remoteFiles.entrySet()) {
+            String rel = entry.getKey().replace('\\', '/');
+            if (rel.contains("..") || (!rel.endsWith("/items.yml") && !rel.endsWith("/emojis.yml"))) {
+               continue;
+            }
+            java.nio.file.Path target = this.contentsDir.toPath().resolve(rel).normalize();
+            if (target.startsWith(this.contentsDir.toPath().normalize())) {
+               Files.createDirectories(target.getParent());
+               Files.writeString(target, entry.getValue() == null ? "" : entry.getValue());
+            }
+         }
+
+         this.lastSyncedRevision = rev;
+         this.basePackFileCount = Math.max(this.basePackFileCount, remoteBaseFiles);
+         if (remoteUrl != null && !remoteUrl.isBlank()) {
+            this.cachedAutoHostUrl = remoteUrl;
+            this.cachedAutoHostSha1 = remoteSha1 == null ? "" : remoteSha1;
+            this.savePackCache();
+         }
+
+         if (this.plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(this.plugin, () -> {
+               this.unregisterAllRecipes();
+               this.loadAllContents();
+               this.registerAllRecipes();
+               this.plugin.getLogger().info("[ItemsAdder-Sync] Replica synchronisiert (Revision " + rev + ", " + this.items.size() + " Items, " + this.emojisById.size() + " Emojis).");
+               if (notifySender != null) {
+                  this.send(notifySender, "&aSync von Primary erfolgreich übernommen! &8(&e" + this.items.size() + " Items &8• &b" + this.emojisById.size() + " Emojis&8)");
+               }
+               if ((packChanged || forceApply) && this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
+                  this.pushPackToAllOnlinePlayers();
+               }
+            });
+         }
+      } catch (Throwable ignored) {
+      }
+   }
+
    public boolean sendPackToPlayer(Player player) {
       String url = this.resolveActivePackUrl();
       if (url.isBlank()) {
@@ -864,10 +1134,11 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       Component prompt = LegacyComponentSerializer.legacySection().deserialize(
          color(this.config.getString("resource-pack.prompt", "&2GreenAttack &8» &7Lade das Custom-Resource-Pack!"))
       );
-      byte[] sha1 = this.lastPackResult != null ? this.lastPackResult.sha1Bytes() : null;
+      String sha1Hex = this.lastPackResult != null ? this.lastPackResult.sha1Hex() : this.cachedAutoHostSha1;
+      byte[] sha1 = this.lastPackResult != null ? this.lastPackResult.sha1Bytes() : parseHexBytes(this.cachedAutoHostSha1);
       try {
-         if (sha1 != null && sha1.length == 20) {
-            player.setResourcePack(UUID.nameUUIDFromBytes(("greenattack-ia-pack:" + this.lastPackResult.sha1Hex()).getBytes()), url, sha1, prompt, required);
+         if (sha1 != null && sha1.length == 20 && sha1Hex != null && !sha1Hex.isBlank()) {
+            player.setResourcePack(UUID.nameUUIDFromBytes(("greenattack-ia-pack:" + sha1Hex).getBytes()), url, sha1, prompt, required);
          } else {
             player.setResourcePack(url, (byte[]) null, prompt, required);
          }
@@ -875,6 +1146,21 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       } catch (Throwable ex) {
          this.plugin.getLogger().warning("[ItemsAdder] Resource-Pack konnte nicht an " + player.getName() + " gesendet werden: " + ex.getMessage());
          return false;
+      }
+   }
+
+   private static byte[] parseHexBytes(String hex) {
+      if (hex == null || hex.length() != 40) {
+         return null;
+      }
+      byte[] out = new byte[20];
+      try {
+         for (int i = 0; i < 20; i++) {
+            out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+         }
+         return out;
+      } catch (NumberFormatException ex) {
+         return null;
       }
    }
 
@@ -1843,6 +2129,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          "&2&lItemsAdder-Status",
          List.of(
             "&7Seite: &f" + (safePage + 1) + " &8/ &f" + totalPages + " &8(" + totalItems + " Einträge)",
+            "&7Sync-Rolle: &b" + this.getSyncRole(),
             "&7Basis-Pack (pack/): &e" + this.basePackFileCount + " Dateien",
             "&7Custom-Inhalte: &a" + this.items.size(),
             "&7Emojis & Icons: &b" + this.emojisById.size(),
