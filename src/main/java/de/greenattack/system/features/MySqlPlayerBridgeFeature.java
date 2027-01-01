@@ -129,11 +129,11 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
       }
       boolean changed = false;
       if (!this.config.getBoolean("migrations.network-state-v1-applied", false)) {
-         this.config.set("sync.inventory", true);
-         this.config.set("sync.selected_hotbar_slot", true);
-         this.config.set("sync.amorSlots", true);
-         this.config.set("sync.offhand", true);
-         this.config.set("sync.vaultEconomy", true);
+         if (!this.config.contains("sync.inventory")) this.config.set("sync.inventory", true);
+         if (!this.config.contains("sync.selected_hotbar_slot")) this.config.set("sync.selected_hotbar_slot", true);
+         if (!this.config.contains("sync.amorSlots")) this.config.set("sync.amorSlots", true);
+         if (!this.config.contains("sync.offhand")) this.config.set("sync.offhand", true);
+         if (!this.config.contains("sync.vaultEconomy")) this.config.set("sync.vaultEconomy", true);
          this.config.set("migrations.network-state-v1-applied", true);
          changed = true;
       }
@@ -2266,6 +2266,58 @@ public final class MySqlPlayerBridgeFeature extends FeatureModule implements Lis
             );
          }
 
+         return true;
+      } else if (args[0].equalsIgnoreCase("forcepush")) {
+         // Notfall-Restore: schreibt das AKTUELLE Inventar (Storage, Rüstung, Nebenhand) eines lokal online Spielers
+         // direkt in die Netzwerk-Datenbank – unabhängig davon, ob der Inventar-Sync auf diesem Server aktiv ist.
+         if (args.length != 2) {
+            sender.sendMessage(color("&7Verwendung: &f/" + label + " forcepush <Spieler>"));
+            return true;
+         }
+         if (!this.databaseReady) {
+            sender.sendMessage(this.message("messages.database-not-ready", "&cDeine Daten können gerade nicht geladen werden. Bitte versuche es später erneut."));
+            this.initializeDatabase();
+            return true;
+         }
+         Player target = Bukkit.getPlayerExact(args[1]);
+         if (target == null) {
+            sender.sendMessage(color("&cDer Spieler muss auf diesem Server online sein."));
+            return true;
+         }
+         final UUID uuid = target.getUniqueId();
+         final String invData;
+         final String armorData;
+         final String offData;
+         try {
+            invData = this.itemCodec.serialize(target.getInventory().getStorageContents());
+            armorData = this.itemCodec.serialize(target.getInventory().getArmorContents());
+            offData = this.itemCodec.serialize(new ItemStack[]{target.getInventory().getItemInOffHand()});
+         } catch (Exception ex) {
+            sender.sendMessage(color("&cInventar konnte nicht gelesen werden: &e" + ex.getMessage()));
+            return true;
+         }
+         ExecutorService executor = this.databaseExecutor;
+         if (executor == null || executor.isShutdown()) {
+            sender.sendMessage(color("&cDatenbank-Executor ist nicht aktiv."));
+            return true;
+         }
+         executor.execute(() -> {
+            Connection connection = null;
+            try {
+               connection = this.acquirePlayerLock(uuid);
+               this.upsertSingleColumn(connection, this.tableName(MySqlPlayerBridgeFeature.Module.INVENTORY), "inventory", uuid, invData);
+               this.upsertSingleColumn(connection, this.tableName(MySqlPlayerBridgeFeature.Module.ARMOR), "armor", uuid, armorData);
+               this.upsertSingleColumn(connection, this.tableName(MySqlPlayerBridgeFeature.Module.OFFHAND), "offhand", uuid, offData);
+               this.plugin.getLogger().info("MySqlPlayerBridge: Inventar von " + target.getName() + " per forcepush in die Datenbank geschrieben.");
+               Bukkit.getScheduler().runTask(this.plugin, () -> sender.sendMessage(color("&aInventar, Rüstung & Nebenhand von &e" + target.getName() + " &awurden in die Netzwerk-Datenbank geschrieben.")));
+            } catch (Exception ex) {
+               this.logBridgeError("forcepush fehlgeschlagen für " + uuid, ex);
+               Bukkit.getScheduler().runTask(this.plugin, () -> sender.sendMessage(color("&cforcepush fehlgeschlagen: &e" + ex.getMessage())));
+            } finally {
+               this.releasePlayerLock(connection, uuid);
+            }
+         });
+         sender.sendMessage(color("&7Schreibe Inventar von &e" + target.getName() + " &7in die Datenbank..."));
          return true;
       } else {
          if (!args[0].equalsIgnoreCase("sync") || args.length > 2) {
