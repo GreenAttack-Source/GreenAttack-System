@@ -149,6 +149,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    private volatile int basePackFileCount;
    private volatile String cachedAutoHostSha1 = "";
    private volatile String cachedAutoHostUrl = "";
+   private volatile long cachedAutoHostExpiresAtMs;
    private volatile boolean uploadInProgress;
    private volatile long lastSyncedRevision;
    private BukkitTask syncPollTask;
@@ -537,7 +538,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       if ("never".equalsIgnoreCase(mode)) {
          return false;
       }
-      return !this.resolveActivePackUrl().isBlank();
+      return !this.resolveActivePackUrl().isBlank() || this.basePackFileCount > 0;
    }
 
    /** Reine, testbare Seitenberechnung für mehrseitige Katalog-Ansichten. */
@@ -710,7 +711,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       if (!hasContent) {
          return;
       }
-      if (this.usesAutoHost() && ItemsAdderPackBuilder.shouldReuploadPack(this.cachedAutoHostSha1, this.cachedAutoHostUrl, res.sha1Hex())) {
+      if (this.usesAutoHost() && ItemsAdderPackBuilder.shouldReuploadPack(this.cachedAutoHostSha1, this.cachedAutoHostUrl, this.cachedAutoHostExpiresAtMs, System.currentTimeMillis(), res.sha1Hex())) {
          this.uploadPackAsync(res, pushToOnline, notifySender);
       } else {
          if ("primary".equals(this.getSyncRole())) {
@@ -734,46 +735,95 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
             "%size%", formatBytes(res.sizeBytes())
          ));
       }
-      String endpoint = this.config.getString("resource-pack.auto-host.endpoint", "https://catbox.moe/user/api.php").trim();
+      String configuredEndpoint = this.config.getString("resource-pack.auto-host.endpoint", "https://catbox.moe/user/api.php").trim();
       String userhash = this.config.getString("resource-pack.auto-host.userhash", "").trim();
       Bukkit.getScheduler().runTaskAsynchronously(this.plugin, () -> {
          try {
             byte[] zipBytes = Files.readAllBytes(res.zipFile().toPath());
-            String boundary = "----GreenAttackPack" + System.currentTimeMillis();
-            byte[] body = ItemsAdderPackBuilder.buildMultipartUploadBody(boundary, "greenattack-pack.zip", zipBytes, userhash);
-
             HttpClient client = HttpClient.newBuilder()
                .connectTimeout(Duration.ofSeconds(15))
                .followRedirects(HttpClient.Redirect.NORMAL)
                .build();
-            HttpRequest request = HttpRequest.newBuilder()
-               .uri(URI.create(endpoint))
-               .timeout(Duration.ofSeconds(45))
-               .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-               .header("User-Agent", "GreenAttack-System/5.8")
-               .POST(HttpRequest.BodyPublishers.ofByteArray(body))
-               .build();
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            String uploadedUrl = response.statusCode() >= 200 && response.statusCode() < 300
-               ? ItemsAdderPackBuilder.parseAutoHostResponseUrl(response.body())
-               : null;
+
+            record UploadTarget(String label, String url, String fileField, Map<String, String> fields, long ttlMs) {}
+            List<UploadTarget> targets = new ArrayList<>();
+            if (configuredEndpoint != null && !configuredEndpoint.isBlank()) {
+               Map<String, String> f = new LinkedHashMap<>();
+               f.put("reqtype", "fileupload");
+               if (!userhash.isBlank()) {
+                  f.put("userhash", userhash);
+               }
+               targets.add(new UploadTarget("Catbox", configuredEndpoint, "fileToUpload", f, 0L));
+            }
+            // Fallback 1: envs.sh (direkter binärer Download, akzeptiert Server-/Datacenter-IPs, bis 512 MB!)
+            targets.add(new UploadTarget("envs.sh", "https://envs.sh", "file", Map.of(), 20L * 24L * 3600L * 1000L));
+            // Fallback 2: litterbox.catbox.moe (72h direkter application/zip Download, automatischer Refresh nach 60h)
+            targets.add(new UploadTarget("Litterbox", "https://litterbox.catbox.moe/resources/internals/api.php", "fileToUpload", Map.of("reqtype", "fileupload", "time", "72h"), 60L * 3600L * 1000L));
+
+            String uploadedUrl = null;
+            String usedProvider = "";
+            long expiresAtMs = 0L;
+            List<String> errors = new ArrayList<>();
+
+            for (UploadTarget target : targets) {
+               try {
+                  String boundary = "----GreenAttackPack" + System.nanoTime();
+                  byte[] body = ItemsAdderPackBuilder.buildMultipartUploadBody(boundary, target.fileField(), "greenattack-pack.zip", zipBytes, target.fields());
+                  HttpRequest request = HttpRequest.newBuilder()
+                     .uri(URI.create(target.url()))
+                     .timeout(Duration.ofSeconds(45))
+                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                     .header("User-Agent", "curl/8.5.0")
+                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                     .build();
+                  HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                  String candidate = (response.statusCode() >= 200 && response.statusCode() < 300)
+                     ? ItemsAdderPackBuilder.parseAutoHostResponseUrl(response.body())
+                     : null;
+                  if (candidate == null) {
+                     errors.add(target.label() + ": HTTP " + response.statusCode() + " " + (response.body() == null ? "" : response.body().trim()));
+                     continue;
+                  }
+                  // Verifiziere per HEAD, dass echte ZIP-/Binärdaten und keine HTML-Seite geliefert werden!
+                  HttpRequest headReq = HttpRequest.newBuilder()
+                     .uri(URI.create(candidate))
+                     .timeout(Duration.ofSeconds(12))
+                     .header("User-Agent", "Minecraft-Java/1.21")
+                     .method("HEAD", HttpRequest.BodyPublishers.noBody())
+                     .build();
+                  HttpResponse<Void> headRes = client.send(headReq, HttpResponse.BodyHandlers.discarding());
+                  String ct = headRes.headers().firstValue("content-type").orElse("");
+                  if (headRes.statusCode() >= 200 && headRes.statusCode() < 300 && ItemsAdderPackBuilder.isDirectBinaryContentType(ct)) {
+                     uploadedUrl = candidate;
+                     usedProvider = target.label();
+                     expiresAtMs = target.ttlMs() > 0L ? (System.currentTimeMillis() + target.ttlMs()) : 0L;
+                     break;
+                  }
+                  errors.add(target.label() + ": Kein direkter ZIP-Download (" + headRes.statusCode() + " " + ct + ")");
+               } catch (Throwable t) {
+                  errors.add(target.label() + ": " + t.getMessage());
+               }
+            }
+
             if (uploadedUrl == null) {
-               throw new IOException("HTTP " + response.statusCode() + ": " + (response.body() == null ? "" : response.body().trim()));
+               throw new IOException(String.join(" | ", errors));
             }
             this.cachedAutoHostSha1 = res.sha1Hex();
             this.cachedAutoHostUrl = uploadedUrl;
+            this.cachedAutoHostExpiresAtMs = expiresAtMs;
             this.savePackCache();
             if ("primary".equals(this.getSyncRole())) {
                this.pushSyncToDatabaseNow();
             }
-            this.plugin.getLogger().info("[ItemsAdder] Resource-Pack automatisch gehostet: " + uploadedUrl + " (SHA-1: " + res.sha1Hex().substring(0, 12) + ")");
+            this.plugin.getLogger().info("[ItemsAdder] Resource-Pack automatisch gehostet via " + usedProvider + ": " + uploadedUrl + " (SHA-1: " + res.sha1Hex().substring(0, 12) + ")");
 
             if (this.plugin.isEnabled()) {
+               String finalProvider = usedProvider;
                Bukkit.getScheduler().runTask(this.plugin, () -> {
                   if (notifySender != null) {
                      this.send(notifySender, this.formattedText(
                         "messages.autohost-ready",
-                        "&aResource-Pack ist live! &7Alle Online-Spieler erhalten das Update automatisch."
+                        "&aResource-Pack ist live (&e" + finalProvider + "&a)! &7Alle Online-Spieler erhalten das Update automatisch."
                      ));
                   }
                   if (pushToOnline || this.config.getBoolean("resource-pack.auto-apply-on-reload", true)) {
@@ -817,12 +867,14 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       YamlConfiguration yaml = YamlConfiguration.loadConfiguration(this.packCacheFile);
       this.cachedAutoHostSha1 = yaml.getString("sha1", "");
       this.cachedAutoHostUrl = yaml.getString("url", "");
+      this.cachedAutoHostExpiresAtMs = yaml.getLong("expires-at", 0L);
    }
 
    private synchronized void savePackCache() {
       YamlConfiguration yaml = new YamlConfiguration();
       yaml.set("sha1", this.cachedAutoHostSha1);
       yaml.set("url", this.cachedAutoHostUrl);
+      yaml.set("expires-at", this.cachedAutoHostExpiresAtMs);
       yaml.set("updated-at", System.currentTimeMillis());
       try {
          File parent = this.packCacheFile.getParentFile();

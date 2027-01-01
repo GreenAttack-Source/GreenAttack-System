@@ -450,22 +450,58 @@ public final class ItemsAdderPackBuilder {
       return sb.toString();
    }
 
-   /** Baut einen RFC-7578 multipart/form-data Request-Body für den automatischen Resource-Pack-Upload. */
-   public static byte[] buildMultipartUploadBody(String boundary, String fileName, byte[] fileBytes, String userhash) throws IOException {
+   /** Baut einen generischen RFC-7578 multipart/form-data Body (z. B. für catbox, litterbox, envs.sh). */
+   public static byte[] buildMultipartUploadBody(String boundary, String fileFieldName, String fileName, byte[] fileBytes, Map<String, String> extraFields) throws IOException {
       ByteArrayOutputStream out = new ByteArrayOutputStream(fileBytes.length + 512);
       String crlf = "\r\n";
-      out.write(("--" + boundary + crlf).getBytes(StandardCharsets.UTF_8));
-      out.write(("Content-Disposition: form-data; name=\"reqtype\"" + crlf + crlf + "fileupload" + crlf).getBytes(StandardCharsets.UTF_8));
-      if (userhash != null && !userhash.isBlank()) {
-         out.write(("--" + boundary + crlf).getBytes(StandardCharsets.UTF_8));
-         out.write(("Content-Disposition: form-data; name=\"userhash\"" + crlf + crlf + userhash.trim() + crlf).getBytes(StandardCharsets.UTF_8));
+      if (extraFields != null) {
+         for (Map.Entry<String, String> entry : extraFields.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) {
+               continue;
+            }
+            out.write(("--" + boundary + crlf).getBytes(StandardCharsets.UTF_8));
+            out.write(("Content-Disposition: form-data; name=\"" + entry.getKey() + "\"" + crlf + crlf + entry.getValue().trim() + crlf).getBytes(StandardCharsets.UTF_8));
+         }
       }
       out.write(("--" + boundary + crlf).getBytes(StandardCharsets.UTF_8));
-      out.write(("Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"" + fileName + "\"" + crlf).getBytes(StandardCharsets.UTF_8));
+      out.write(("Content-Disposition: form-data; name=\"" + fileFieldName + "\"; filename=\"" + fileName + "\"" + crlf).getBytes(StandardCharsets.UTF_8));
       out.write(("Content-Type: application/zip" + crlf + crlf).getBytes(StandardCharsets.UTF_8));
       out.write(fileBytes);
       out.write((crlf + "--" + boundary + "--" + crlf).getBytes(StandardCharsets.UTF_8));
       return out.toByteArray();
+   }
+
+   /** Baut einen RFC-7578 multipart/form-data Request-Body für den automatischen Resource-Pack-Upload (Catbox). */
+   public static byte[] buildMultipartUploadBody(String boundary, String fileName, byte[] fileBytes, String userhash) throws IOException {
+      Map<String, String> fields = new LinkedHashMap<>();
+      fields.put("reqtype", "fileupload");
+      if (userhash != null && !userhash.isBlank()) {
+         fields.put("userhash", userhash.trim());
+      }
+      return buildMultipartUploadBody(boundary, "fileToUpload", fileName, fileBytes, fields);
+   }
+
+   /** Prüft, ob ein Auto-Host-Cache wegen SHA-1-Änderung ODER Ablaufzeit (TTL) neu hochgeladen werden muss. */
+   public static boolean shouldReuploadPack(String cachedSha1, String cachedUrl, long cachedExpiresAtMs, long nowMs, String currentSha1) {
+      if (currentSha1 == null || currentSha1.isBlank()) {
+         return false;
+      }
+      if (cachedUrl == null || cachedUrl.isBlank()) {
+         return true;
+      }
+      if (cachedExpiresAtMs > 0L && nowMs >= cachedExpiresAtMs) {
+         return true;
+      }
+      return !currentSha1.equalsIgnoreCase(cachedSha1);
+   }
+
+   /** Prüft, ob ein HTTP Content-Type für einen direkten Minecraft-Resource-Pack-Download gültig ist (kein HTML!). */
+   public static boolean isDirectBinaryContentType(String contentType) {
+      if (contentType == null || contentType.isBlank()) {
+         return true;
+      }
+      String low = contentType.toLowerCase(Locale.ROOT);
+      return !low.contains("text/html") && !low.contains("application/xhtml");
    }
 
    /** Validiert die HTTP-Antwort des Auto-Hosts (muss eine gültige http/https Direkt-URL sein). */

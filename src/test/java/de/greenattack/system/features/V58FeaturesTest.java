@@ -219,6 +219,11 @@ final class V58FeaturesTest {
       assertTrue(ItemsAdderPackBuilder.shouldReuploadPack("", "", "abc123"));
       assertFalse(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://files.catbox.moe/x.zip", "abc123"));
       assertTrue(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://files.catbox.moe/x.zip", "def456"));
+      assertTrue(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://envs.sh/x.zip", 1000L, 2000L, "abc123"));
+      assertFalse(ItemsAdderPackBuilder.shouldReuploadPack("abc123", "https://envs.sh/x.zip", 5000L, 2000L, "abc123"));
+      assertTrue(ItemsAdderPackBuilder.isDirectBinaryContentType("application/zip"));
+      assertTrue(ItemsAdderPackBuilder.isDirectBinaryContentType("application/octet-stream"));
+      assertFalse(ItemsAdderPackBuilder.isDirectBinaryContentType("text/html; charset=utf-8"));
       assertFalse(ItemsAdderPackBuilder.shouldSendPackToPlayers(0, 0, "https://files.catbox.moe/x.zip"));
       assertTrue(ItemsAdderPackBuilder.shouldSendPackToPlayers(0, 0, 5, "https://files.catbox.moe/x.zip"));
       assertTrue(ItemsAdderPackBuilder.shouldSendPackToPlayers(1, 0, "https://files.catbox.moe/x.zip"));
