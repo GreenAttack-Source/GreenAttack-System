@@ -89,6 +89,7 @@ public final class ProfilFeature extends FeatureModule implements Listener, Comm
    public ProfilFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "profil");
       ConfigDefaults.merge(plugin, this.config, "features/profil/config.yml");
+      this.migrateLegacyTitles();
       this.loadData();
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
    }
@@ -96,7 +97,23 @@ public final class ProfilFeature extends FeatureModule implements Listener, Comm
    public void reloadFeature() {
       this.reload();
       ConfigDefaults.merge(this.plugin, this.config, "features/profil/config.yml");
+      this.migrateLegacyTitles();
       this.loadData();
+   }
+
+   private void migrateLegacyTitles() {
+      boolean changed = false;
+      if ("&a&l✦ Profil &8— &f%player%".equals(this.config.getString("gui.title", ""))) {
+         this.config.set("gui.title", "&aProfil &8— &f%player%");
+         changed = true;
+      }
+      if ("&c&l⚙ Admin-Profil &8— &f%player%".equals(this.config.getString("gui.admin-title", ""))) {
+         this.config.set("gui.admin-title", "&cAdmin &8— &f%player%");
+         changed = true;
+      }
+      if (changed) {
+         this.save();
+      }
    }
 
    public void shutdownFeature() {
@@ -472,8 +489,8 @@ public final class ProfilFeature extends FeatureModule implements Listener, Comm
 
       ProfileGuiHolder holder = new ProfileGuiHolder(viewer.getUniqueId(), targetId, safeName, effectiveAdmin);
       String titleRaw = effectiveAdmin
-         ? this.config.getString("gui.admin-title", "&c&l⚙ Admin-Profil &8— &f%player%")
-         : this.config.getString("gui.title", "&a&l✦ Profil &8— &f%player%");
+         ? this.config.getString("gui.admin-title", "&cAdmin &8— &f%player%")
+         : this.config.getString("gui.title", "&aProfil &8— &f%player%");
       Inventory inv = Bukkit.createInventory(holder, GUI_SIZE, color(titleRaw.replace("%player%", safeName)));
       holder.inventory = inv;
 

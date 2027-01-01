@@ -96,6 +96,7 @@ public final class BountyFeature extends FeatureModule implements Listener, Comm
    public BountyFeature(GreenAttackSystemPlugin plugin) {
       super(plugin, "bounty");
       ConfigDefaults.merge(plugin, this.config, "features/bounty/config.yml");
+      this.migrateLegacyGuiTitle();
       this.refreshDbConfig();
       this.loadLocalData();
       if (this.dbEnabled) {
@@ -109,6 +110,7 @@ public final class BountyFeature extends FeatureModule implements Listener, Comm
    public void reloadFeature() {
       this.reload();
       ConfigDefaults.merge(this.plugin, this.config, "features/bounty/config.yml");
+      this.migrateLegacyGuiTitle();
       this.stopTasks();
       this.refreshDbConfig();
       this.loadLocalData();
@@ -123,6 +125,14 @@ public final class BountyFeature extends FeatureModule implements Listener, Comm
    public void shutdownFeature() {
       this.stopTasks();
       this.saveLocalDataNow();
+   }
+
+   private void migrateLegacyGuiTitle() {
+      String title = this.config.getString("gui.title", "");
+      if (title != null && title.equals("&6&l☠ Kopfgelder &8— &eAktive Bounties")) {
+         this.config.set("gui.title", "&6Kopfgelder &8(%page%/%pages%)");
+         this.save();
+      }
    }
 
    private void refreshDbConfig() {
@@ -880,7 +890,9 @@ public final class BountyFeature extends FeatureModule implements Listener, Comm
       int safePage = Math.max(0, Math.min(page, totalPages - 1));
 
       BountyGuiHolder holder = new BountyGuiHolder(player.getUniqueId(), safePage);
-      String title = color(this.config.getString("gui.title", "&6&l☠ Kopfgelder &8— &eAktive Bounties"));
+      String title = color(this.config.getString("gui.title", "&6Kopfgelder &8(%page%/%pages%)")
+         .replace("%page%", Integer.toString(safePage + 1))
+         .replace("%pages%", Integer.toString(totalPages)));
       Inventory inv = Bukkit.createInventory(holder, GUI_SIZE, title);
       holder.inventory = inv;
 

@@ -14,10 +14,14 @@
 enabled: true
 
 resource-pack:
-  # Erstellt beim ersten Start schicke Starter-Items, Blöcke, Möbel, Emojis & PNG-Texturen
-  auto-generate-starters: true
+  # false = startet komplett leer, damit du deine eigenen Items, Blöcke, Möbel & Emojis anlegen kannst (/ia create oder contents/)
+  auto-generate-starters: false
   # Baut das Resource-Pack (output/greenattack-pack.zip + SHA-1) beim Start automatisch
   auto-zip-on-startup: true
+  # Wann das benutzerdefinierte item_model auf Items gesetzt wird:
+  # "auto" = sobald external-url oder self-host aktiv ist (verhindert pink-schwarze Texturen ohne Pack!)
+  # "always" = immer (z. B. wenn das Resource-Pack über server.properties oder Velocity ausgeliefert wird)
+  apply-custom-models: "auto"
   # Sendet das Resource-Pack automatisch beim Server-Beitritt (benötigt external-url ODER self-host.enabled: true)
   send-on-join: false
   # true = Spieler müssen das Resource-Pack akzeptieren; false = freiwillig
@@ -42,8 +46,8 @@ furniture:
   allow-sitting: true
 
 gui:
-  title: "&2&l✦ Custom-Katalog &8— &aItemsAdder"
-  recipe-title: "&6&l⚒ Rezept &8— &f%item%"
+  title: "&2Custom-Katalog &8(%page%/%pages%)"
+  recipe-title: "&6Rezept &8— &f%item%"
 
 messages:
   disabled: "&cDas ItemsAdder-Feature ist derzeit deaktiviert."
@@ -58,3 +62,7 @@ messages:
   pack-no-url: "&eKein Download-Link aktiv! Trage in &ffeatures/itemsadder/config.yml &eeine &fexternal-url &eein oder aktiviere &fself-host.enabled: true&e."
   pack-sent: "&aResource-Pack wurde an &e%target% &agesendet!"
   reloaded: "&aItemsAdder-Inhalte, Rezepte & Resource-Pack wurden neu geladen (&e%items% Items&a, &b%emojis% Emojis&a)."
+  created: "&aNeues Custom-%kind% &f%id% &aerstellt! &7Konfiguration liegt in &fcontents/%ns%/&7."
+  already-exists: "&cCustom-Eintrag &e%id% &cexistiert bereits."
+  deleted: "&aCustom-Eintrag &e%id% &awurde gelöscht."
+  cleared: "&aAlle Custom-Inhalte (&e%count%&a) wurden geleert."

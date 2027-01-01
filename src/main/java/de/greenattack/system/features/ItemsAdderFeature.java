@@ -138,6 +138,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       this.seatMarkerKey = new NamespacedKey(plugin, "ga_ia_seat");
       this.displayMarkerKey = new NamespacedKey(plugin, "ga_ia_display");
       ConfigDefaults.merge(plugin, this.config, "features/itemsadder/config.yml");
+      this.migrateLegacyConfig();
       plugin.getServer().getPluginManager().registerEvents(this, plugin);
       if (this.isEnabled()) {
          this.initializeAll();
@@ -147,6 +148,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    public void reloadFeature() {
       this.reload();
       ConfigDefaults.merge(this.plugin, this.config, "features/itemsadder/config.yml");
+      this.migrateLegacyConfig();
       this.stopHttpServer();
       this.unregisterAllRecipes();
       this.removeAllSeats();
@@ -158,6 +160,23 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       }
    }
 
+   private void migrateLegacyConfig() {
+      boolean changed = false;
+      String title = this.config.getString("gui.title", "");
+      if (title != null && title.equals("&2&l✦ Custom-Katalog &8— &aItemsAdder")) {
+         this.config.set("gui.title", "&2Custom-Katalog &8(%page%/%pages%)");
+         changed = true;
+      }
+      String rTitle = this.config.getString("gui.recipe-title", "");
+      if (rTitle != null && rTitle.equals("&6&l⚒ Rezept &8— &f%item%")) {
+         this.config.set("gui.recipe-title", "&6Rezept &8— &f%item%");
+         changed = true;
+      }
+      if (changed) {
+         this.save();
+      }
+   }
+
    public void shutdownFeature() {
       this.stopHttpServer();
       this.unregisterAllRecipes();
@@ -166,8 +185,11 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    }
 
    private void initializeAll() {
+      if (!this.contentsDir.exists()) {
+         this.contentsDir.mkdirs();
+      }
       try {
-         if (this.config.getBoolean("resource-pack.auto-generate-starters", true)) {
+         if (this.config.getBoolean("resource-pack.auto-generate-starters", false)) {
             ItemsAdderPackBuilder.ensureStarterContents(this.contentsDir);
          }
       } catch (IOException ex) {
@@ -412,10 +434,12 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          if (def.unbreakable) {
             meta.setUnbreakable(true);
          }
-         // Modernes Paper 1.21.4+/26.3 ItemModel (ohne NMS!)
-         try {
-            meta.setItemModel(new NamespacedKey(def.namespace, def.id));
-         } catch (Throwable ignored) {
+         // Modernes Paper 1.21.4+/26.3 ItemModel nur setzen, wenn Pack aktiv oder explizit "always" (verhindert pink-schwarze Missing-Texturen!)
+         if (this.shouldApplyCustomItemModel(def)) {
+            try {
+               meta.setItemModel(new NamespacedKey(def.namespace, def.id));
+            } catch (Throwable ignored) {
+            }
          }
          for (Map.Entry<String, Integer> ench : def.enchantments.entrySet()) {
             Enchantment e = Registry.ENCHANTMENT.get(NamespacedKey.minecraft(ench.getKey()));
@@ -437,6 +461,43 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          stack.setItemMeta(meta);
       }
       return stack;
+   }
+
+   private boolean shouldApplyCustomItemModel(CustomContentDef def) {
+      if (def == null) {
+         return false;
+      }
+      boolean hasCustomVisual = (def.texture != null && !def.texture.isBlank()) || (def.modelFile != null && !def.modelFile.isBlank());
+      if (!hasCustomVisual) {
+         return false;
+      }
+      String mode = this.config == null ? "auto" : this.config.getString("resource-pack.apply-custom-models", "auto");
+      if ("always".equalsIgnoreCase(mode)) {
+         return true;
+      }
+      if ("never".equalsIgnoreCase(mode)) {
+         return false;
+      }
+      return !this.resolveActivePackUrl().isBlank();
+   }
+
+   /** Reine, testbare Seitenberechnung für mehrseitige Katalog-Ansichten. */
+   public static int calculateTotalPages(int totalEntries, int perPage) {
+      int safePerPage = Math.max(1, perPage);
+      return Math.max(1, (Math.max(0, totalEntries) + safePerPage - 1) / safePerPage);
+   }
+
+   /** Reine, testbare Seitenscheibe (0-basierte Seite). */
+   public static <T> List<T> slicePage(List<T> all, int page, int perPage) {
+      if (all == null || all.isEmpty()) {
+         return List.of();
+      }
+      int safePerPage = Math.max(1, perPage);
+      int totalPages = calculateTotalPages(all.size(), safePerPage);
+      int safePage = Math.max(0, Math.min(page, totalPages - 1));
+      int start = safePage * safePerPage;
+      int end = Math.min(all.size(), start + safePerPage);
+      return all.subList(start, end);
    }
 
    // -------------------------------------------------------------------------
@@ -1127,6 +1188,27 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
                this.send(sender, this.formattedText("messages.pack-sent", "&aResource-Pack wurde an &e%target% &agesendet!", "%target%", self.getName()));
             }
          }
+         case "create" -> {
+            if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            this.handleCreateCommand(sender, args);
+         }
+         case "delete", "remove" -> {
+            if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            this.handleDeleteCommand(sender, args);
+         }
+         case "clear" -> {
+            if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
+               return true;
+            }
+            this.handleClearAllCommand(sender);
+         }
          case "reload" -> {
             if (!this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
                this.sendPath(sender, "messages.no-permission", "&cDazu hast du keine Berechtigung.");
@@ -1146,6 +1228,9 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
             this.send(sender, "&e/ia emojis &8- &7Listet alle verfügbaren Emojis & Platzhalter auf");
             this.send(sender, "&e/ia apply &8- &7Lädt das Custom-Resource-Pack herunter");
             if (this.hasFeaturePermission(sender, ADMIN_PERMISSION)) {
+               this.send(sender, "&e/ia create <item|block|furniture|emoji> <ns:id> [Material] &8- &7Erstellt einen neuen Eintrag");
+               this.send(sender, "&e/ia delete <ns:id> &8- &7Löscht einen Custom-Eintrag");
+               this.send(sender, "&e/ia clear &8- &7Leert alle Custom-Inhalte (komplett leerer Start)");
                this.send(sender, "&e/ia get <id> [Menge] &8- &7Gibt dir ein Custom-Item");
                this.send(sender, "&e/ia give <Spieler> <id> [Menge] &8- &7Gibt einem Spieler ein Custom-Item");
                this.send(sender, "&e/ia zip &8- &7Baut output/greenattack-pack.zip + SHA-1 neu");
@@ -1155,6 +1240,179 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          }
       }
       return true;
+   }
+
+   private void handleCreateCommand(CommandSender sender, String[] args) {
+      if (args.length < 3) {
+         this.send(sender, "&7Verwendung: &f/ia create <item|block|furniture|emoji> <namespace:id> [Material]");
+         return;
+      }
+      String kindArg = args[1].trim().toUpperCase(Locale.ROOT);
+      if (!kindArg.equals("ITEM") && !kindArg.equals("BLOCK") && !kindArg.equals("FURNITURE") && !kindArg.equals("EMOJI")) {
+         this.send(sender, "&cUngültiger Typ! Erlaubt: &eitem&c, &eblock&c, &efurniture&c, &eemoji");
+         return;
+      }
+      String rawFull = args[2].trim().toLowerCase(Locale.ROOT);
+      String ns = "custom";
+      String id = rawFull;
+      int colon = rawFull.indexOf(':');
+      if (colon > 0 && colon + 1 < rawFull.length()) {
+         ns = ItemsAdderPackBuilder.sanitizeKey(rawFull.substring(0, colon));
+         id = ItemsAdderPackBuilder.sanitizeKey(rawFull.substring(colon + 1));
+      } else {
+         id = ItemsAdderPackBuilder.sanitizeKey(rawFull);
+      }
+      if (ns.isEmpty() || id.isEmpty()) {
+         this.send(sender, "&cBitte gib eine gültige ID an (z. B. &ecustom:rubin_schwert&c).");
+         return;
+      }
+      String fullId = ns + ":" + id;
+      if (kindArg.equals("EMOJI")) {
+         if (this.emojisById.containsKey(fullId)) {
+            this.send(sender, this.formattedText("messages.already-exists", "&cCustom-Eintrag &e%id% &cexistiert bereits.", "%id%", fullId));
+            return;
+         }
+         File nsDir = new File(this.contentsDir, ns);
+         new File(nsDir, "textures").mkdirs();
+         File emojisYml = new File(nsDir, "emojis.yml");
+         YamlConfiguration yaml = emojisYml.isFile() ? YamlConfiguration.loadConfiguration(emojisYml) : new YamlConfiguration();
+         int nextCode = 0xE100 + this.emojisById.size();
+         String base = "emojis." + id;
+         yaml.set(base + ".shortcode", ":" + id + ":");
+         yaml.set(base + ".texture", id + ".png");
+         yaml.set(base + ".unicode", String.format(Locale.ROOT, "%04X", nextCode));
+         yaml.set(base + ".ascent", 7);
+         yaml.set(base + ".height", 9);
+         try {
+            yaml.save(emojisYml);
+            this.reloadFeature();
+            this.send(sender, this.formattedText("messages.created", "&aNeues Custom-%kind% &f%id% &aerstellt! &7Konfiguration liegt in &fcontents/%ns%/&7.",
+               "%kind%", "Emoji", "%id%", fullId, "%ns%", ns));
+         } catch (IOException ex) {
+            this.send(sender, "&cFehler beim Speichern: &e" + ex.getMessage());
+         }
+         return;
+      }
+
+      if (this.items.containsKey(fullId)) {
+         this.send(sender, this.formattedText("messages.already-exists", "&cCustom-Eintrag &e%id% &cexistiert bereits.", "%id%", fullId));
+         return;
+      }
+      Material mat = Material.PAPER;
+      if (args.length >= 4) {
+         Material parsed = Material.matchMaterial(args[3].trim());
+         if (parsed != null && !parsed.isAir()) {
+            mat = parsed;
+         }
+      } else if (sender instanceof Player p && !p.getInventory().getItemInMainHand().getType().isAir()) {
+         mat = p.getInventory().getItemInMainHand().getType();
+      } else if (kindArg.equals("BLOCK")) {
+         mat = Material.STONE;
+      }
+
+      File nsDir = new File(this.contentsDir, ns);
+      new File(nsDir, "textures").mkdirs();
+      new File(nsDir, "models").mkdirs();
+      File itemsYml = new File(nsDir, "items.yml");
+      YamlConfiguration yaml = itemsYml.isFile() ? YamlConfiguration.loadConfiguration(itemsYml) : new YamlConfiguration();
+      String base = "items." + id;
+      yaml.set(base + ".type", kindArg);
+      yaml.set(base + ".display-name", "&f" + id.replace('_', ' '));
+      yaml.set(base + ".material", mat.name());
+      yaml.set(base + ".texture", "");
+      if (kindArg.equals("BLOCK")) {
+         yaml.set(base + ".base-block", mat.isBlock() ? mat.name() : "STONE");
+      } else if (kindArg.equals("FURNITURE")) {
+         yaml.set(base + ".sittable", true);
+         yaml.set(base + ".seat-y-offset", 0.4);
+         yaml.set(base + ".display-scale", 1.1);
+      }
+      try {
+         yaml.save(itemsYml);
+         this.reloadFeature();
+         this.send(sender, this.formattedText("messages.created", "&aNeues Custom-%kind% &f%id% &aerstellt! &7Konfiguration liegt in &fcontents/%ns%/&7.",
+            "%kind%", kindArg, "%id%", fullId, "%ns%", ns));
+      } catch (IOException ex) {
+         this.send(sender, "&cFehler beim Speichern: &e" + ex.getMessage());
+      }
+   }
+
+   private void handleDeleteCommand(CommandSender sender, String[] args) {
+      if (args.length < 2) {
+         this.send(sender, "&7Verwendung: &f/ia delete <namespace:id>");
+         return;
+      }
+      String query = args[1].trim().toLowerCase(Locale.ROOT);
+      CustomContentDef itemDef = this.getDefinition(query);
+      if (itemDef != null) {
+         File itemsYml = new File(new File(this.contentsDir, itemDef.namespace), "items.yml");
+         if (itemsYml.isFile()) {
+            YamlConfiguration yaml = YamlConfiguration.loadConfiguration(itemsYml);
+            yaml.set("items." + itemDef.id, null);
+            try {
+               yaml.save(itemsYml);
+            } catch (IOException ignored) {
+            }
+         }
+         this.reloadFeature();
+         this.send(sender, this.formattedText("messages.deleted", "&aCustom-Eintrag &e%id% &awurde gelöscht.", "%id%", itemDef.fullId()));
+         return;
+      }
+      CustomEmojiDef emojiDef = this.emojisById.get(query);
+      if (emojiDef == null) {
+         for (CustomEmojiDef e : this.emojisById.values()) {
+            if (e.id.equalsIgnoreCase(query)) {
+               emojiDef = e;
+               break;
+            }
+         }
+      }
+      if (emojiDef != null) {
+         File emojisYml = new File(new File(this.contentsDir, emojiDef.namespace), "emojis.yml");
+         if (emojisYml.isFile()) {
+            YamlConfiguration yaml = YamlConfiguration.loadConfiguration(emojisYml);
+            yaml.set("emojis." + emojiDef.id, null);
+            try {
+               yaml.save(emojisYml);
+            } catch (IOException ignored) {
+            }
+         }
+         this.reloadFeature();
+         this.send(sender, this.formattedText("messages.deleted", "&aCustom-Eintrag &e%id% &awurde gelöscht.", "%id%", emojiDef.fullId()));
+         return;
+      }
+      this.send(sender, this.formattedText("messages.item-not-found", "&cCustom-Item &e%id% &cwurde nicht gefunden.", "%id%", args[1]));
+   }
+
+   private void handleClearAllCommand(CommandSender sender) {
+      int total = this.items.size() + this.emojisById.size();
+      if (this.contentsDir.isDirectory()) {
+         File[] nsDirs = this.contentsDir.listFiles(File::isDirectory);
+         if (nsDirs != null) {
+            for (File nsDir : nsDirs) {
+               File iFile = new File(nsDir, "items.yml");
+               if (iFile.isFile()) {
+                  YamlConfiguration y = YamlConfiguration.loadConfiguration(iFile);
+                  y.set("items", new LinkedHashMap<>());
+                  try {
+                     y.save(iFile);
+                  } catch (IOException ignored) {
+                  }
+               }
+               File eFile = new File(nsDir, "emojis.yml");
+               if (eFile.isFile()) {
+                  YamlConfiguration y = YamlConfiguration.loadConfiguration(eFile);
+                  y.set("emojis", new LinkedHashMap<>());
+                  try {
+                     y.save(eFile);
+                  } catch (IOException ignored) {
+                  }
+               }
+            }
+         }
+      }
+      this.reloadFeature();
+      this.send(sender, this.formattedText("messages.cleared", "&aAlle Custom-Inhalte (&e%count%&a) wurden geleert.", "%count%", Integer.toString(total)));
    }
 
    private void giveCustomItem(CommandSender sender, Player target, String idInput, int amount) {
@@ -1208,14 +1466,16 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       private final UUID viewer;
       private final CatalogTab tab;
       private final int page;
+      private final int totalPages;
       private final Map<Integer, String> slotToItemId = new HashMap<>();
       private final Map<Integer, String> slotToEmojiId = new HashMap<>();
       private Inventory inventory;
 
-      CatalogGuiHolder(UUID viewer, CatalogTab tab, int page) {
+      CatalogGuiHolder(UUID viewer, CatalogTab tab, int page, int totalPages) {
          this.viewer = viewer;
          this.tab = tab;
          this.page = page;
+         this.totalPages = Math.max(1, totalPages);
       }
 
       @Override
@@ -1245,9 +1505,30 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
    @SuppressWarnings("deprecation")
    public void openCatalogGui(Player player, CatalogTab tab, int page) {
       boolean isAdmin = this.hasFeaturePermission(player, ADMIN_PERMISSION);
-      CatalogGuiHolder holder = new CatalogGuiHolder(player.getUniqueId(), tab, page);
-      String title = color(this.config.getString("gui.title", "&2&l✦ Custom-Katalog &8— &aItemsAdder"));
-      Inventory inv = Bukkit.createInventory(holder, CATALOG_SIZE, title);
+      int perPage = CATALOG_SLOTS.length;
+
+      List<CustomEmojiDef> emojiList = tab == CatalogTab.EMOJIS ? new ArrayList<>(this.emojisById.values()) : List.of();
+      List<CustomContentDef> itemList = new ArrayList<>();
+      if (tab != CatalogTab.EMOJIS) {
+         for (CustomContentDef d : this.items.values()) {
+            if (tab == CatalogTab.ALL
+               || (tab == CatalogTab.ITEMS && d.kind.equals("ITEM"))
+               || (tab == CatalogTab.BLOCKS && d.kind.equals("BLOCK"))
+               || (tab == CatalogTab.FURNITURE && d.kind.equals("FURNITURE"))) {
+               itemList.add(d);
+            }
+         }
+      }
+
+      int totalItems = tab == CatalogTab.EMOJIS ? emojiList.size() : itemList.size();
+      int totalPages = calculateTotalPages(totalItems, perPage);
+      int safePage = Math.max(0, Math.min(page, totalPages - 1));
+
+      CatalogGuiHolder holder = new CatalogGuiHolder(player.getUniqueId(), tab, safePage, totalPages);
+      String rawTitle = this.config.getString("gui.title", "&2Custom-Katalog &8(%page%/%pages%)")
+         .replace("%page%", Integer.toString(safePage + 1))
+         .replace("%pages%", Integer.toString(totalPages));
+      Inventory inv = Bukkit.createInventory(holder, CATALOG_SIZE, color(rawTitle));
       holder.inventory = inv;
 
       ItemStack border = this.guiItem(Material.GREEN_STAINED_GLASS_PANE, " ", List.of(), false);
@@ -1268,21 +1549,26 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          inv.setItem(SLOT_ZIP_BTN, this.guiItem(Material.CHEST, "&e&lPack neu bauen (/ia zip)", List.of("&7Kompiliert greenattack-pack.zip", "&7und aktualisiert den SHA-1-Hash."), false));
       }
 
-      int perPage = CATALOG_SLOTS.length;
-      int totalItems;
-      int totalPages;
-      int safePage;
-
-      if (tab == CatalogTab.EMOJIS) {
-         List<CustomEmojiDef> list = new ArrayList<>(this.emojisById.values());
-         totalItems = list.size();
-         totalPages = Math.max(1, (totalItems + perPage - 1) / perPage);
-         safePage = Math.max(0, Math.min(page, totalPages - 1));
-         int start = safePage * perPage;
-         int end = Math.min(totalItems, start + perPage);
-         for (int i = start; i < end; i++) {
-            CustomEmojiDef e = list.get(i);
-            int slot = CATALOG_SLOTS[i - start];
+      if (totalItems == 0) {
+         List<String> emptyLore = new ArrayList<>();
+         emptyLore.add("&7In dieser Kategorie sind noch keine");
+         emptyLore.add("&7eigenen Inhalte angelegt.");
+         emptyLore.add("&8&m----------------------------");
+         emptyLore.add("&eErstelle eigene Inhalte per Befehl:");
+         emptyLore.add("&f/ia create item <ns:id> [Material]");
+         emptyLore.add("&f/ia create block <ns:id> [Material]");
+         emptyLore.add("&f/ia create furniture <ns:id>");
+         emptyLore.add("&f/ia create emoji <ns:id>");
+         emptyLore.add("&8&m----------------------------");
+         emptyLore.add("&7Oder lege YAML & PNGs direkt unter");
+         emptyLore.add("&fffeatures/itemsadder/contents/ &7ab".replace("fffeatures", "features"));
+         emptyLore.add("&7und nutze &e/ia reload &7+ &e/ia zip&7!");
+         inv.setItem(22, this.guiItem(Material.PAPER, "&7Katalog ist noch leer", emptyLore, false));
+      } else if (tab == CatalogTab.EMOJIS) {
+         List<CustomEmojiDef> pageSlice = slicePage(emojiList, safePage, perPage);
+         for (int i = 0; i < pageSlice.size(); i++) {
+            CustomEmojiDef e = pageSlice.get(i);
+            int slot = CATALOG_SLOTS[i];
             holder.slotToEmojiId.put(slot, e.fullId());
             inv.setItem(slot, this.guiItem(
                Material.PAPER,
@@ -1299,23 +1585,10 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
             ));
          }
       } else {
-         List<CustomContentDef> list = new ArrayList<>();
-         for (CustomContentDef d : this.items.values()) {
-            if (tab == CatalogTab.ALL
-               || (tab == CatalogTab.ITEMS && d.kind.equals("ITEM"))
-               || (tab == CatalogTab.BLOCKS && d.kind.equals("BLOCK"))
-               || (tab == CatalogTab.FURNITURE && d.kind.equals("FURNITURE"))) {
-               list.add(d);
-            }
-         }
-         totalItems = list.size();
-         totalPages = Math.max(1, (totalItems + perPage - 1) / perPage);
-         safePage = Math.max(0, Math.min(page, totalPages - 1));
-         int start = safePage * perPage;
-         int end = Math.min(totalItems, start + perPage);
-         for (int i = start; i < end; i++) {
-            CustomContentDef d = list.get(i);
-            int slot = CATALOG_SLOTS[i - start];
+         List<CustomContentDef> pageSlice = slicePage(itemList, safePage, perPage);
+         for (int i = 0; i < pageSlice.size(); i++) {
+            CustomContentDef d = pageSlice.get(i);
+            int slot = CATALOG_SLOTS[i];
             holder.slotToItemId.put(slot, d.fullId());
             ItemStack preview = this.createItemStack(d, 1);
             ItemMeta meta = preview.getItemMeta();
@@ -1338,12 +1611,18 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          }
       }
 
+      // Seiten-Navigation immer klar sichtbar
       if (safePage > 0) {
-         inv.setItem(SLOT_PREV, this.guiItem(Material.ARROW, "&e« Vorherige Seite", List.of("&7Seite " + safePage + "/" + totalPages), false));
+         inv.setItem(SLOT_PREV, this.guiItem(Material.ARROW, "&a« Vorherige Seite", List.of("&7Zurück zu Seite &e" + safePage + " &7von &e" + totalPages), true));
+      } else {
+         inv.setItem(SLOT_PREV, this.guiItem(Material.GRAY_DYE, "&8« Erste Seite", List.of("&7Du bist auf Seite &f1&7/&f" + totalPages), false));
       }
       if (safePage + 1 < totalPages) {
-         inv.setItem(SLOT_NEXT, this.guiItem(Material.ARROW, "&eNächste Seite »", List.of("&7Seite " + (safePage + 2) + "/" + totalPages), false));
+         inv.setItem(SLOT_NEXT, this.guiItem(Material.ARROW, "&aNächste Seite »", List.of("&7Weiter zu Seite &e" + (safePage + 2) + " &7von &e" + totalPages), true));
+      } else {
+         inv.setItem(SLOT_NEXT, this.guiItem(Material.GRAY_DYE, "&8Letzte Seite »", List.of("&7Du bist auf Seite &f" + (safePage + 1) + "&7/&f" + totalPages), false));
       }
+
       String packInfo = this.lastPackResult != null
          ? "&aBereit &8(" + this.lastPackResult.entryCount() + " Dateien, " + formatBytes(this.lastPackResult.sizeBytes()) + ")"
          : "&eNoch nicht gebaut (/ia zip)";
@@ -1351,6 +1630,7 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          Material.BOOK,
          "&2&lItemsAdder-Status",
          List.of(
+            "&7Seite: &f" + (safePage + 1) + " &8/ &f" + totalPages + " &8(" + totalItems + " Einträge)",
             "&7Custom-Inhalte: &a" + this.items.size(),
             "&7Emojis & Icons: &b" + this.emojisById.size(),
             "&7Resource-Pack: " + packInfo,
@@ -1458,12 +1738,16 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
          }
          case SLOT_PREV -> {
             if (holder.page > 0) {
+               player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
                this.openCatalogGui(player, holder.tab, holder.page - 1);
             }
             return;
          }
          case SLOT_NEXT -> {
-            this.openCatalogGui(player, holder.tab, holder.page + 1);
+            if (holder.page + 1 < holder.totalPages) {
+               player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
+               this.openCatalogGui(player, holder.tab, holder.page + 1);
+            }
             return;
          }
          case SLOT_ZIP_BTN -> {
@@ -1521,14 +1805,21 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
       if (args.length == 1) {
          List<String> opts = new ArrayList<>(List.of("gui", "emojis", "list", "apply"));
          if (isAdmin) {
-            opts.addAll(List.of("get", "give", "zip", "reload"));
+            opts.addAll(List.of("create", "delete", "clear", "get", "give", "zip", "reload"));
          }
          return filterPrefix(opts, args[0]);
       }
       String sub = args[0].toLowerCase(Locale.ROOT);
       if (args.length == 2) {
-         if (sub.equals("get") && isAdmin) {
-            return filterPrefix(new ArrayList<>(this.items.keySet()), args[1]);
+         if (sub.equals("create") && isAdmin) {
+            return filterPrefix(List.of("item", "block", "furniture", "emoji"), args[1]);
+         }
+         if ((sub.equals("get") || sub.equals("delete") || sub.equals("remove")) && isAdmin) {
+            List<String> all = new ArrayList<>(this.items.keySet());
+            if (!sub.equals("get")) {
+               all.addAll(this.emojisById.keySet());
+            }
+            return filterPrefix(all, args[1]);
          }
          if ((sub.equals("give") || sub.equals("apply")) && isAdmin) {
             List<String> players = new ArrayList<>();
@@ -1540,6 +1831,12 @@ public final class ItemsAdderFeature extends FeatureModule implements Listener, 
             }
             return filterPrefix(players, args[1]);
          }
+      }
+      if (args.length == 3 && sub.equals("create") && isAdmin) {
+         return filterPrefix(List.of("custom:mein_item", "custom:mein_block", "custom:mein_stuhl", "custom:mein_emoji"), args[2]);
+      }
+      if (args.length == 4 && sub.equals("create") && isAdmin && !args[1].equalsIgnoreCase("emoji")) {
+         return filterPrefix(List.of("DIAMOND_SWORD", "DIAMOND_PICKAXE", "PAPER", "APPLE", "AMETHYST_SHARD", "STONE", "SEA_LANTERN"), args[3]);
       }
       if (args.length == 3 && sub.equals("give") && isAdmin) {
          return filterPrefix(new ArrayList<>(this.items.keySet()), args[2]);

@@ -32,7 +32,7 @@ settings:
   pvp-placeholder-format: "&6&l$ %amount_short%"
 
 gui:
-  title: "&6&l☠ Kopfgelder &8— &eAktive Bounties"
+  title: "&6Kopfgelder &8(%page%/%pages%)"
 
 # Optionaler MySQL-/MariaDB-Sync für Multi-Server-Netzwerke
 database:

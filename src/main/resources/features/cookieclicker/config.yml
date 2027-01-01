@@ -32,7 +32,7 @@ clicker:
 
 upgrades:
   enabled: true
-  gui-title: "&6&l🍪 Cookie Clicker &8— &eUpgrades"
+  gui-title: "&6Cookie Upgrades"
   click-power:
     enabled: true
     base-cost: 25

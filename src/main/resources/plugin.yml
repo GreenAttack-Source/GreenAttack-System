@@ -305,7 +305,7 @@ commands:
   itemsadder:
     description: Eingebautes Custom-Items-, Blöcke-, Möbel-, Emoji- & Resource-Pack-System.
     aliases: [ia, citems, gaitems]
-    usage: /ia [gui|emojis|list|get|give|zip|apply|reload]
+    usage: /ia [gui|create|delete|clear|emojis|list|get|give|zip|apply|reload]
 permissions:
   system.help:
     description: Allows opening the GreenAttack help GUI with /ga help or /greenattack help.

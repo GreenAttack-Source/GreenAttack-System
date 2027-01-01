@@ -184,5 +184,17 @@ final class V58FeaturesTest {
       assertEquals("VIP \uE100 hat \uE101!", replaced);
       assertEquals(90.0f, ItemsAdderFeature.snapYawToCardinal(85.0f));
       assertEquals(0.0f, ItemsAdderFeature.snapYawToCardinal(355.0f));
+
+      // Multi-page pagination (28 slots per page -> 60 entries = 3 pages: 28, 28, 4)
+      assertEquals(1, ItemsAdderFeature.calculateTotalPages(0, 28));
+      assertEquals(1, ItemsAdderFeature.calculateTotalPages(28, 28));
+      assertEquals(2, ItemsAdderFeature.calculateTotalPages(29, 28));
+      assertEquals(3, ItemsAdderFeature.calculateTotalPages(60, 28));
+      List<Integer> sixty = java.util.stream.IntStream.range(0, 60).boxed().toList();
+      assertEquals(28, ItemsAdderFeature.slicePage(sixty, 0, 28).size());
+      assertEquals(28, ItemsAdderFeature.slicePage(sixty, 1, 28).size());
+      assertEquals(4, ItemsAdderFeature.slicePage(sixty, 2, 28).size());
+      assertEquals(56, ItemsAdderFeature.slicePage(sixty, 2, 28).get(0));
+      assertEquals(4, ItemsAdderFeature.slicePage(sixty, 99, 28).size());
    }
 }

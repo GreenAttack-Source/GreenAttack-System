@@ -145,6 +145,10 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
       if (changed) {
          this.config.set("hologram.lines", updated);
       }
+      if ("&6&l🍪 Cookie Clicker &8— &eUpgrades".equals(this.config.getString("upgrades.gui-title", ""))) {
+         this.config.set("upgrades.gui-title", "&6Cookie Upgrades");
+         changed = true;
+      }
       return changed;
    }
 
@@ -1379,7 +1383,7 @@ public final class CookieClickerFeature extends FeatureModule implements Listene
          return;
       }
       UpgradeGuiHolder holder = new UpgradeGuiHolder(player.getUniqueId());
-      String title = color(this.config.getString("upgrades.gui-title", "&6&l🍪 Cookie Clicker &8— &eUpgrades"));
+      String title = color(this.config.getString("upgrades.gui-title", "&6Cookie Upgrades"));
       Inventory inv = Bukkit.createInventory(holder, UPGRADE_GUI_SIZE, title);
       holder.inventory = inv;
       this.renderUpgradeGui(player, inv);

@@ -16,8 +16,8 @@ settings:
   show-crystals-to-others: false
 
 gui:
-  title: "&a&l✦ Profil &8— &f%player%"
-  admin-title: "&c&l⚙ Admin-Profil &8— &f%player%"
+  title: "&aProfil &8— &f%player%"
+  admin-title: "&cAdmin &8— &f%player%"
 
 messages:
   disabled: "&cDas Profil-System ist derzeit deaktiviert."
