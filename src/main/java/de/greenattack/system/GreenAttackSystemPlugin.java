@@ -1101,6 +1101,9 @@ public final class GreenAttackSystemPlugin extends JavaPlugin implements Listene
       if (!isLimitBypass && !adminDenied && lower.startsWith("system.") && !lower.equals("system.admin") && sender.hasPermission("system.admin")) {
          return true;
       }
+      if (sender instanceof org.bukkit.command.ConsoleCommandSender) {
+         return true;
+      }
       if (!isLimitBypass && !adminDenied && lower.startsWith("system.") && sender instanceof Player player && player.isOp()) {
          return true;
       }
